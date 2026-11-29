@@ -167,5 +167,8 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 - Live synchronous proof: a fresh `pi --mode rpc` process ran saved flow `tf-sync-supervisor-proof` without `detach`; the run completed in 8.6 s with output `NO_BRIDGE`, zero `tool_execution_start` frames for supervisor/intercom tools, and no stall despite an explicit `supervisor: parent` declaration in the flow.
 - Detached regression proof: `runner.test.ts` supervisor tests pass 2/2 (`stripSupervisorInstructions` plus the opt-in bridge test), so the default/detached path still exposes `contact_supervisor`.
 - Installed dist grep shows `allowSupervisor: false` on all three synchronous runTask sites in `dist/index.js`, and `createPiSubagentRunner` preserves the bridge by default.
+- Frame counts: synchronous proof had 724 frames, 1 taskflow start, 1 taskflow end, **0 supervisor/intercom tool starts**, status `completed`, output `NO_BRIDGE`, 8625 ms. Detached failure harness had 270 frames, 1 detached taskflow start, 2 result frames, **0 supervisor starts** for this script-only flow; the opt-in bridge itself is covered by the passing `supervisor opt-in` regression test.
+- Supervisor regression tests: `stripSupervisorInstructions` and `runAgentTask: supervisor opt-in exposes contact_supervisor bridge` — 2/2 pass from source; both detached opt-in and synchronous suppression therefore remain covered.
+- Fork dist and installed dist have identical SHA-256 for `index.js`, `runner.js` and `detached-view.js`; no source file is newer than the built dist.
 - Installed taskflow assets report `up-to-date` with no conflicts.
 - Earlier missing `fast-check` failure was a worktree module-resolution artifact; the gate wrapper now links the host `node_modules` junction before running the suite.
