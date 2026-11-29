@@ -115,6 +115,24 @@ taskflow({ action: 'run', name: '<name>', cwd: '<host project root>' })
 Исходные задачи получают `tf-queued`; planner создаёт новые задачи с одним из этих
 маркеров. В очередь допускаются только листья с `Files:`/`Файлы:` и `Acceptance:`.
 
+### Планировщик эпика перед кампанией
+
+Если эпик ещё не разбит, добавь `--planEpic true` вместе с `--epic` и
+`--mode dynamic`. Без `--epic` или не в dynamic режиме генератор отказывает;
+без `--planEpic` пустой эпик по-прежнему не проходит. `--maxEpicTasks` задаёт
+лимит новых задач за прогон (по умолчанию 8).
+
+DAG: `queue-init → epic-context → epic-plan → epic-plan-apply → prepare-slot-N →
+leaf-slot-N → campaign-report`. `epic-context` детерминированно собирает `bd show`,
+`bd children`, `bd ready` и список файлов репозитория. `epic-plan` — доверенный
+агент с Bash/bd и persistent session: проверяет существующих детей, создаёт
+недостающие листья с `Files:`/`Acceptance:`, связывает зависимости, при
+неоднозначности вызывает `contact_supervisor` и возвращает JSON с `createdIds`.
+`epic-plan-apply` — детерминированный gate: проверяет открытый статус,
+parent-child, обязательные маркеры и лимит, добавляет `tf-queued` и дедуплирует
+очередь. Планировщик работает всегда; уже размеченный эпик даёт `ready` с пустым
+`createdIds` и не создаёт дубликатов.
+
 Для запроса решения создаётся файл
 `.pi/taskflows/lead-decisions/<taskId>.json` (`taskId`, `splitFrom`, `question`,
 `createdAt`). Лид отвечает, записывая в тот же файл JSON с `taskId` и
