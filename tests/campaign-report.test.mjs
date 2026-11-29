@@ -43,6 +43,10 @@ test('campaign report prints a merged summary and writes the campaign artifact',
     const printed = JSON.parse(runResult.stdout);
     assert.equal(printed.status, 'merged');
     assert.equal(printed.tasks[0].taskId, 'T-OK');
+    assert.equal(printed.tasks[0].merged, true);
+    assert.equal(printed.tasks[0].bdClosed, true);
+    assert.equal(printed.tasks[0].needsAttention, null);
+    assert.deepEqual(printed.tasks[0].blockers, []);
 
     const artifact = JSON.parse(fs.readFileSync(path.join(results, 'campaign-wave-ok.json'), 'utf8'));
     assert.deepEqual(artifact, printed);
@@ -103,6 +107,27 @@ test('campaign report overrides stale tokens even when actual usage is zero', ()
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
     fs.rmSync(flowRoot, { recursive: true, force: true });
+  }
+});
+
+test('campaign report rejects merged leaves with attention or blockers', () => {
+  for (const [name, overrides] of [
+    ['attention', { needsAttention: 'review required' }],
+    ['blockers', { blockers: ['unresolved blocker'] }],
+  ]) {
+    const repo = tempRepo();
+    try {
+      const results = path.join(repo, '.pi', 'taskflows', 'results');
+      fs.mkdirSync(results, { recursive: true });
+      fs.writeFileSync(path.join(results, `T-${name}.json`), JSON.stringify({ ...result('merged'), ...overrides }));
+      const runResult = run(repo, `T-${name}`, `wave-${name}`);
+      assert.equal(runResult.status, 1, `${name} must prevent a merged campaign`);
+      const printed = JSON.parse(runResult.stdout);
+      assert.equal(printed.status, 'failed');
+      assert.equal(printed.tasks[0].status, 'merged');
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
   }
 });
 

@@ -102,6 +102,35 @@ test('property: prepare-slot never loses or duplicates queue ids', (t) => {
   t.diagnostic(`fast-check seed ${SEED}, ${RUNS} generated queue states`);
 });
 
+test('lead-decision files are applied once and moved out of the pending decision path', () => {
+  const fx = temp();
+  try {
+    const issue = { id: 'P-A', status: 'open', title: 'P-A', description: 'Files: a.mjs\\nAcceptance: works' };
+    const bdBin = writeBdShim(fx.dir, { 'P-A': issue }, []);
+    const decisionDir = path.join(fx.dir, 'decisions');
+    fs.mkdirSync(decisionDir, { recursive: true });
+    const decisionFile = path.join(decisionDir, 'P-A.json');
+    fs.writeFileSync(decisionFile, JSON.stringify({ taskId: 'P-A', instructions: 'resume work' }));
+    const queuePath = path.join(fx.dir, 'queue.json');
+    writeQueue(queuePath, { version: 2, pending: [], active: [], completed: [], skipped: [] });
+    fs.mkdirSync(path.join(fx.dir, 'slots'), { recursive: true });
+    const configPath = path.join(fx.dir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({
+      repo: fx.dir, bdBin, queuePath, decisionDir, flowProjectRoot: fx.dir,
+      slotArtifactDir: path.join(fx.dir, 'slots'), leafGenerator,
+      worktreeRoot: path.join(fx.dir, 'worktrees'), branchPrefix: 'tf-decision',
+      testCommand: 'npm test', maxCycles: 1, reuseReviewerSession: 'false',
+      reviewerModel: 'r', plannerModel: 'p', mergeLock: path.join(fx.dir, 'lock'),
+      queueParent: '', slots: ['tf-decision-slot'],
+    }));
+    const result = spawnSync(process.execPath, [path.join(campaignDir, 'prepare-slot.mjs'), configPath, '0'], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).taskId, 'P-A');
+    assert.equal(fs.existsSync(decisionFile), false, 'consumed decision must not be replayed');
+    assert.deepEqual(readJson(path.join(decisionDir, 'P-A.json.applied')), { taskId: 'P-A', instructions: 'resume work' });
+  } finally { fx.cleanup(); }
+});
+
 test('property: dynamic-report status matches queue cleanliness and task results', (t) => {
   const tasksArb = fc.array(fc.constantFrom('R-A', 'R-B', 'R-C'), { minLength: 1, maxLength: 3 });
   for (const scenario of [0, 1, 2]) {
@@ -141,6 +170,14 @@ test('property: dynamic-report status matches queue cleanliness and task results
         const artifact = readJson(path.join(resultsDir, `campaign-prop-${scenario}.json`));
         assert.deepEqual(artifact, summary, 'artifact differs from stdout');
         const allMerged = tasks.every((taskId) => readJson(path.join(resultsDir, `${taskId}.json`)).merged);
+        for (const taskId of tasks) {
+          const leaf = readJson(path.join(resultsDir, `${taskId}.json`));
+          const reportTask = summary.tasks.find((row) => row.taskId === taskId);
+          assert.ok(reportTask, `missing report task ${taskId}`);
+          assert.equal(reportTask.status, leaf.status);
+          assert.equal(reportTask.needsAttention, leaf.needsAttention);
+          assert.deepEqual(reportTask.blockers, leaf.blockers);
+        }
         const clean = !summary.queue.pending.length && !summary.queue.active.length && !summary.queue.skipped.length;
         assert.equal(summary.status, allMerged && clean ? 'merged' : 'failed', 'wrong status');
         assert.equal(result.status, summary.status === 'merged' ? 0 : 1, 'wrong exit code');
@@ -195,7 +232,6 @@ test('property: generated planner flow preserves per-round contract', (t) => {
       assert.ok(!flow.phases.some((phase) => phase.id === 'plan-apply'));
       assert.ok(flow.phases.find((phase) => phase.id === 'diff').dependsOn.includes('plan'));
     } finally {
-      for (const name of [flowName, `${flowName}-cycle`, `${flowName}-loop`]) fs.rmSync(path.join(repoRoot, '.pi', 'taskflows', `${name}.json`), { force: true });
       fx.cleanup();
     }
   }));
