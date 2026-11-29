@@ -37,6 +37,8 @@ const leafGenerator = slash(path.join(pilotDir, 'mvp', 'scripts', 'make-task-flo
 const reportScript = slash(path.join(campaignDir, 'report.mjs'));
 const dynamicReportScript = slash(path.join(campaignDir, 'dynamic-report.mjs'));
 const queueInitScript = slash(path.join(campaignDir, 'queue-init.mjs'));
+const epicContextScript = slash(path.join(campaignDir, 'epic-context.mjs'));
+const epicPlanApplyScript = slash(path.join(campaignDir, 'epic-plan-apply.mjs'));
 const prepareSlotScript = slash(path.join(campaignDir, 'prepare-slot.mjs'));
 const flowProjectRoot = slash(path.resolve(campaignDir, '../../../..'));
 
@@ -58,6 +60,13 @@ const reviewerModel = opts.reviewerModel || 'opencode-go/hy4-flash-free';
 const plannerModel = opts.plannerModel || 'openai-codex/gpt-6-luna';
 const plannerSessionId = opts.plannerSessionId || `tf-campaign-planner-${opts.name || 'tf-campaign-mvp'}`;
 const roundDigest = opts.roundDigest || '';
+const planEpic = String(opts.planEpic || 'false');
+if (!['true', 'false'].includes(planEpic)) fail('--planEpic must be true or false');
+const planEpicEnabled = planEpic === 'true';
+const maxEpicTasks = opts.maxEpicTasks === undefined ? 8 : Number(opts.maxEpicTasks);
+if (!Number.isInteger(maxEpicTasks) || maxEpicTasks < 1 || maxEpicTasks > 20) fail('--maxEpicTasks must be an integer from 1 to 20');
+if (planEpicEnabled && !opts.epic) fail('planEpic requires --epic');
+if (planEpicEnabled && mode !== 'dynamic') fail('planEpic requires --mode dynamic');
 for (const [label, value] of [['--reviewerModel', reviewerModel], ['--plannerModel', plannerModel]]) {
   if (!/^[^\s]+$/.test(value)) fail(`${label} must be a non-empty model id without whitespace`);
 }
@@ -111,7 +120,7 @@ if (opts.tasks) {
 for (const row of tasks) {
   if (!eligible(row)) fail(`task ${row?.id || '?'} is not an eligible code leaf`);
 }
-if (!tasks.length) fail('no eligible bd leaves found');
+if (!tasks.length && !planEpicEnabled) fail('no eligible bd leaves found');
 const taskIds = tasks.map((row) => String(row.id));
 for (const taskId of taskIds) {
   if (!/^(?!\.\.?$)[A-Za-z0-9._-]+$/.test(taskId)) fail(`unsafe task id: ${taskId}`);
@@ -179,19 +188,27 @@ if (mode === 'static') {
   const queuePath = slash(path.join(repo, '.pi', 'taskflows', `queue-${name}.json`));
   const decisionDir = slash(path.join(flowProjectRoot, '.pi', 'taskflows', 'lead-decisions'));
   const configPath = slash(path.join(slotArtifactDir, 'config.json'));
+  const epicContextPath = slash(path.join(slotArtifactDir, 'epic-context.json'));
+  const epicPlanApplyPath = slash(path.join(slotArtifactDir, 'epic-plan-apply.json'));
   const slotsNames = Array.from({ length: slots }, (_, index) => `tf-dynamic-slot-${name}-${index}`);
   const config = {
     name, mode, repo, bdBin, worktreeRoot, branchPrefix, testCommand, maxCycles,
     slots: slotsNames, slotsCount: slots, reuseReviewerSession, reviewerModel,
     plannerModel, plannerSessionId, roundDigest, mergeLock, queueParent, queuePath, decisionDir, flowProjectRoot,
-    leafGenerator, queueInitScript, prepareSlotScript, dynamicReportScript,
+    leafGenerator, queueInitScript, epicContextScript, epicPlanApplyScript, prepareSlotScript, dynamicReportScript,
     slotArtifactDir, dynamicDefDir, initialTasks: taskIds,
+    planEpic: planEpicEnabled, epicId: opts.epic || '', epicContextPath, epicPlanApplyPath, maxEpicTasks,
   };
   fs.mkdirSync(slotArtifactDir, { recursive: true });
   fs.mkdirSync(dynamicDefDir, { recursive: true });
   fs.mkdirSync(decisionDir, { recursive: true });
   fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
   flowArgs.configPath = { type: 'string', default: configPath, description: 'dynamic campaign config' };
+  if (planEpicEnabled) {
+    flowArgs.epicId = { type: 'string', default: opts.epic, description: 'epic decomposed at campaign start' };
+    flowArgs.epicContextPath = { type: 'string', default: epicContextPath, description: 'read-only epic planning context' };
+    flowArgs.epicPlanApplyPath = { type: 'string', default: epicPlanApplyPath, description: 'epic plan application artifact' };
+  }
   phases.push({
     id: 'queue-init',
     type: 'script',
@@ -199,6 +216,62 @@ if (mode === 'static') {
     timeout: 60000,
   });
   let previous = 'queue-init';
+  if (planEpicEnabled) {
+    phases.push({
+      id: 'epic-context',
+      type: 'script',
+      run: ['node', epicContextScript, configPath],
+      timeout: 60000,
+      dependsOn: [previous],
+    });
+    previous = 'epic-context';
+    phases.push({
+      id: 'epic-plan',
+      type: 'agent',
+      agent: 'worker',
+      model: plannerModel,
+      cwd: repo,
+      timeout: 600000,
+      tools: ['read', 'grep', 'find', 'ls', 'bash', 'contact_supervisor'],
+      session: { id: `${plannerSessionId}-epic`, cleanup: 'keep' },
+      supervisor: { target: 'parent', timeoutMs: 600000 },
+      idempotent: false,
+      output: 'json',
+      expect: {
+        type: 'object',
+        required: ['action', 'createdIds'],
+        properties: {
+          action: { type: 'string', enum: ['ready', 'needsLeadDecision'] },
+          createdIds: { type: 'array' },
+          dependencies: { type: 'array' },
+          reason: { type: 'string' },
+          learned: { type: 'string' },
+          leadQuestion: { type: 'string' },
+        },
+      },
+      dependsOn: [previous],
+      task: [
+        'You are a trusted epic planner at campaign start. Read the deterministic context at ' + epicContextPath + '.',
+        'Use bash and bd to inspect EPIC ID ' + opts.epic + ' with `bd show ' + opts.epic + ' --json`, `bd children ' + opts.epic + ' --json`, and `bd ready --json`.',
+        'Search existing open and closed children by title before creating anything; update an existing open task rather than duplicating the same work.',
+        'Create only missing leaves under --parent ' + opts.epic + ' with `bd create --title ... -d ... --json`. Every description must contain Files: (or Файлы:) and Acceptance:.',
+        'Link related work with `bd dep add <issue-id> <blocker-id>` where appropriate. Do not close or reopen any issue, commit, push, or edit .beads/ manually.',
+        'Create at most MAX TASKS: ' + maxEpicTasks + '. If the epic is already covered, return ready with empty createdIds.',
+        'Return createdIds in JSON; a deterministic script phase applies them to the campaign queue. Do not hand-edit the queue file.',
+        'Before creating, linking or rewording any task, use contact_supervisor with reason need_decision to agree important product/architecture decisions, ambiguous scope, duplicate work, and unclear Files:/Acceptance: boundaries. Ask one concise question with options and your recommendation, wait for the answer, then continue in the same turn; do not ask about trivia.',
+        'Return JSON only with action ready/needsLeadDecision, createdIds, dependencies, reason, learned, leadQuestion.',
+        'ROUND DIGEST: ' + roundDigest,
+      ].join('\n'),
+    });
+    phases.push({
+      id: 'epic-plan-apply',
+      type: 'script',
+      run: ['node', epicPlanApplyScript, configPath, '{steps.epic-plan.output}'],
+      timeout: 60000,
+      dependsOn: ['epic-plan'],
+    });
+    previous = 'epic-plan-apply';
+  }
   for (let index = 0; index < slots; index += 1) {
     const prepareId = `prepare-slot-${index}`;
     const leafId = `leaf-slot-${index}`;
@@ -215,7 +288,6 @@ if (mode === 'static') {
       type: 'flow',
       def: ref('def'),
       defTrusted: true,
-      when: `${ref('ready')} == true`,
       output: 'json',
       dependsOn: [prepareId],
     });
@@ -252,9 +324,12 @@ console.log(JSON.stringify({
   slots: mode === 'dynamic' ? slots : null,
   concurrency: mode === 'dynamic' ? 1 : concurrency,
   maxCycles,
+  maxEpicTasks: planEpicEnabled ? maxEpicTasks : null,
   reuseReviewerSession,
   reviewerModel,
   plannerModel,
+  planEpic: planEpicEnabled,
+  epicId: opts.epic || null,
   queueParent,
   flowProjectRoot,
   worktreeRoot,

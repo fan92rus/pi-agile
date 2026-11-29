@@ -1,0 +1,207 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const repoRoot = path.resolve('.');
+const campaignDir = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign');
+const generator = path.join(campaignDir, 'make-campaign-flow.mjs');
+const contextScript = path.join(campaignDir, 'epic-context.mjs');
+const applyScript = path.join(campaignDir, 'epic-plan-apply.mjs');
+
+function fixture() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epic-planning-'));
+  const pilot = path.join(dir, 'docs', 'plans', 'taskflow-pilot');
+  fs.mkdirSync(path.join(pilot, 'campaign'), { recursive: true });
+  fs.mkdirSync(path.join(pilot, 'mvp', 'scripts'), { recursive: true });
+  fs.cpSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign'), path.join(pilot, 'campaign'), { recursive: true });
+  fs.cpSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp'), path.join(pilot, 'mvp'), { recursive: true });
+  const calls = path.join(dir, 'calls.log');
+  const shim = path.join(dir, 'bd.mjs');
+  const eligible = 'Files: a.mjs Acceptance: works';
+  fs.writeFileSync(shim, [
+    'import fs from "node:fs";',
+    `const callsFile = ${JSON.stringify(calls)};`,
+    'const args = process.argv.slice(2);',
+    'fs.appendFileSync(callsFile, JSON.stringify(args) + "\\n");',
+    'const issues = {',
+    `  "E-EMPTY": { id: "E-EMPTY", status: "open", title: "Empty epic", description: "goal" },`,
+    `  "E-PLAN": { id: "E-PLAN", status: "open", title: "Plan epic", description: "goal with details" },`,
+    `  "C-1": { id: "C-1", status: "open", title: "Child", description: ${JSON.stringify(eligible)}, dependencies: [{ id: "E-PLAN", type: "parent-child" }] },`,
+    `  "C-2": { id: "C-2", status: "closed", title: "Done child", description: ${JSON.stringify(eligible)}, dependencies: [{ id: "E-PLAN", type: "parent-child" }] },`,
+    `  "NEW-1": { id: "NEW-1", status: "open", title: "New one", description: ${JSON.stringify(eligible)}, dependencies: [{ id: "E-EMPTY", type: "parent-child" }] },`,
+    `  "NEW-2": { id: "NEW-2", status: "open", title: "New two", description: ${JSON.stringify(eligible)}, dependencies: [{ id: "E-EMPTY", type: "parent-child" }] },`,
+    `  "BAD-1": { id: "BAD-1", status: "open", title: "Bad", description: "no markers", dependencies: [{ id: "E-EMPTY", type: "parent-child" }] },`,
+    '};',
+    'const children = { "E-EMPTY": [], "E-PLAN": [issues["C-1"], issues["C-2"]] };',
+    'const write = (value) => process.stdout.write(JSON.stringify(value));',
+    'if (args[0] === "show") { const issue = issues[args[1]]; if (!issue) process.exit(1); write(issue); process.exit(0); }',
+    'if (args[0] === "children") { write(children[args[1]] || []); process.exit(0); }',
+    'if (args[0] === "ready") { write(Object.values(issues).filter((row) => row.status === "open")); process.exit(0); }',
+    'if (args[0] === "label" || args[0] === "dep" || args[0] === "create") { write({ id: "NEW-1" }); process.exit(0); }',
+    'process.exit(1);',
+    '',
+  ].join('\n'));
+  const generatorCopy = path.join(pilot, 'campaign', 'make-campaign-flow.mjs');
+  return { dir, calls, bdBin: `node ${shim.replaceAll('\\', '/')}`, generator: generatorCopy };
+}
+
+function generate(fx, epic, name, extra = []) {
+  const out = path.join(fx.dir, `${name}.json`);
+  const result = spawnSync(process.execPath, [fx.generator,
+    '--repo', fx.dir, '--bdBin', fx.bdBin,
+    '--epic', epic, '--mode', 'dynamic', '--slots', '2', '--concurrency', '1',
+    '--name', name, '--out', out, '--planEpic', 'true', ...extra,
+  ], { cwd: fx.dir, encoding: 'utf8', windowsHide: true });
+  return { result, out };
+}
+
+test('planEpic inserts deterministic context and trusted planner before slots', () => {
+  const fx = fixture();
+  try {
+    const { result, out } = generate(fx, 'E-EMPTY', 'epic-empty');
+    assert.equal(result.status, 0, result.stderr);
+    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
+    assert.deepEqual(flow.phases.map((phase) => phase.id), [
+      'queue-init',
+      'epic-context',
+      'epic-plan',
+      'epic-plan-apply',
+      'prepare-slot-0', 'leaf-slot-0',
+      'prepare-slot-1', 'leaf-slot-1',
+      'campaign-report',
+    ]);
+    const context = flow.phases.find((phase) => phase.id === 'epic-context');
+    assert.equal(context.type, 'script');
+    assert.ok(context.run.some((part) => String(part).includes('epic-context.mjs')));
+    assert.deepEqual(context.dependsOn, ['queue-init']);
+    const plan = flow.phases.find((phase) => phase.id === 'epic-plan');
+    assert.equal(plan.type, 'agent');
+    assert.equal(plan.agent, 'worker');
+    assert.deepEqual(plan.tools, ['read', 'grep', 'find', 'ls', 'bash', 'contact_supervisor']);
+    assert.equal(plan.session.cleanup, 'keep');
+    assert.deepEqual(plan.supervisor, { target: 'parent', timeoutMs: 600000 });
+    assert.equal(plan.idempotent, false);
+    assert.equal(plan.output, 'json');
+    assert.deepEqual(plan.expect.required, ['action', 'createdIds']);
+    assert.deepEqual(plan.expect.properties.action.enum, ['ready', 'needsLeadDecision']);
+    assert.deepEqual(plan.dependsOn, ['epic-context']);
+    assert.equal(plan.when, undefined, 'the planner runs even on an empty epic');
+    assert.match(plan.task, /contact_supervisor/);
+    assert.match(plan.task, /need_decision/);
+    assert.match(plan.task, /Files:/);
+    assert.match(plan.task, /Acceptance:/);
+    const apply = flow.phases.find((phase) => phase.id === 'epic-plan-apply');
+    assert.equal(apply.type, 'script');
+    assert.ok(apply.run.some((part) => String(part).includes('epic-plan-apply.mjs')));
+    assert.ok(apply.run.includes('{steps.epic-plan.output}'));
+    assert.deepEqual(apply.dependsOn, ['epic-plan']);
+    assert.match(plan.task, /MAX TASKS/);
+    assert.match(plan.task, /ready with empty createdIds/);
+    const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
+    assert.equal(config.planEpic, true);
+    assert.equal(config.epicId, 'E-EMPTY');
+    assert.deepEqual(config.initialTasks, []);
+    assert.equal(config.maxEpicTasks, 8);
+    assert.ok(config.epicContextPath.endsWith('epic-context.json'));
+    assert.ok(config.epicPlanApplyPath.endsWith('epic-plan-apply.json'));
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
+test('planEpic requires an epic and dynamic mode', () => {
+  const fx = fixture();
+  try {
+    const out = path.join(fx.dir, 'invalid.json');
+    const noEpic = spawnSync(process.execPath, [fx.generator,
+      '--repo', fx.dir, '--bdBin', fx.bdBin,
+      '--mode', 'dynamic', '--name', 'invalid', '--out', out, '--planEpic', 'true',
+    ], { cwd: fx.dir, encoding: 'utf8', windowsHide: true });
+    assert.notEqual(noEpic.status, 0);
+    assert.match(noEpic.stderr, /planEpic requires --epic/);
+    const staticMode = spawnSync(process.execPath, [fx.generator,
+      '--repo', fx.dir, '--bdBin', fx.bdBin,
+      '--epic', 'E-EMPTY', '--mode', 'static', '--name', 'invalid', '--out', out, '--planEpic', 'true',
+    ], { cwd: fx.dir, encoding: 'utf8', windowsHide: true });
+    assert.notEqual(staticMode.status, 0);
+    assert.match(staticMode.stderr, /planEpic requires --mode dynamic/);
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
+test('empty epic is rejected without planEpic', () => {
+  const fx = fixture();
+  try {
+    const out = path.join(fx.dir, 'no-plan.json');
+    const result = spawnSync(process.execPath, [fx.generator,
+      '--repo', fx.dir, '--bdBin', fx.bdBin,
+      '--epic', 'E-EMPTY', '--mode', 'dynamic', '--concurrency', '1', '--name', 'no-plan', '--out', out,
+    ], { cwd: fx.dir, encoding: 'utf8', windowsHide: true });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /no eligible bd leaves found/);
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
+test('epic-context writes a read-only planning artifact', () => {
+  const fx = fixture();
+  try {
+    const { result, out } = generate(fx, 'E-PLAN', 'epic-context-test');
+    assert.equal(result.status, 0, result.stderr);
+    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
+    const run = spawnSync(process.execPath, [contextScript, flow.args.configPath.default], {
+      cwd: fx.dir, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, BD_CALLS_FILE: fx.calls },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
+    const context = JSON.parse(fs.readFileSync(config.epicContextPath, 'utf8'));
+    assert.equal(context.epic.id, 'E-PLAN');
+    assert.deepEqual(context.openChildren.map((row) => row.id), ['C-1']);
+    assert.deepEqual(context.closedChildren.map((row) => row.id), ['C-2']);
+    assert.deepEqual(context.eligibleIds, ['C-1']);
+    assert.ok(Array.isArray(context.repoFiles));
+    const calls = fs.readFileSync(fx.calls, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(calls.slice(-3).map((args) => args[0]), ['show', 'children', 'ready']);
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
+test('epic-plan-apply appends only eligible unique ids to the queue', () => {
+  const fx = fixture();
+  try {
+    const { result, out } = generate(fx, 'E-EMPTY', 'epic-apply');
+    assert.equal(result.status, 0, result.stderr);
+    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
+    const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
+    fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
+    fs.writeFileSync(config.queuePath, `${JSON.stringify({ version: 2, pending: [], active: [], completed: [], skipped: [] })}\n`);
+    const run = spawnSync(process.execPath, [applyScript, flow.args.configPath.default, 'NEW-1,NEW-2,NEW-1'], {
+      cwd: fx.dir, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, BD_CALLS_FILE: fx.calls },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
+    assert.deepEqual(queue.pending, ['NEW-1', 'NEW-2']);
+    const artifact = JSON.parse(fs.readFileSync(config.epicPlanApplyPath, 'utf8'));
+    assert.deepEqual(artifact.applied, ['NEW-1', 'NEW-2']);
+    fs.writeFileSync(config.queuePath, `${JSON.stringify({ version: 2, pending: [], active: [], completed: [], skipped: [] })}\n`);
+    const jsonIds = spawnSync(process.execPath, [applyScript, flow.args.configPath.default, JSON.stringify({ action: 'ready', createdIds: ['NEW-1', 'NEW-2'] })], {
+      cwd: fx.dir, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, BD_CALLS_FILE: fx.calls },
+    });
+    assert.equal(jsonIds.status, 0, jsonIds.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(config.queuePath, 'utf8')).pending, ['NEW-1', 'NEW-2']);
+    const second = spawnSync(process.execPath, [applyScript, flow.args.configPath.default, 'NEW-1'], {
+      cwd: fx.dir, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, BD_CALLS_FILE: fx.calls },
+    });
+    assert.equal(second.status, 0, second.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(config.queuePath, 'utf8')).pending, ['NEW-1', 'NEW-2']);
+    const bad = spawnSync(process.execPath, [applyScript, flow.args.configPath.default, 'BAD-1'], {
+      cwd: fx.dir, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, BD_CALLS_FILE: fx.calls },
+    });
+    assert.equal(bad.status, 0, bad.stderr);
+    const badQueue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
+    assert.ok(badQueue.skipped.some((row) => row.id === 'BAD-1' && row.reason === 'not an eligible open epic child'));
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});

@@ -65,6 +65,28 @@ taskflow({ action: 'run', name: '<name>', cwd: '<host project root>' })
 `<repo>/.pi/taskflows/results/<taskId>.json`, итог — в
 `<repo>/.pi/taskflows/results/campaign-<name>.json`.
 
+## Планировщик эпика
+
+Чтобы разбить эпик на готовые листы **в начале кампании**, используйте dynamic-режим с `--planEpic true`:
+
+```bash
+node docs/plans/taskflow-pilot/campaign/make-campaign-flow.mjs \
+  --repo D:/Documents/Repositories/pi-agile \
+  --epic pi-agile-xxx \
+  --mode dynamic --slots 3 --concurrency 1 \
+  --planEpic true --maxEpicTasks 8
+```
+
+Порядок фаз:
+
+```text
+queue-init → epic-context → epic-plan → epic-plan-apply → prepare-slot-N → leaf-slot-N → campaign-report
+```
+
+`epic-context` — детерминированный script: он читает `bd show`, `bd children`, `bd ready` и список файлов репозитория. `epic-plan` — доверенный агент с bash/bd и persistent session; он создаёт недостающие задачи под эпиком с `Files:`/`Acceptance:`, связывает зависимости, при неоднозначности спрашивает лида через `contact_supervisor` и возвращает JSON `ready | needsLeadDecision`. Новые id проходят через детерминированный `epic-plan-apply.mjs`: он проверяет, что задача открыта, является ребёнком эпика, содержит обязательные маркеры, добавляет `tf-queued` и без дублей добавляет в campaign queue. Лимит по умолчанию — 8 задач за прогон (`--maxEpicTasks`).
+
+Планировщик запускается всегда, даже если эпик уже размечен: если делать нечего, он возвращает `ready` с пустым `createdIds`. Повторный запуск не плодит дубликаты — поиск по существующим детям идёт до создания. Без `--planEpic` генератор по-прежнему требует хотя бы один готовый лист.
+
 ## Динамическая очередь и решения лида
 
 Чтобы подбирать задачи, созданные во время прогона, укажи `--mode dynamic --slots N`.

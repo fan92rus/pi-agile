@@ -55,7 +55,10 @@ test('dynamic mode emits a static slot chain and a config artifact', () => {
     assert.equal(flow.phases[4].def, '{steps.prepare-slot-1.json.def}');
     assert.equal(flow.phases[2].defTrusted, true);
     assert.equal(flow.phases[4].defTrusted, true);
-    assert.equal(flow.phases[2].when, '{steps.prepare-slot-0.json.ready} == true');
+    // Idle slots still run a no-op generated def, so leaf phases must not be
+    // skipped by a `when` guard — otherwise campaign-report is blocked by the
+    // skipped upstream phase and the full cycle never reports.
+    assert.equal(flow.phases[2].when, undefined);
     const prepareSource = fs.readFileSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'prepare-slot.mjs'), 'utf8');
     assert.ok(prepareSource.includes('config.leafGenerator'), 'prepare-slot must generate the leaf def at runtime');
     assert.ok(flow.args.configPath.default.endsWith('config.json'));

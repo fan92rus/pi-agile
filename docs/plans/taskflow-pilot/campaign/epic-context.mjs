@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+/** Deterministic, read-only planning context for the start-of-campaign epic planner. */
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const fail = (message) => { console.error(`EPIC CONTEXT FAIL: ${message}`); process.exit(1); };
+const [configPath] = process.argv.slice(2);
+if (!configPath) fail('usage: node epic-context.mjs <config.json>');
+const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+const epicId = String(config.epicId || '');
+if (!/^[A-Za-z0-9._-]+$/.test(epicId)) fail(`unsafe epic id ${epicId}`);
+const [bin, ...prefix] = String(config.bdBin || 'bd').match(/\S+/g) || ['bd'];
+const bd = (args) => spawnSync(bin, [...prefix, ...args], {
+  cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true,
+});
+const json = (args, label) => {
+  const result = bd(args);
+  if (result.error || result.status !== 0) fail(`${label} failed: ${result.stderr || result.error?.message || 'unknown error'}`);
+  try {
+    const parsed = JSON.parse(result.stdout);
+    return Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+  } catch { fail(`${label} returned invalid JSON`); }
+};
+const eligible = (row) => {
+  const description = String(row?.description || '');
+  return row?.id && row.status !== 'closed'
+    && /(?:Files:|Файлы:)/.test(description) && description.includes('Acceptance:');
+};
+const summarize = (row) => ({
+  id: String(row.id),
+  title: String(row.title || ''),
+  status: String(row.status || ''),
+  description: String(row.description || '').slice(0, 1200),
+});
+const epic = json(['show', epicId, '--json'], `bd show ${epicId}`)[0];
+if (!epic) fail(`epic ${epicId} not found`);
+const children = json(['children', epicId, '--json'], `bd children ${epicId}`).map(summarize);
+const ready = json(['ready', '--json'], 'bd ready').map(summarize);
+const childIds = new Set(children.map((row) => row.id));
+const eligibleIds = [...new Set(children.filter(eligible).map((row) => String(row.id)))];
+const backlog = ready.filter((row) => eligible(row) && !childIds.has(row.id)).slice(0, 100);
+let repoFiles = [];
+try {
+  const listed = spawnSync('git', ['ls-files'], { cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true });
+  if (!listed.error && listed.status === 0) repoFiles = listed.stdout.split(/\r?\n/).filter(Boolean).slice(0, 500);
+} catch { /* repo map is best-effort */ }
+const context = {
+  epic: { id: String(epic.id), title: String(epic.title || ''), description: String(epic.description || '').slice(0, 4000) },
+  generatedAt: new Date().toISOString(),
+  openChildren: children.filter((row) => row.status !== 'closed'),
+  closedChildren: children.filter((row) => row.status === 'closed'),
+  eligibleIds,
+  backlog,
+  repoFiles,
+};
+fs.mkdirSync(path.dirname(config.epicContextPath), { recursive: true });
+fs.writeFileSync(config.epicContextPath, `${JSON.stringify(context, null, 2)}\n`, 'utf8');
+process.stdout.write(`${JSON.stringify({ epicId, children: children.length, eligibleIds: eligibleIds.length, repoFiles: repoFiles.length })}\n`);

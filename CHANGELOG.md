@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.9
+
+### Added
+- Optional `--planEpic true` campaign mode: a deterministic epic context reader and trusted `epic-plan` agent decompose an epic into eligible bd leaves before dynamic slots run.
+- Deterministic `epic-plan-apply` gate validates created ids, labels them `tf-queued` and appends them to the campaign queue without duplicates.
+
 ## 0.2.8
 
 ### Changed

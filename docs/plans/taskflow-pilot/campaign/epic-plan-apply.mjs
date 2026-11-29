@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+/** Deterministic gate for ids created by the trusted epic planner. */
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const fail = (message) => { console.error(`EPIC PLAN APPLY FAIL: ${message}`); process.exit(1); };
+const [configPath, idsArg = ''] = process.argv.slice(2);
+if (!configPath) fail('usage: node epic-plan-apply.mjs <config.json> <csv-ids>');
+const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+const maxTasks = config.maxEpicTasks === undefined ? 8 : Number(config.maxEpicTasks);
+if (!Number.isInteger(maxTasks) || maxTasks < 1) fail(`invalid maxEpicTasks ${maxTasks}`);
+const epicId = String(config.epicId || '');
+if (!/^[A-Za-z0-9._-]+$/.test(epicId)) fail(`unsafe epic id ${epicId}`);
+let parsedIds;
+const trimmed = idsArg.trim();
+if (trimmed.startsWith('[')) {
+  try { parsedIds = JSON.parse(trimmed); }
+  catch { fail('createdIds JSON is invalid'); }
+  if (!Array.isArray(parsedIds)) fail('createdIds JSON must be an array');
+} else if (trimmed.startsWith('{')) {
+  let plan;
+  try { plan = JSON.parse(trimmed); }
+  catch { fail('planner JSON is invalid'); }
+  parsedIds = plan?.createdIds;
+  if (!Array.isArray(parsedIds)) fail('planner JSON must contain a createdIds array');
+} else {
+  parsedIds = idsArg.split(/[,\s]+/);
+}
+const ids = [...new Set(parsedIds.map((id) => String(id).trim()).filter(Boolean))];
+if (ids.length > maxTasks) fail(`created ${ids.length} ids, limit is ${maxTasks}`);
+for (const id of ids) {
+  if (!/^[A-Za-z0-9._-]+$/.test(id)) fail(`unsafe task id ${id}`);
+}
+let queue;
+try { queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8')); }
+catch { fail(`cannot read queue ${config.queuePath}`); }
+queue.pending = Array.isArray(queue.pending) ? queue.pending.map(String) : [];
+queue.active = Array.isArray(queue.active) ? queue.active.map(String) : [];
+queue.completed = Array.isArray(queue.completed) ? queue.completed.map(String) : [];
+queue.skipped = Array.isArray(queue.skipped) ? queue.skipped : [];
+const seen = new Set([...queue.pending, ...queue.active, ...queue.completed]);
+const [bin, ...prefix] = String(config.bdBin || 'bd').match(/\S+/g) || ['bd'];
+const bd = (args) => spawnSync(bin, [...prefix, ...args], {
+  cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true,
+});
+const applied = [];
+const skipped = [];
+for (const id of ids) {
+  const shown = bd(['show', id, '--json']);
+  if (shown.error || shown.status !== 0) fail(`bd show ${id} failed: ${shown.stderr || shown.error?.message || 'unknown error'}`);
+  let row;
+  try { row = JSON.parse(shown.stdout); } catch { fail(`invalid bd show JSON for ${id}`); }
+  row = Array.isArray(row) ? row[0] : row;
+  const description = String(row?.description || '');
+  const eligible = row?.id === id && row.status !== 'closed'
+    && /(?:Files:|Файлы:)/.test(description) && description.includes('Acceptance:');
+  const parent = (row?.dependencies || []).some((dep) =>
+    (dep?.id === epicId || dep?.dependency?.id === epicId)
+    && (dep?.type === 'parent-child' || dep?.dependency_type === 'parent-child'));
+  if (!eligible || !parent) {
+    queue.skipped.push({ id, reason: 'not an eligible open epic child' });
+    skipped.push(id);
+    continue;
+  }
+  if (seen.has(id)) { skipped.push(id); continue; }
+  const labeled = bd(['label', 'add', id, 'tf-queued']);
+  if (labeled.error || labeled.status !== 0) fail(`bd label add ${id} failed: ${labeled.stderr || labeled.error?.message || 'unknown error'}`);
+  queue.pending.push(id);
+  seen.add(id);
+  applied.push(id);
+}
+fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
+fs.writeFileSync(config.queuePath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
+const artifact = { epicId, applied, skipped, pending: queue.pending.length, generatedAt: new Date().toISOString() };
+fs.mkdirSync(path.dirname(config.epicPlanApplyPath), { recursive: true });
+fs.writeFileSync(config.epicPlanApplyPath, `${JSON.stringify(artifact, null, 2)}\n`, 'utf8');
+process.stdout.write(`${JSON.stringify(artifact)}\n`);
