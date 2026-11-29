@@ -86,7 +86,7 @@ test('queue helpers allocate each queued task once and idle remaining slots', ()
     assert.equal(first.status, 0, first.stderr);
     const firstArtifact = JSON.parse(first.stdout);
     assert.deepEqual(firstArtifact.taskId, 'D-1');
-    assert.ok(firstArtifact.worktreeCwd.endsWith('slot-0'));
+    assert.ok(firstArtifact.worktreeCwd.endsWith(path.join('dynq', 'slot-0')));
     assert.equal(firstArtifact.sessionId, 'tf-leaf-D-1-s0-worker');
     assert.equal(firstArtifact.def.args.taskId.default, 'D-1');
     assert.match(firstArtifact.def.args.acceptanceFile.default, /D-1/);

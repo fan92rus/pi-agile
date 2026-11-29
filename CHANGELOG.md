@@ -3,6 +3,9 @@
 ## 0.2.10
 
 ### Fixed
+- Dynamic campaign worktrees are scoped by campaign name; preflight rejects stale worktrees from another repository or branch with a recovery hint.
+
+### Fixed
 - Epic planner now commits the bd export before dynamic leaf preflight; created children no longer leave the base repo dirty and fail with `Base repo must be clean`.
 - Epic planner prompt forbids creating repo-root scratch files such as `-`, which previously broke the clean-base gate.
 - Epic planner output contract no longer constrains optional `learned`/`leadQuestion` fields to strings.

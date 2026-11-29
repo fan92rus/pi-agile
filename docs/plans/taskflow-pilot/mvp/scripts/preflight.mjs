@@ -15,7 +15,25 @@ for (const [label, file] of [['taskId', taskId], ['acceptanceFile', acceptance],
     if (result.error || result.status !== 0) fail(`Task does not exist: ${file}`);
   } else if (!fs.existsSync(file)) fail(`${label} does not exist: ${file}`);
 }
-if (!fs.existsSync(worktree)) {
+const resolvedRepo = run(repo, ['rev-parse', '--show-toplevel']);
+if (resolvedRepo.error || resolvedRepo.status !== 0) fail('Could not resolve base repository root');
+const commonDir = (cwd) => {
+  const result = run(cwd, ['rev-parse', '--git-common-dir']);
+  if (result.error || result.status !== 0) return null;
+  return path.resolve(cwd, result.stdout.trim());
+};
+const normalizePath = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
+const expectedCommonDir = normalizePath(commonDir(repo) || '');
+if (fs.existsSync(worktree)) {
+  const actualCommonDir = commonDir(worktree);
+  const currentBranch = run(worktree, ['branch', '--show-current']);
+  if (!actualCommonDir || currentBranch.error || currentBranch.status !== 0) {
+    fail(`Existing worktree is stale or invalid at ${worktree}; remove it and retry`);
+  }
+  if (normalizePath(actualCommonDir) !== expectedCommonDir || currentBranch.stdout.trim() !== branch) {
+    fail(`Existing worktree at ${worktree} belongs to a different repository or branch (expected ${branch}); remove it and retry`);
+  }
+} else {
   const added = run(repo, ['worktree', 'add', '-b', branch, worktree, 'HEAD']);
   if (added.error || added.status !== 0) fail(`Could not create worktree: ${(added.stderr || added.error?.message || '').trim()}`);
 }

@@ -183,7 +183,8 @@ const criteria = [
 fs.writeFileSync(acceptanceFile, acceptance, 'utf8');
 fs.writeFileSync(criteriaFile, criteria, 'utf8');
 
-const worktreeCwd = path.join(config.worktreeRoot, `slot-${slotIndex}`);
+const campaignWorktreeRoot = path.join(config.worktreeRoot, String(config.name || 'campaign'));
+const worktreeCwd = path.join(campaignWorktreeRoot, `slot-${slotIndex}`);
 const slug = `${taskId}-s${slotIndex}`.replace(/[^A-Za-z0-9._-]/g, '-');
 const branch = `${config.branchPrefix}/${slug}`;
 const def = buildLeafDef({
