@@ -172,3 +172,15 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 - Fork dist and installed dist have identical SHA-256 for `index.js`, `runner.js` and `detached-view.js`; no source file is newer than the built dist.
 - Installed taskflow assets report `up-to-date` with no conflicts.
 - Earlier missing `fast-check` failure was a worktree module-resolution artifact; the gate wrapper now links the host `node_modules` junction before running the suite.
+
+## Async campaign: sync mode retirement and coverage stability
+
+- Epics: `pi-agile-ya6` (fork TaskFlow, 3 leaves) and `pi-agile-o9e` (pi-agile, 3 leaves). All six leaves are closed.
+- Fork campaign final report: `D:/tmp/taskflow-upstream/.pi/taskflows/results/campaign-tf-retire-sync-final.json` — `status: merged`, all leaves `merged: true`, `bdClosed: true`, `needsAttention: null`, `blockers: []`; final fork merge `e471445`.
+- pi-agile campaign final report: `.pi/taskflows/results/campaign-tf-async-stability-final.json` — `status: merged`, all leaves `merged: true`, `bdClosed: true`, `needsAttention: null`, `blockers: []`; final merge `f447b79`.
+- Runtime change: `action=run` rejects `detach !== true` with an actionable error; synchronous supervisor suppression/allowSupervisor crutches were removed; detached supervisor bridge remains opt-in.
+- Skill docs now state that synchronous mode is retired and campaigns must call `taskflow({ action: 'run', detach: true })`.
+- Campaign generator fix: the leaf planner expect schema no longer types optional `learned`/`leadQuestion` as strings; generated leaf-flow contracts were verified before retry.
+- New `validate:campaign-soak` CLI is registered in `package.json` and its tests are part of `npm test`.
+- Infrastructure problems fixed during the run: stale generated leaf-flow contract, concurrent campaigns racing on `.beads/issues.jsonl`, and an incompatible docs-leaf acceptance requiring worker-authored `GODEN`. Retries ran only failed leaves; merged leaves were not redone.
+- Final gates: `npm test` 288/288; fork gate `node D:/tmp/run-retire-sync-gate.mjs` 18/18; `tsc --noEmit -p packages/pi-taskflow/tsconfig.build.json` clean; installed dist SHA-256 matches rebuilt fork dist; installed skill matches repo skill.
