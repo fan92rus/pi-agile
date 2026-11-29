@@ -159,7 +159,9 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 
 ## Cross-repository final gates
 
-- Closed leaves: `pi-agile-7yv.7`, `.8`, `.10`, `.11`, `.12`.
-- `D:/tmp/taskflow-upstream`: fork commit/merge `7aa287e`.
-- `pi-agile` current HEAD at verification: `92ff5922b5cc020bce769d6e80b6ffe7e8ce10c4`.
-- Gate: `node D:/tmp/run-pbt-crossrepo-gates.mjs` — **failed** because `tests/campaign-properties.test.mjs` could not resolve installed dependency `fast-check` (`ERR_MODULE_NOT_FOUND`). Direct `npm test` likewise reported 282 passed, 1 failed for the same missing dependency. Cross-repo compile and targeted suite did not run because the gate stops at the first failure.
+- Closed leaves: `pi-agile-7yv.7`, `.8`, `.9`, `.10`, `.11`, `.12`.
+- `D:/tmp/taskflow-upstream`: final fork merge `7aa287e`; rebuilt `pi-taskflow` dist was synced to `C:/Users/user/.pi/agent/npm/node_modules/pi-taskflow/dist/`.
+- `pi-agile` verification HEAD: `77ecbb8`.
+- Gate: `node D:/tmp/run-pbt-crossrepo-gates.mjs` — **green**: npm test 286/286, fork TypeScript check clean, 7 targeted detached/supervisor tests passed.
+- Live induced failure: `detached-rpc-harness.mjs` with saved flow `tf-fail-detach` returned `evidence complete`; the parent-visible `taskflow-run-result` contained `Phase: deliberate-failure` and `Error: Script exited with code 7: LIVE DETACHED DIAGNOSTIC LINE`.
+- Earlier missing `fast-check` failure was a worktree module-resolution artifact; the gate wrapper now links the host `node_modules` junction before running the suite.
