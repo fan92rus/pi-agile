@@ -107,6 +107,7 @@ test('planEpic inserts deterministic context and trusted planner before slots', 
     assert.deepEqual(commit.dependsOn, ['epic-plan-apply']);
     assert.match(plan.task, /MAX TASKS/);
     assert.match(plan.task, /ready with empty createdIds/);
+    assert.match(plan.task, /never redirect output to a file named `-`/);
     const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
     assert.equal(config.planEpic, true);
     assert.equal(config.epicId, 'E-EMPTY');

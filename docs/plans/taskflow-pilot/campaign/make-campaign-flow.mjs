@@ -254,6 +254,7 @@ if (mode === 'static') {
         'Use bash and bd to inspect EPIC ID ' + opts.epic + ' with `bd show ' + opts.epic + ' --json`, `bd children ' + opts.epic + ' --json`, and `bd ready --json`.',
         'Search existing open and closed children by title before creating anything; update an existing open task rather than duplicating the same work.',
         'Create only missing leaves under --parent ' + opts.epic + ' with `bd create --title ... -d ... --json`. Every description must contain Files: (or Файлы:) and Acceptance:.',
+        'Never create files in the repo root and never redirect output to a file named `-`; write any temporary artifacts only under the OS temp directory.',
         'Link related work with `bd dep add <issue-id> <blocker-id>` where appropriate. Do not close or reopen any issue, commit, push, or edit .beads/ manually.',
         'Create at most MAX TASKS: ' + maxEpicTasks + '. If the epic is already covered, return ready with empty createdIds.',
         'Return createdIds in JSON; a deterministic script phase applies them to the campaign queue. Do not hand-edit the queue file.',
