@@ -10,7 +10,7 @@ const repoRoot = path.resolve('.');
 const campaignDir = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign');
 const mvpScripts = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts');
 const leafGenerator = path.join(mvpScripts, 'make-task-flow.mjs');
-const SEED = 20261129;
+const SEED = Number(process.env.CAMPAIGN_PROPERTY_SEED ?? 20261129);
 const RUNS = 8;
 
 function check(property, params = {}) {
@@ -150,6 +150,16 @@ test('property: dynamic-report status matches queue cleanliness and task results
     }));
   }
   t.diagnostic(`fast-check seed ${SEED}, ${RUNS} cases for each of 3 report scenarios`);
+});
+
+test('mutation controls: queue uniqueness, eligibility, and report status oracles reject violations', () => {
+  const assertQueueUnique = (buckets) => assert.equal(new Set(buckets).size, buckets.length);
+  const assertEligible = (issue) => assert.ok(issue.status === 'open' && issue.description.includes('Files:') && issue.description.includes('Acceptance:'));
+  const assertReportStatus = (status, allMerged, clean) => assert.equal(status, allMerged && clean ? 'merged' : 'failed');
+
+  assert.throws(() => assertQueueUnique(['A', 'A']), assert.AssertionError);
+  assert.throws(() => assertEligible({ status: 'open', description: 'Files: a.mjs' }), assert.AssertionError);
+  assert.throws(() => assertReportStatus('merged', true, false), assert.AssertionError);
 });
 
 test('property: generated planner flow preserves per-round contract', (t) => {

@@ -34,13 +34,15 @@ function fixture() {
     `  "NEW-1": { id: "NEW-1", status: "open", title: "New one", description: ${JSON.stringify(eligible)}, dependencies: [{ id: "E-EMPTY", type: "parent-child" }] },`,
     `  "NEW-2": { id: "NEW-2", status: "open", title: "New two", description: ${JSON.stringify(eligible)}, dependencies: [{ id: "E-EMPTY", type: "parent-child" }] },`,
     `  "BAD-1": { id: "BAD-1", status: "open", title: "Bad", description: "no markers", dependencies: [{ id: "E-EMPTY", type: "parent-child" }] },`,
+    `  "ORPHAN-1": { id: "ORPHAN-1", status: "open", title: "Orphan", description: ${JSON.stringify(eligible)}, dependencies: [{ id: "OTHER", type: "parent-child" }] },`,
     '};',
     'const children = { "E-EMPTY": [], "E-PLAN": [issues["C-1"], issues["C-2"]] };',
     'const write = (value) => process.stdout.write(JSON.stringify(value));',
     'if (args[0] === "show") { const issue = issues[args[1]]; if (!issue) process.exit(1); write(issue); process.exit(0); }',
     'if (args[0] === "children") { write(children[args[1]] || []); process.exit(0); }',
     'if (args[0] === "ready") { write(Object.values(issues).filter((row) => row.status === "open")); process.exit(0); }',
-    'if (args[0] === "label" || args[0] === "dep" || args[0] === "create") { write({ id: "NEW-1" }); process.exit(0); }',
+    'if (args[0] === "label") { if (process.env.FAIL_LABEL === args[2]) process.exit(1); write({ id: args[2], label: args[3] }); process.exit(0); }',
+    'if (args[0] === "dep" || args[0] === "create") { write({ id: "NEW-1" }); process.exit(0); }',
     'process.exit(1);',
     '',
   ].join('\n'));
@@ -173,6 +175,34 @@ test('epic-context writes a read-only planning artifact', () => {
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
 });
 
+test('epic-plan-apply rejects over-limit plans and label failures before queue insertion', () => {
+  const fx = fixture();
+  try {
+    const { result, out } = generate(fx, 'E-EMPTY', 'epic-apply-mutants');
+    assert.equal(result.status, 0, result.stderr);
+    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
+    const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
+    fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
+    config.maxEpicTasks = 1;
+    fs.writeFileSync(flow.args.configPath.default, JSON.stringify(config));
+    const queue = { version: 2, pending: [], active: [], completed: [], skipped: [] };
+    fs.writeFileSync(config.queuePath, JSON.stringify(queue));
+    const overLimit = spawnSync(process.execPath, [applyScript, flow.args.configPath.default, 'NEW-1,NEW-2'], { encoding: 'utf8', windowsHide: true });
+    assert.notEqual(overLimit.status, 0);
+    assert.match(overLimit.stderr, /limit is 1/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(config.queuePath, 'utf8')), queue);
+
+    config.maxEpicTasks = 8;
+    fs.writeFileSync(flow.args.configPath.default, JSON.stringify(config));
+    const labelFailure = spawnSync(process.execPath, [applyScript, flow.args.configPath.default, 'NEW-1'], {
+      encoding: 'utf8', windowsHide: true, env: { ...process.env, FAIL_LABEL: 'NEW-1' },
+    });
+    assert.notEqual(labelFailure.status, 0);
+    assert.match(labelFailure.stderr, /bd label add NEW-1 failed/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(config.queuePath, 'utf8')), queue);
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
 test('epic-plan-apply appends only eligible unique ids to the queue', () => {
   const fx = fixture();
   try {
@@ -189,6 +219,14 @@ test('epic-plan-apply appends only eligible unique ids to the queue', () => {
     assert.equal(run.status, 0, run.stderr);
     const queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
     assert.deepEqual(queue.pending, ['NEW-1', 'NEW-2']);
+    const appliedCalls = fs.readFileSync(fx.calls, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(appliedCalls.filter((args) => args[0] === 'label').map((args) => args.slice(1)), [
+      ['add', 'NEW-1', 'tf-queued'], ['add', 'NEW-2', 'tf-queued'],
+    ]);
+    for (const id of ['NEW-1', 'NEW-2']) {
+      const show = appliedCalls.find((args) => args[0] === 'show' && args[1] === id);
+      assert.ok(show, `${id} was validated as a direct epic child`);
+    }
     const artifact = JSON.parse(fs.readFileSync(config.epicPlanApplyPath, 'utf8'));
     assert.deepEqual(artifact.applied, ['NEW-1', 'NEW-2']);
     fs.writeFileSync(config.queuePath, `${JSON.stringify({ version: 2, pending: [], active: [], completed: [], skipped: [] })}\n`);
@@ -211,5 +249,12 @@ test('epic-plan-apply appends only eligible unique ids to the queue', () => {
     assert.equal(bad.status, 0, bad.stderr);
     const badQueue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
     assert.ok(badQueue.skipped.some((row) => row.id === 'BAD-1' && row.reason === 'not an eligible open epic child'));
+    const orphan = spawnSync(process.execPath, [applyScript, flow.args.configPath.default, 'ORPHAN-1'], {
+      cwd: fx.dir, encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(orphan.status, 0, orphan.stderr);
+    const linkedQueue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
+    assert.ok(!linkedQueue.pending.includes('ORPHAN-1'));
+    assert.ok(linkedQueue.skipped.some((row) => row.id === 'ORPHAN-1' && row.reason === 'not an eligible open epic child'));
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
 });
