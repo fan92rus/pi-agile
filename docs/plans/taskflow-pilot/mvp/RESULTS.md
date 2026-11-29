@@ -164,4 +164,8 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 - `pi-agile` verification HEAD: `77ecbb8`.
 - Gate: `node D:/tmp/run-pbt-crossrepo-gates.mjs` — **green**: npm test 286/286, fork TypeScript check clean, 7 targeted detached/supervisor tests passed.
 - Live induced failure: `detached-rpc-harness.mjs` with saved flow `tf-fail-detach` returned `evidence complete`; the parent-visible `taskflow-run-result` contained `Phase: deliberate-failure` and `Error: Script exited with code 7: LIVE DETACHED DIAGNOSTIC LINE`.
+- Live synchronous proof: a fresh `pi --mode rpc` process ran saved flow `tf-sync-supervisor-proof` without `detach`; the run completed in 8.6 s with output `NO_BRIDGE`, zero `tool_execution_start` frames for supervisor/intercom tools, and no stall despite an explicit `supervisor: parent` declaration in the flow.
+- Detached regression proof: `runner.test.ts` supervisor tests pass 2/2 (`stripSupervisorInstructions` plus the opt-in bridge test), so the default/detached path still exposes `contact_supervisor`.
+- Installed dist grep shows `allowSupervisor: false` on all three synchronous runTask sites in `dist/index.js`, and `createPiSubagentRunner` preserves the bridge by default.
+- Installed taskflow assets report `up-to-date` with no conflicts.
 - Earlier missing `fast-check` failure was a worktree module-resolution artifact; the gate wrapper now links the host `node_modules` junction before running the suite.
