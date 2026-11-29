@@ -128,6 +128,11 @@ function buildLeafDef({ taskId, acceptance, measure, packetDir, worktreeCwd, bra
     '--reviewerGuardrailsSessionId', `tf-leaf-${slug}-reviewer-guardrails`,
     '--out', out,
   ];
+  const plannerSessionId = config.plannerSessionId
+    ? `${config.plannerSessionId}-s${slotIndex}`
+    : `tf-campaign-planner-${config.name || 'campaign'}-s${slotIndex}`;
+  if (plannerSessionId) args.push('--plannerSessionId', plannerSessionId);
+  if (config.roundDigest) args.push('--roundDigest', config.roundDigest);
   if (acceptance) args.push('--acceptance', acceptance);
   if (measure) args.push('--measure', measure);
   if (config.queueParent) args.push('--queueParent', config.queueParent);

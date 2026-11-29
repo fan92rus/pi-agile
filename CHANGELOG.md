@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.7
+
+### Changed
+- Give the leaf planner trusted Bash/bd access to create and link follow-up tasks directly; remove plan-apply.
+- Reuse the planner session across rounds and feed achieved-work context through round digests.
+
 ## [0.2.6] - 2026-11-29
 
 ### Changed

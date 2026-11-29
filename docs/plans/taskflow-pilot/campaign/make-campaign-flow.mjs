@@ -56,6 +56,8 @@ const reuseReviewerSession = String(opts.reuseReviewerSession || 'false');
 if (!['true', 'false'].includes(reuseReviewerSession)) fail('--reuseReviewerSession must be true or false');
 const reviewerModel = opts.reviewerModel || 'opencode-go/hy4-flash-free';
 const plannerModel = opts.plannerModel || 'openai-codex/gpt-6-luna';
+const plannerSessionId = opts.plannerSessionId || `tf-campaign-planner-${opts.name || 'tf-campaign-mvp'}`;
+const roundDigest = opts.roundDigest || '';
 for (const [label, value] of [['--reviewerModel', reviewerModel], ['--plannerModel', plannerModel]]) {
   if (!/^[^\s]+$/.test(value)) fail(`${label} must be a non-empty model id without whitespace`);
 }
@@ -148,6 +150,9 @@ if (mode === 'static') {
       '--reviewerModel', reviewerModel,
       '--plannerModel', plannerModel,
     ];
+    if (opts.plannerSessionId) genArgs.push('--plannerSessionId', plannerSessionId);
+    else if (concurrency === 1) genArgs.push('--plannerSessionId', `${plannerSessionId}-s0`);
+    if (roundDigest) genArgs.push('--roundDigest', roundDigest);
     if (queueParent) genArgs.push('--queueParent', queueParent);
     genArgs.push('--out', slash(path.join(repo, '.pi', 'taskflows', `${leafFlowName}.json`)));
     const generated = spawnSync(process.execPath, [leafGenerator, ...genArgs], { cwd: repo, encoding: 'utf8' });
@@ -178,7 +183,7 @@ if (mode === 'static') {
   const config = {
     name, mode, repo, bdBin, worktreeRoot, branchPrefix, testCommand, maxCycles,
     slots: slotsNames, slotsCount: slots, reuseReviewerSession, reviewerModel,
-    plannerModel, mergeLock, queueParent, queuePath, decisionDir, flowProjectRoot,
+    plannerModel, plannerSessionId, roundDigest, mergeLock, queueParent, queuePath, decisionDir, flowProjectRoot,
     leafGenerator, queueInitScript, prepareSlotScript, dynamicReportScript,
     slotArtifactDir, dynamicDefDir, initialTasks: taskIds,
   };

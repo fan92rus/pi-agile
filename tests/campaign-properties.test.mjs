@@ -152,58 +152,40 @@ test('property: dynamic-report status matches queue cleanliness and task results
   t.diagnostic(`fast-check seed ${SEED}, ${RUNS} cases for each of 3 report scenarios`);
 });
 
-test('property: planner output never mutates the current task', (t) => {
-  for (const action of ['none', 'spawn', 'needsLeadDecision']) {
-    const childCountArb = action === 'none'
-      ? fc.integer({ min: 0, max: 3 })
-      : fc.integer({ min: 1, max: 3 });
-    check(fc.property(childCountArb, (childCount) => {
-      const fx = temp();
-      try {
-        const createIds = Array.from({ length: childCount }, (_, index) => `CHILD-${action}-${index}`);
-        const callsFile = path.join(fx.dir, 'calls.log');
-        const bdBin = writeBdShim(fx.dir, {}, createIds);
-        const queuePath = path.join(fx.dir, 'queue.json');
-        writeQueue(queuePath, { version: 2, pending: [], active: [], completed: [], skipped: [] });
-        const worktree = path.join(fx.dir, 'worktree');
-        fs.mkdirSync(path.join(worktree, '.taskflow-mvp'), { recursive: true });
-        const planning = {
-          action,
-          reason: 'property case',
-          leadQuestion: 'proceed?',
-          children: createIds.map((id) => ({ title: id, description: 'Files: a.mjs Acceptance: works' })),
-        };
-        const result = spawnSync(process.execPath, [path.join(mvpScripts, 'plan-apply.mjs')], {
-          encoding: 'utf8',
-          env: {
-            ...process.env,
-            TF_MVP_BD_BIN: bdBin,
-            TF_MVP_REPO: fx.dir,
-            TF_MVP_WORKTREE_CWD: worktree,
-            TF_MVP_FLOW_PROJECT_ROOT: fx.dir,
-            TF_MVP_TASK_ID: `PARENT-${action}`,
-            TF_MVP_QUEUE_PARENT: 'EPIC-1',
-            TF_MVP_QUEUE_PATH: queuePath,
-            TF_MVP_PLANNING_JSON: JSON.stringify(planning),
-            BD_CALLS_FILE: callsFile,
-            BD_COUNTER: path.join(fx.dir, 'counter'),
-          },
-        });
-        assert.equal(result.status, 0, result.stderr);
-        const decision = readJson(path.join(worktree, '.taskflow-mvp', 'planning.json'));
-        assert.equal(decision.action, action, 'action changed');
-        const expected = action === 'none' ? 0 : childCount;
-        assert.equal(decision.childIds.length, expected, 'wrong child count');
-        const queue = readJson(queuePath);
-        if (action === 'spawn') assert.deepEqual(queue.pending.sort(), createIds.sort(), 'spawned children not queued');
-        else assert.deepEqual(queue.pending, [], 'parked children entered queue');
-        const decisionsDir = path.join(fx.dir, '.pi', 'taskflows', 'lead-decisions');
-        const parked = fs.existsSync(decisionsDir) ? fs.readdirSync(decisionsDir).filter((name) => name.endsWith('.json')) : [];
-        assert.equal(parked.length, action === 'needsLeadDecision' ? expected : 0, 'wrong decision file count');
-        const calls = (fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8') : '').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
-        assert.ok(!calls.some((args) => ['close', 'reopen', 'update'].includes(args[0]) && args.includes(`PARENT-${action}`)), 'current task mutated');
-      } finally { fx.cleanup(); }
-    }));
-  }
-  t.diagnostic(`fast-check seed ${SEED}, ${RUNS} cases for each of 3 planner actions`);
+test('property: generated planner flow preserves per-round contract', (t) => {
+  const safe = fc.stringMatching(/^[A-Za-z0-9._-]{1,16}$/).filter((value) => !value.startsWith('--') && value !== '.' && value !== '..');
+  let cases = 0;
+  check(fc.property(safe, safe, safe, (taskId, plannerSessionId, roundDigest) => {
+    const fx = temp();
+    const queuePath = path.join(fx.dir, 'queue.json');
+    const queueParent = `PARENT-${taskId}`;
+    const flowName = `prop-${taskId}-${plannerSessionId}-${cases++}`;
+    try {
+      const result = spawnSync(process.execPath, [leafGenerator,
+        '--generic', 'true', '--taskId', taskId, '--repo', fx.dir,
+        '--worktree', path.join(fx.dir, 'worktree'), '--flowName', flowName,
+        '--queuePath', queuePath, '--queueParent', queueParent,
+        '--plannerSessionId', plannerSessionId, '--roundDigest', roundDigest,
+        '--out', path.join(fx.dir, 'flow.json')], { encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      const flow = readJson(path.join(fx.dir, 'flow.json'));
+      const plan = flow.phases.find((phase) => phase.id === 'plan');
+      assert.ok(plan);
+      for (const tool of ['read', 'grep', 'find', 'ls', 'bash']) assert.ok(plan.tools.includes(tool));
+      assert.equal(plan.session.id, '{args.plannerSessionId}');
+      assert.equal(flow.args.plannerSessionId.default, plannerSessionId);
+      assert.equal(flow.args.roundDigest.default, roundDigest);
+      assert.equal(plan.session.cleanup, 'keep');
+      assert.equal(plan.idempotent, false);
+      assert.ok(plan.expect.properties.action.enum.includes('ready'));
+      assert.ok(plan.expect.properties.action.enum.includes('needsLeadDecision'));
+      for (const text of ['ROUND DIGEST', roundDigest, queuePath, queueParent, taskId, 'bd create', 'dep', 'label']) assert.ok(plan.task.includes(text), `missing ${text}`);
+      assert.ok(!flow.phases.some((phase) => phase.id === 'plan-apply'));
+      assert.ok(flow.phases.find((phase) => phase.id === 'diff').dependsOn.includes('plan'));
+    } finally {
+      for (const name of [flowName, `${flowName}-cycle`, `${flowName}-loop`]) fs.rmSync(path.join(repoRoot, '.pi', 'taskflows', `${name}.json`), { force: true });
+      fx.cleanup();
+    }
+  }));
+  t.diagnostic(`fast-check seed ${SEED}, ${cases} generated planner flows`);
 });

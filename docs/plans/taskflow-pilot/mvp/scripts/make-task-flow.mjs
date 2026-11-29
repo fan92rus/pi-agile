@@ -63,6 +63,9 @@ const flowName = opts.flowName || `tf-leaf-mvp-${taskId}`;
 if (!/^(?!\.\.?$)[A-Za-z0-9._-]+$/.test(flowName)) fail('--flowName contains unsafe characters');
 const queueParent = opts.queueParent || '';
 const queuePath = opts.queuePath || '';
+const plannerSessionId = opts.plannerSessionId || `tf-leaf-mvp-${taskId}-planner`;
+const roundDigest = opts.roundDigest || '';
+if (!/^(?!\.\.?$)[A-Za-z0-9._-]+$/.test(plannerSessionId)) fail('--plannerSessionId contains unsafe characters');
 for (const [label, value] of [['--workerModel', workerModel], ['--reviewerModel', reviewerModel], ['--plannerModel', plannerModel]]) {
   if (!/^[^\s]+$/.test(value)) fail(`${label} must be a non-empty model id without whitespace`);
 }
@@ -192,6 +195,10 @@ if (repo !== slash(flowProjectRoot)) {
 const mainFlow = loadTemplate('flow.json');
 mainFlow.name = flowName;
 for (const phase of mainFlow.phases) {
+  if (phase.id === 'plan') {
+    phase.task = phase.task.replace('{args.roundDigest}', roundDigest).replace('{args.queuePath}', queuePath).replace('{args.queueParent}', queueParent).replace('{args.taskId}', taskId);
+  }
+
   if (phase.id === 'final-cycles') phase.use = loopName;
 }
 Object.assign(mainFlow.args, {
@@ -214,6 +221,8 @@ Object.assign(mainFlow.args, {
   plannerModel: { ...mainFlow.args.plannerModel, default: plannerModel },
   queueParent: { ...mainFlow.args.queueParent, default: queueParent },
   queuePath: { ...mainFlow.args.queuePath, default: queuePath },
+  plannerSessionId: { ...mainFlow.args.plannerSessionId, default: plannerSessionId },
+  roundDigest: { ...mainFlow.args.roundDigest, default: roundDigest },
 });
 applyModels(mainFlow);
 fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -227,5 +236,5 @@ console.log(JSON.stringify({
   cycleFlow: slash(path.join(tasksDir, `${cycleName}.json`)),
   loopFlow: slash(path.join(tasksDir, `${loopName}.json`)),
   taskId, repo, worktree, branch, filesHint, acceptanceFile, criteriaFile,
-  bdBin, mergeLock, testCommand, maxCycles, repeatMax: loopFlow.phases[0].repeat.max, reuseReviewerSession, workerModel, reviewerModel, plannerModel, flowName, queueParent, queuePath,
+  bdBin, mergeLock, testCommand, maxCycles, repeatMax: loopFlow.phases[0].repeat.max, reuseReviewerSession, workerModel, reviewerModel, plannerModel, plannerSessionId, roundDigest, flowName, queueParent, queuePath,
 }, null, 2));

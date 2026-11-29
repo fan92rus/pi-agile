@@ -1,5 +1,7 @@
 # Campaign layer over tf-leaf-mvp
 
+The trusted planner has Bash/bd access; plan-apply is removed. It appends newly created ids to the campaign queue. Its session is kept and reused, and `roundDigest` tells later rounds what was achieved.
+
 **Это активный путь кампаний:** он вызывается через skill
 [`agile-solve`](../../../../skills/agile-solve/SKILL.md), который генерирует flow,
 запускает его через `taskflow` и читает статус из артефактов. Старый `agile_run`
