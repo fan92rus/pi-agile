@@ -245,8 +245,6 @@ if (mode === 'static') {
           createdIds: { type: 'array' },
           dependencies: { type: 'array' },
           reason: { type: 'string' },
-          learned: { type: 'string' },
-          leadQuestion: { type: 'string' },
         },
       },
       dependsOn: [previous],
@@ -259,7 +257,7 @@ if (mode === 'static') {
         'Create at most MAX TASKS: ' + maxEpicTasks + '. If the epic is already covered, return ready with empty createdIds.',
         'Return createdIds in JSON; a deterministic script phase applies them to the campaign queue. Do not hand-edit the queue file.',
         'Before creating, linking or rewording any task, use contact_supervisor with reason need_decision to agree important product/architecture decisions, ambiguous scope, duplicate work, and unclear Files:/Acceptance: boundaries. Ask one concise question with options and your recommendation, wait for the answer, then continue in the same turn; do not ask about trivia.',
-        'Return JSON only with action ready/needsLeadDecision, createdIds, dependencies, reason, learned, leadQuestion.',
+        'Return JSON only with action ready/needsLeadDecision, createdIds, dependencies and reason. Optional learned/leadQuestion may be any JSON shape.',
         'ROUND DIGEST: ' + roundDigest,
       ].join('\n'),
     });

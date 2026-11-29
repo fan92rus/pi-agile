@@ -6,6 +6,9 @@
 - Optional `--planEpic true` campaign mode: a deterministic epic context reader and trusted `epic-plan` agent decompose an epic into eligible bd leaves before dynamic slots run.
 - Deterministic `epic-plan-apply` gate validates created ids, labels them `tf-queued` and appends them to the campaign queue without duplicates.
 
+### Fixed
+- Epic planner output contract no longer constrains optional `learned`/`leadQuestion` fields to strings; agents may return arrays or null without failing the phase.
+
 ## 0.2.8
 
 ### Changed

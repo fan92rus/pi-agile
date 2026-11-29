@@ -87,6 +87,8 @@ test('planEpic inserts deterministic context and trusted planner before slots', 
     assert.equal(plan.output, 'json');
     assert.deepEqual(plan.expect.required, ['action', 'createdIds']);
     assert.deepEqual(plan.expect.properties.action.enum, ['ready', 'needsLeadDecision']);
+    assert.equal(plan.expect.properties.learned, undefined);
+    assert.equal(plan.expect.properties.leadQuestion, undefined);
     assert.deepEqual(plan.dependsOn, ['epic-context']);
     assert.equal(plan.when, undefined, 'the planner runs even on an empty epic');
     assert.match(plan.task, /contact_supervisor/);
