@@ -3,6 +3,8 @@
 ## 0.2.10
 
 ### Fixed
+- Detached run failures now propagate phase id, error/stopReason and diagnostic output to the launching session.
+- Synchronous Taskflow runs suppress supervisor escalation; campaign worktrees are scoped by campaign name.
 - Dynamic campaign worktrees are scoped by campaign name; preflight rejects stale worktrees from another repository or branch with a recovery hint.
 
 ### Fixed

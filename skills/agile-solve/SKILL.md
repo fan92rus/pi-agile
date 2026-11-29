@@ -47,6 +47,8 @@ flow не создаём.
 - Известны абсолютные пути: `<repo>`, `<bd>` (путь к бинарнику bd), host project root,
   откуда taskflow видит сгенерированный flow.
 
+Синхронные запуски Taskflow подавляют escalation через `contact_supervisor`; финальные ошибки detached-запусков проверяйте PI-RPC harness.
+
 ## Шаги
 
 ### 1. Сгенерировать campaign flow

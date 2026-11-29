@@ -156,3 +156,10 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 - new при том же ревьюере `gpt-6-luna`: **−68.6% fresh**, **−45.5% cacheRead**, **−62.5% cost**, **−51.1% turns**, **−49.7% wall**.
 
 Вывод: большая часть выигрыша в токенах и turns дают clean-skip + корректный cross-run cache; смена ревьюера на `hy4-flash-free` даёт дополнительный выигрыш именно в деньгах. В варианте с тем же `gpt-6-luna` первые ревью попали в cross-run cache, поэтому fresh упал сильнее, а cacheRead остался высоким — это ожидаемый эффект стабильного fingerprint. Все шесть прогонов завершились `2/2 done`, merge и bd close зелёные.
+
+## Cross-repository final gates
+
+- Closed leaves: `pi-agile-7yv.7`, `.8`, `.10`, `.11`, `.12`.
+- `D:/tmp/taskflow-upstream`: fork commit/merge `7aa287e`.
+- `pi-agile` current HEAD at verification: `92ff5922b5cc020bce769d6e80b6ffe7e8ce10c4`.
+- Gate: `node D:/tmp/run-pbt-crossrepo-gates.mjs` — **failed** because `tests/campaign-properties.test.mjs` could not resolve installed dependency `fast-check` (`ERR_MODULE_NOT_FOUND`). Direct `npm test` likewise reported 282 passed, 1 failed for the same missing dependency. Cross-repo compile and targeted suite did not run because the gate stops at the first failure.
