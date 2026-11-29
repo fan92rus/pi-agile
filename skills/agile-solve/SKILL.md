@@ -47,7 +47,7 @@ flow не создаём.
 - Известны абсолютные пути: `<repo>`, `<bd>` (путь к бинарнику bd), host project root,
   откуда taskflow видит сгенерированный flow.
 
-Синхронные запуски Taskflow подавляют escalation через `contact_supervisor`; финальные ошибки detached-запусков проверяйте PI-RPC harness.
+Синхронный режим выведен из эксплуатации: post-reload smoke test показал, что при таком запуске отсутствует bridge `contact_supervisor`. Не запускайте кампании синхронно. Только detached-вызов с `detach: true` поддерживает supervisor escalation; после запроса решения detached-воркер ждёт ответ основной сессии и продолжает в том же ходе. Передавайте таймаут, соразмерный длительности кампании, и проверяйте завершение/ошибки detached-запуска по результатам Taskflow (при необходимости — через PI-RPC harness).
 
 ## Шаги
 
@@ -79,10 +79,10 @@ node <repo>/.pi/taskflows/tf/campaign/make-campaign-flow.mjs \
 ### 2. Запустить
 
 ```text
-taskflow({ action: 'run', name: '<name>', cwd: '<host project root>' })
+taskflow({ action: 'run', name: '<name>', cwd: '<host project root>', detach: true })
 ```
 
-Запуск долгий: задай таймаут, соразмерный числу листьев и длительности гейта.
+Запуск долгий: задай таймаут, соразмерный числу листьев и длительности гейта. Всегда используй `detach: true`: синхронный режим не поддерживается и не передаёт supervisor escalation. При `contact_supervisor` detached-воркер приостанавливается до ответа основной сессии, затем продолжает работу в том же ходе.
 Параллелизм задан полем `concurrency` сгенерированного flow; спринтов и волн нет.
 
 ### 3. Читать статус
