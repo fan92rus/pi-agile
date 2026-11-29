@@ -80,10 +80,10 @@ node docs/plans/taskflow-pilot/campaign/make-campaign-flow.mjs \
 Порядок фаз:
 
 ```text
-queue-init → epic-context → epic-plan → epic-plan-apply → prepare-slot-N → leaf-slot-N → campaign-report
+queue-init → epic-context → epic-plan → epic-plan-apply → epic-plan-commit → prepare-slot-N → leaf-slot-N → campaign-report
 ```
 
-`epic-context` — детерминированный script: он читает `bd show`, `bd children`, `bd ready` и список файлов репозитория. `epic-plan` — доверенный агент с bash/bd и persistent session; он создаёт недостающие задачи под эпиком с `Files:`/`Acceptance:`, связывает зависимости, при неоднозначности спрашивает лида через `contact_supervisor` и возвращает JSON `ready | needsLeadDecision`. Новые id проходят через детерминированный `epic-plan-apply.mjs`: он проверяет, что задача открыта, является ребёнком эпика, содержит обязательные маркеры, добавляет `tf-queued` и без дублей добавляет в campaign queue. Лимит по умолчанию — 8 задач за прогон (`--maxEpicTasks`).
+`epic-context` — детерминированный script: он читает `bd show`, `bd children`, `bd ready` и список файлов репозитория. `epic-plan` — доверенный агент с bash/bd и persistent session; он создаёт недостающие задачи под эпиком с `Files:`/`Acceptance:`, связывает зависимости, при неоднозначности спрашивает лида через `contact_supervisor` и возвращает JSON `ready | needsLeadDecision`. Новые id проходят через детерминированный `epic-plan-apply.mjs`: он проверяет, что задача открыта, является ребёнком эпика, содержит обязательные маркеры, добавляет `tf-queued` и без дублей добавляет в campaign queue. `epic-plan-commit.mjs` экспортирует bd и коммитит `.beads/issues.jsonl`, чтобы base repo был чистым перед preflight листьев. Лимит по умолчанию — 8 задач за прогон (`--maxEpicTasks`).
 
 Планировщик запускается всегда, даже если эпик уже размечен: если делать нечего, он возвращает `ready` с пустым `createdIds`. Повторный запуск не плодит дубликаты — поиск по существующим детям идёт до создания. Без `--planEpic` генератор по-прежнему требует хотя бы один готовый лист.
 

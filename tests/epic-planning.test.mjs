@@ -69,6 +69,7 @@ test('planEpic inserts deterministic context and trusted planner before slots', 
       'epic-context',
       'epic-plan',
       'epic-plan-apply',
+      'epic-plan-commit',
       'prepare-slot-0', 'leaf-slot-0',
       'prepare-slot-1', 'leaf-slot-1',
       'campaign-report',
@@ -100,6 +101,10 @@ test('planEpic inserts deterministic context and trusted planner before slots', 
     assert.ok(apply.run.some((part) => String(part).includes('epic-plan-apply.mjs')));
     assert.ok(apply.run.includes('{steps.epic-plan.output}'));
     assert.deepEqual(apply.dependsOn, ['epic-plan']);
+    const commit = flow.phases.find((phase) => phase.id === 'epic-plan-commit');
+    assert.equal(commit.type, 'script');
+    assert.ok(commit.run.some((part) => String(part).includes('epic-plan-commit.mjs')));
+    assert.deepEqual(commit.dependsOn, ['epic-plan-apply']);
     assert.match(plan.task, /MAX TASKS/);
     assert.match(plan.task, /ready with empty createdIds/);
     const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));

@@ -1,13 +1,16 @@
 # Changelog
 
+## 0.2.10
+
+### Fixed
+- Epic planner now commits the bd export before dynamic leaf preflight; created children no longer leave the base repo dirty and fail with `Base repo must be clean`.
+- Epic planner output contract no longer constrains optional `learned`/`leadQuestion` fields to strings.
+
 ## 0.2.9
 
 ### Added
 - Optional `--planEpic true` campaign mode: a deterministic epic context reader and trusted `epic-plan` agent decompose an epic into eligible bd leaves before dynamic slots run.
 - Deterministic `epic-plan-apply` gate validates created ids, labels them `tf-queued` and appends them to the campaign queue without duplicates.
-
-### Fixed
-- Epic planner output contract no longer constrains optional `learned`/`leadQuestion` fields to strings; agents may return arrays or null without failing the phase.
 
 ## 0.2.8
 

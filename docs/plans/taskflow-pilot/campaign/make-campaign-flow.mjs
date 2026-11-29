@@ -39,6 +39,7 @@ const dynamicReportScript = slash(path.join(campaignDir, 'dynamic-report.mjs'));
 const queueInitScript = slash(path.join(campaignDir, 'queue-init.mjs'));
 const epicContextScript = slash(path.join(campaignDir, 'epic-context.mjs'));
 const epicPlanApplyScript = slash(path.join(campaignDir, 'epic-plan-apply.mjs'));
+const epicPlanCommitScript = slash(path.join(campaignDir, 'epic-plan-commit.mjs'));
 const prepareSlotScript = slash(path.join(campaignDir, 'prepare-slot.mjs'));
 const flowProjectRoot = slash(path.resolve(campaignDir, '../../../..'));
 
@@ -195,7 +196,7 @@ if (mode === 'static') {
     name, mode, repo, bdBin, worktreeRoot, branchPrefix, testCommand, maxCycles,
     slots: slotsNames, slotsCount: slots, reuseReviewerSession, reviewerModel,
     plannerModel, plannerSessionId, roundDigest, mergeLock, queueParent, queuePath, decisionDir, flowProjectRoot,
-    leafGenerator, queueInitScript, epicContextScript, epicPlanApplyScript, prepareSlotScript, dynamicReportScript,
+    leafGenerator, queueInitScript, epicContextScript, epicPlanApplyScript, epicPlanCommitScript, prepareSlotScript, dynamicReportScript,
     slotArtifactDir, dynamicDefDir, initialTasks: taskIds,
     planEpic: planEpicEnabled, epicId: opts.epic || '', epicContextPath, epicPlanApplyPath, maxEpicTasks,
   };
@@ -269,6 +270,14 @@ if (mode === 'static') {
       dependsOn: ['epic-plan'],
     });
     previous = 'epic-plan-apply';
+    phases.push({
+      id: 'epic-plan-commit',
+      type: 'script',
+      run: ['node', epicPlanCommitScript, configPath],
+      timeout: 60000,
+      dependsOn: [previous],
+    });
+    previous = 'epic-plan-commit';
   }
   for (let index = 0; index < slots; index += 1) {
     const prepareId = `prepare-slot-${index}`;
