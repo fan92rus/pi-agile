@@ -1,15 +1,25 @@
 #!/usr/bin/env node
-/** Select the next queued bd leaf and prepare runtime args for the generic leaf flow. */
+/** Select the next queued bd leaf and generate its leaf flow def at runtime. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const fail = (message) => { console.error(`PREPARE SLOT FAIL: ${message}`); process.exit(1); };
+const slash = (p) => String(p).replaceAll('\\', '/');
 const [configPath, slotArg] = process.argv.slice(2);
 const slotIndex = Number(slotArg || 0);
 if (!configPath || !Number.isInteger(slotIndex) || slotIndex < 0) fail('usage: node prepare-slot.mjs <config.json> <slotIndex>');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 if (!Array.isArray(config.slots) || slotIndex >= config.slots.length) fail(`slot index ${slotIndex} is outside the configured slot pool`);
+const dynamicDefDir = config.dynamicDefDir || path.join(config.flowProjectRoot || config.repo, '.pi', 'taskflows', `dynamic-defs-${config.name || 'campaign'}`);
+fs.mkdirSync(dynamicDefDir, { recursive: true });
+const idleDef = () => ({
+  name: `tf-dynamic-idle-${config.name || 'campaign'}-${slotIndex}`,
+  phases: [{
+    id: 'idle', type: 'script', cwd: slash(config.repo),
+    run: ['node', '-e', 'console.log("IDLE")'], final: true,
+  }],
+});
 const queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
 const [bin, ...prefix] = String(config.bdBin || 'bd').match(/\S+/g) || ['bd'];
 const bd = (args) => spawnSync(bin, [...prefix, ...args], {
@@ -93,10 +103,49 @@ function field(description, markers) {
   return rest.slice(0, ends.length ? Math.min(...ends) : rest.length).trim();
 }
 
+function buildLeafDef({ taskId, acceptance, measure, packetDir, worktreeCwd, branch, filesHint, slug }) {
+  const safeName = String(taskId).replace(/[^A-Za-z0-9._-]/g, '-');
+  const flowName = `tf-dynamic-leaf-${config.name || 'campaign'}-${slotIndex}-${safeName}`;
+  const out = slash(path.join(dynamicDefDir, `${flowName}.json`));
+  const args = [
+    '--generic', 'true',
+    '--taskId', taskId,
+    '--flowName', flowName,
+    '--repo', slash(config.repo),
+    '--worktree', slash(worktreeCwd),
+    '--branch', branch,
+    '--bdBin', config.bdBin,
+    '--mergeLock', config.mergeLock,
+    '--testCommand', config.testCommand,
+    '--maxCycles', String(config.maxCycles),
+    '--reuseReviewerSession', String(config.reuseReviewerSession),
+    '--reviewerModel', config.reviewerModel,
+    '--plannerModel', config.plannerModel,
+    '--filesHint', filesHint,
+    '--artifactsDir', slash(packetDir),
+    '--sessionId', `tf-leaf-${slug}-worker`,
+    '--reviewerCorrectnessSessionId', `tf-leaf-${slug}-reviewer-correctness`,
+    '--reviewerGuardrailsSessionId', `tf-leaf-${slug}-reviewer-guardrails`,
+    '--out', out,
+  ];
+  if (acceptance) args.push('--acceptance', acceptance);
+  if (measure) args.push('--measure', measure);
+  if (config.queueParent) args.push('--queueParent', config.queueParent);
+  args.push('--queuePath', slash(config.queuePath));
+  const generated = spawnSync(process.execPath, [config.leafGenerator, ...args], {
+    cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true,
+  });
+  if (generated.error || generated.status !== 0) {
+    fail(`leaf generator failed for ${taskId}: ${generated.stderr || generated.error?.message || 'unknown error'}`);
+  }
+  try { return JSON.parse(fs.readFileSync(out, 'utf8')); }
+  catch { fail(`generated leaf def is invalid JSON: ${out}`); }
+}
+
 const base = { slot: slotIndex, phaseId: `leaf-slot-${slotIndex}`, taskId: null, ready: false };
 if (!issue) {
   fs.writeFileSync(config.queuePath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
-  const artifact = { ...base, repo: config.repo, worktreeCwd: '', branch: '', filesHint: '', acceptanceFile: '', criteriaFile: '' };
+  const artifact = { ...base, repo: config.repo, worktreeCwd: '', branch: '', filesHint: '', acceptanceFile: '', criteriaFile: '', def: idleDef() };
   fs.writeFileSync(path.join(config.slotArtifactDir, `${config.slots[slotIndex]}.json`), `${JSON.stringify(artifact, null, 2)}\n`, 'utf8');
   process.stdout.write(`${JSON.stringify(artifact)}\n`);
   process.exit(0);
@@ -131,19 +180,24 @@ fs.writeFileSync(criteriaFile, criteria, 'utf8');
 
 const worktreeCwd = path.join(config.worktreeRoot, `slot-${slotIndex}`);
 const slug = `${taskId}-s${slotIndex}`.replace(/[^A-Za-z0-9._-]/g, '-');
+const branch = `${config.branchPrefix}/${slug}`;
+const def = buildLeafDef({
+  taskId, acceptance: acceptanceClause, measure, packetDir, worktreeCwd, branch, filesHint, slug,
+});
 const artifact = {
   ...base,
   taskId,
   ready: true,
   repo: config.repo,
   worktreeCwd,
-  branch: `${config.branchPrefix}/${slug}`,
+  branch,
   filesHint,
   acceptanceFile,
   criteriaFile,
   sessionId: `tf-leaf-${slug}-worker`,
   reviewerCorrectnessSessionId: `tf-leaf-${slug}-reviewer-correctness`,
   reviewerGuardrailsSessionId: `tf-leaf-${slug}-reviewer-guardrails`,
+  def,
 };
 queue.active.push(taskId);
 fs.writeFileSync(config.queuePath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');

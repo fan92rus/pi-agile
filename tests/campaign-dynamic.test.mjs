@@ -49,18 +49,19 @@ test('dynamic mode emits a static slot chain and a config artifact', () => {
       'prepare-slot-1', 'leaf-slot-1',
       'campaign-report',
     ]);
-    assert.equal(flow.phases[2].use, 'tf-dynamic-leaf-dyn-0');
-    assert.equal(flow.phases[4].use, 'tf-dynamic-leaf-dyn-1');
-    assert.equal(flow.phases[2].with.taskId, '{steps.prepare-slot-0.json.taskId}');
-    assert.equal(flow.phases[4].with.branch, '{steps.prepare-slot-1.json.branch}');
-    assert.equal(flow.phases[2].with.worktreeCwd, '{steps.prepare-slot-0.json.worktreeCwd}');
-    assert.equal(flow.phases[2].with.sessionId, '{steps.prepare-slot-0.json.sessionId}');
+    assert.equal(flow.phases[2].use, undefined);
+    assert.equal(flow.phases[4].use, undefined);
+    assert.equal(flow.phases[2].def, '{steps.prepare-slot-0.json.def}');
+    assert.equal(flow.phases[4].def, '{steps.prepare-slot-1.json.def}');
+    assert.equal(flow.phases[2].defTrusted, true);
+    assert.equal(flow.phases[4].defTrusted, true);
     assert.equal(flow.phases[2].when, '{steps.prepare-slot-0.json.ready} == true');
     const prepareSource = fs.readFileSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'prepare-slot.mjs'), 'utf8');
-    assert.ok(!prepareSource.includes('config.leafGenerator'), 'prepare-slot must not regenerate saved flows');
+    assert.ok(prepareSource.includes('config.leafGenerator'), 'prepare-slot must generate the leaf def at runtime');
     assert.ok(flow.args.configPath.default.endsWith('config.json'));
     const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
     assert.equal(config.queueParent, 'E-1');
+    assert.ok(config.dynamicDefDir.endsWith('dynamic-defs-dyn'));
     assert.deepEqual(config.initialTasks, ['D-1', 'D-2']);
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
 });
@@ -84,6 +85,12 @@ test('queue helpers allocate each queued task once and idle remaining slots', ()
     assert.deepEqual(firstArtifact.taskId, 'D-1');
     assert.ok(firstArtifact.worktreeCwd.endsWith('slot-0'));
     assert.equal(firstArtifact.sessionId, 'tf-leaf-D-1-s0-worker');
+    assert.equal(firstArtifact.def.args.taskId.default, 'D-1');
+    assert.match(firstArtifact.def.args.acceptanceFile.default, /D-1/);
+    assert.equal(
+      String(firstArtifact.def.args.acceptanceFile.default).replaceAll('\\', '/'),
+      String(firstArtifact.acceptanceFile).replaceAll('\\', '/'),
+    );
     const second = run('prepare-slot.mjs', '1');
     assert.equal(second.status, 0, second.stderr);
     const secondArtifact = JSON.parse(second.stdout);
@@ -93,7 +100,10 @@ test('queue helpers allocate each queued task once and idle remaining slots', ()
     assert.equal(run('prepare-slot.mjs', '3').status, 1);
     const third = run('prepare-slot.mjs', '2');
     assert.equal(third.status, 0, third.stderr);
-    assert.equal(JSON.parse(third.stdout).ready, false);
+    const thirdArtifact = JSON.parse(third.stdout);
+    assert.equal(thirdArtifact.ready, false);
+    assert.equal(thirdArtifact.def.name, 'tf-dynamic-idle-dynq-2');
+    assert.equal(thirdArtifact.def.phases[0].type, 'script');
     const q = JSON.parse(fs.readFileSync(path.join(fx.dir, '.pi', 'taskflows', 'queue-dynq.json'), 'utf8'));
     assert.deepEqual(q.active, ['D-1', 'D-2']);
     assert.deepEqual(q.pending, []);

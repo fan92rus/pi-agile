@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.6] - 2026-11-29
+
+### Changed
+- Dynamic campaigns now generate a task-specific leaf def at runtime and execute it via `flow{def}` with `defTrusted: true`; pre-generated generic slot flows are no longer used.
+
 ## [0.2.5] - 2026-11-29
 
 ### Fixed

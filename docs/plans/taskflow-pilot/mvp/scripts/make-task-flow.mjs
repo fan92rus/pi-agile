@@ -102,8 +102,10 @@ function field(markers) {
 const filesHint = opts.filesHint
   || field(['Files:', 'Файлы:']).replace(/\.$/, '').split(/[,;]/).map((s) => s.trim()).filter(Boolean).join(',')
   || (generic ? '' : fail('filesHint not provided and no Files:/Файлы: field found in bd description'));
-const acceptanceClause = field(['Acceptance:']) || (generic ? '' : fail('no Acceptance: field found in bd description'));
-const measure = field(['Метод измерения:']);
+const genericAcceptance = String(opts.acceptance || '');
+const genericMeasure = String(opts.measure || '');
+const acceptanceClause = field(['Acceptance:']) || genericAcceptance || (generic ? '' : fail('no Acceptance: field found in bd description'));
+const measure = field(['Метод измерения:']) || genericMeasure;
 const acceptanceFile = slash(path.join(artifactsDir, 'acceptance.md'));
 const criteriaFile = slash(path.join(artifactsDir, 'criteria.md'));
 
