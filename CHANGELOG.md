@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.8
+
+### Changed
+- Trusted planner escalates important decisions and unclear task wording to the launching session via `contact_supervisor` with `need_decision`.
+
 ## 0.2.7
 
 ### Changed

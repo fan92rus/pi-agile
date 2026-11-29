@@ -176,6 +176,8 @@ test('property: generated planner flow preserves per-round contract', (t) => {
       assert.equal(flow.args.plannerSessionId.default, plannerSessionId);
       assert.equal(flow.args.roundDigest.default, roundDigest);
       assert.equal(plan.session.cleanup, 'keep');
+      assert.deepEqual(plan.supervisor, { target: 'parent', timeoutMs: 600000 });
+      assert.ok(plan.task.includes('contact_supervisor') && plan.task.includes('need_decision'));
       assert.equal(plan.idempotent, false);
       assert.ok(plan.expect.properties.action.enum.includes('ready'));
       assert.ok(plan.expect.properties.action.enum.includes('needsLeadDecision'));

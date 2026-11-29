@@ -77,6 +77,9 @@ test('planner contract includes campaign queue effects and round context', () =>
   const plan = flow.phases.find((phase) => phase.id === 'plan');
   assert.match(plan.task, /append.*queue|queue.*append/i);
   assert.match(plan.task, /ROUND DIGEST/);
+  assert.deepEqual(plan.supervisor, { target: 'parent', timeoutMs: 600000 });
+  assert.match(plan.task, /contact_supervisor/);
+  assert.match(plan.task, /need_decision/);
   assert.ok(flow.args.plannerSessionId);
   assert.ok(flow.args.roundDigest);
 });
