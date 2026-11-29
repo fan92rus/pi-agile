@@ -41,6 +41,7 @@ const opts = parseArgs(process.argv.slice(2));
 
 const taskId = opts.taskId || fail('--taskId is required');
 if (!/^(?!\.\.?$)[A-Za-z0-9._-]+$/.test(taskId)) fail('--taskId contains unsafe characters');
+const generic = String(opts.generic || 'false') === 'true';
 const repo = slash(path.resolve(opts.repo || process.cwd()));
 const repoKey = createHash('sha256').update(repo).digest('hex').slice(0, 12);
 const mergeLock = slash(path.resolve(opts.mergeLock || path.join(os.tmpdir(), `tf-leaf-mvp-merge-${repoKey}.lock`)));
@@ -72,16 +73,19 @@ fs.mkdirSync(artifactsDir, { recursive: true });
 fs.mkdirSync(tasksDir, { recursive: true });
 
 const bdParts = bdBin.match(/\S+/g) || ['bd'];
-const bdShow = spawnSync(bdParts[0], [...bdParts.slice(1), 'show', taskId, '--json'], {
-  cwd: repo, encoding: 'utf8', shell: false, windowsHide: true,
-});
-if (bdShow.error || bdShow.status !== 0) {
-  fail(`bd show failed: ${(bdShow.stderr || bdShow.error?.message || '').trim()}`);
+let issue = { id: taskId, title: taskId, description: '', status: 'open' };
+if (!generic) {
+  const bdShow = spawnSync(bdParts[0], [...bdParts.slice(1), 'show', taskId, '--json'], {
+    cwd: repo, encoding: 'utf8', shell: false, windowsHide: true,
+  });
+  if (bdShow.error || bdShow.status !== 0) {
+    fail(`bd show failed: ${(bdShow.stderr || bdShow.error?.message || '').trim()}`);
+  }
+  let parsed;
+  try { parsed = JSON.parse(bdShow.stdout); } catch { fail('bd show returned invalid JSON'); }
+  issue = Array.isArray(parsed) ? parsed.find((row) => row?.id === taskId) || parsed[0] : parsed;
+  if (!issue?.id || issue.status === 'closed') fail(`task ${taskId} is missing or already closed`);
 }
-let parsed;
-try { parsed = JSON.parse(bdShow.stdout); } catch { fail('bd show returned invalid JSON'); }
-const issue = Array.isArray(parsed) ? parsed.find((row) => row?.id === taskId) || parsed[0] : parsed;
-if (!issue?.id || issue.status === 'closed') fail(`task ${taskId} is missing or already closed`);
 const description = String(issue.description || '');
 const MARKERS = ['Files:', 'Файлы:', 'Acceptance:', 'Метод измерения:'];
 function field(markers) {
@@ -97,8 +101,8 @@ function field(markers) {
 
 const filesHint = opts.filesHint
   || field(['Files:', 'Файлы:']).replace(/\.$/, '').split(/[,;]/).map((s) => s.trim()).filter(Boolean).join(',')
-  || fail('filesHint not provided and no Files:/Файлы: field found in bd description');
-const acceptanceClause = field(['Acceptance:']) || fail('no Acceptance: field found in bd description');
+  || (generic ? '' : fail('filesHint not provided and no Files:/Файлы: field found in bd description'));
+const acceptanceClause = field(['Acceptance:']) || (generic ? '' : fail('no Acceptance: field found in bd description'));
 const measure = field(['Метод измерения:']);
 const acceptanceFile = slash(path.join(artifactsDir, 'acceptance.md'));
 const criteriaFile = slash(path.join(artifactsDir, 'criteria.md'));

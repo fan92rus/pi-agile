@@ -3,8 +3,8 @@
  * Build a campaign flow from bd leaves by reusing the generated one-task MVP.
  *
  * static mode: one saved leaf flow per initial leaf.
- * dynamic mode: a static chain of slots; each slot regenerates its saved flow
- * from the current bd queue, so leaves created during the run can be executed.
+ * dynamic mode: a static chain of slots; generic per-slot leaf flows are
+ * generated up front and receive the current bd queue item through runtime args.
  */
 
 import fs from 'node:fs';
@@ -184,18 +184,34 @@ if (mode === 'static') {
   fs.mkdirSync(slotArtifactDir, { recursive: true });
   fs.mkdirSync(decisionDir, { recursive: true });
   fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
-  for (const slotName of slotsNames) {
-    const noopFlow = {
-      name: slotName,
-      phases: [{
-        id: 'idle',
-        type: 'script',
-        run: ['node', '-e', 'console.log(JSON.stringify({status:"idle"}))'],
-        output: 'json',
-        final: true,
-      }],
-    };
-    fs.writeFileSync(slash(path.join(flowProjectRoot, '.pi', 'taskflows', `${slotName}.json`)), `${JSON.stringify(noopFlow, null, 2)}\n`, 'utf8');
+  // Saved flow definitions are frozen for one top-level execution, so slot
+  // flows cannot be rewritten mid-run. Generate one generic flow per slot
+  // with a stable worktree cwd; task-specific data travels via `with`.
+  const leafFlowNames = [];
+  for (let index = 0; index < slots; index += 1) {
+    const leafFlowName = `tf-dynamic-leaf-${name}-${index}`;
+    leafFlowNames.push(leafFlowName);
+    const leafFlowPath = slash(path.join(flowProjectRoot, '.pi', 'taskflows', `${leafFlowName}.json`));
+    const leafArgs = [
+      '--generic', 'true',
+      '--taskId', leafFlowName,
+      '--flowName', leafFlowName,
+      '--repo', repo,
+      '--worktree', slash(path.join(worktreeRoot, `slot-${index}`)),
+      '--branch', `${branchPrefix}/${leafFlowName}-generic`,
+      '--bdBin', bdBin,
+      '--mergeLock', mergeLock,
+      '--testCommand', testCommand,
+      '--maxCycles', String(maxCycles),
+      '--reuseReviewerSession', reuseReviewerSession,
+      '--reviewerModel', reviewerModel,
+      '--plannerModel', plannerModel,
+      '--out', leafFlowPath,
+    ];
+    if (queueParent) leafArgs.push('--queueParent', queueParent);
+    leafArgs.push('--queuePath', queuePath);
+    const generatedLeaf = spawnSync(process.execPath, [leafGenerator, ...leafArgs], { cwd: repo, encoding: 'utf8' });
+    if (generatedLeaf.error || generatedLeaf.status !== 0) fail(`leaf generator failed for generic flow ${index}: ${(generatedLeaf.stderr || generatedLeaf.error?.message || '').trim()}`);
   }
   flowArgs.configPath = { type: 'string', default: configPath, description: 'dynamic campaign config' };
   phases.push({
@@ -215,11 +231,33 @@ if (mode === 'static') {
       timeout: 300000,
       dependsOn: [previous],
     });
+    const ref = (field) => `{steps.${prepareId}.json.${field}}`;
     phases.push({
       id: leafId,
       type: 'flow',
-      use: slotsNames[index],
-      with: { repo, worktreeCwd: slash(path.join(worktreeRoot, `slot-${index}`)) },
+      use: leafFlowNames[index],
+      with: {
+        taskId: ref('taskId'),
+        repo: ref('repo'),
+        worktreeCwd: ref('worktreeCwd'),
+        branch: ref('branch'),
+        filesHint: ref('filesHint'),
+        acceptanceFile: ref('acceptanceFile'),
+        criteriaFile: ref('criteriaFile'),
+        sessionId: ref('sessionId'),
+        reviewerCorrectnessSessionId: ref('reviewerCorrectnessSessionId'),
+        reviewerGuardrailsSessionId: ref('reviewerGuardrailsSessionId'),
+        testCommand,
+        maxCycles: String(maxCycles),
+        bdBin,
+        mergeLock,
+        flowProjectRoot,
+        plannerModel,
+        queueParent,
+        queuePath,
+        forceEscalation: 'false',
+      },
+      when: `${ref('ready')} == true`,
       output: 'json',
       dependsOn: [prepareId],
     });

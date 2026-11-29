@@ -49,8 +49,15 @@ test('dynamic mode emits a static slot chain and a config artifact', () => {
       'prepare-slot-1', 'leaf-slot-1',
       'campaign-report',
     ]);
-    assert.equal(flow.phases[2].use, 'tf-dynamic-slot-dyn-0');
-    assert.equal(flow.phases[4].use, 'tf-dynamic-slot-dyn-1');
+    assert.equal(flow.phases[2].use, 'tf-dynamic-leaf-dyn-0');
+    assert.equal(flow.phases[4].use, 'tf-dynamic-leaf-dyn-1');
+    assert.equal(flow.phases[2].with.taskId, '{steps.prepare-slot-0.json.taskId}');
+    assert.equal(flow.phases[4].with.branch, '{steps.prepare-slot-1.json.branch}');
+    assert.equal(flow.phases[2].with.worktreeCwd, '{steps.prepare-slot-0.json.worktreeCwd}');
+    assert.equal(flow.phases[2].with.sessionId, '{steps.prepare-slot-0.json.sessionId}');
+    assert.equal(flow.phases[2].when, '{steps.prepare-slot-0.json.ready} == true');
+    const prepareSource = fs.readFileSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'prepare-slot.mjs'), 'utf8');
+    assert.ok(!prepareSource.includes('config.leafGenerator'), 'prepare-slot must not regenerate saved flows');
     assert.ok(flow.args.configPath.default.endsWith('config.json'));
     const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
     assert.equal(config.queueParent, 'E-1');
@@ -73,10 +80,17 @@ test('queue helpers allocate each queued task once and idle remaining slots', ()
     assert.equal(run('queue-init.mjs').status, 0);
     const first = run('prepare-slot.mjs', '0');
     assert.equal(first.status, 0, first.stderr);
-    assert.deepEqual(JSON.parse(first.stdout).taskId, 'D-1');
+    const firstArtifact = JSON.parse(first.stdout);
+    assert.deepEqual(firstArtifact.taskId, 'D-1');
+    assert.ok(firstArtifact.worktreeCwd.endsWith('slot-0'));
+    assert.equal(firstArtifact.sessionId, 'tf-leaf-D-1-s0-worker');
     const second = run('prepare-slot.mjs', '1');
     assert.equal(second.status, 0, second.stderr);
-    assert.deepEqual(JSON.parse(second.stdout).taskId, 'D-2');
+    const secondArtifact = JSON.parse(second.stdout);
+    assert.deepEqual(secondArtifact.taskId, 'D-2');
+    assert.ok(secondArtifact.worktreeCwd.endsWith('slot-1'));
+    assert.notEqual(secondArtifact.sessionId, firstArtifact.sessionId);
+    assert.equal(run('prepare-slot.mjs', '3').status, 1);
     const third = run('prepare-slot.mjs', '2');
     assert.equal(third.status, 0, third.stderr);
     assert.equal(JSON.parse(third.stdout).ready, false);

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.5] - 2026-11-29
+
+### Fixed
+- Dynamic campaign slots now use pre-generated generic leaf flows with runtime task args; taskflow freezes saved-flow definitions for a run, so rewriting slot flows mid-run never took effect.
+- Dynamic queue preparation deduplicates ids and rejects out-of-range slots.
+
+### Changed
+- Seeded property tests now use fast-check with a fixed seed and explicit scenario/action coverage.
+
 ## [0.2.4] - 2026-11-29
 
 ### Docs
