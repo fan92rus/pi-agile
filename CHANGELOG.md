@@ -4,7 +4,7 @@
 
 ### Fixed
 - Detached run failures now propagate phase id, error/stopReason and diagnostic output to the launching session.
-- Synchronous Taskflow runs suppress supervisor escalation; campaign worktrees are scoped by campaign name.
+- Synchronous Taskflow campaign execution was retired after a post-reload smoke failure showed that supervisor escalation is unavailable; campaigns must use detached execution with `detach: true`.
 - Dynamic campaign worktrees are scoped by campaign name; preflight rejects stale worktrees from another repository or branch with a recovery hint.
 
 ### Fixed
