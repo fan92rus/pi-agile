@@ -136,7 +136,7 @@
       "agent": "executor-code",
       "model": "openai-codex/gpt-6-luna",
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
-      "timeout": 900000,
+      "timeout": 1800000,
       "idleTimeout": 240000,
       "tools": [
         "read",
@@ -395,7 +395,7 @@
       "agent": "executor-code",
       "model": "openai-codex/gpt-6-luna",
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
-      "timeout": 900000,
+      "timeout": 1800000,
       "idleTimeout": 240000,
       "tools": [
         "read",
