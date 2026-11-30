@@ -54,16 +54,71 @@ node docs/plans/taskflow-pilot/campaign/make-campaign-flow.mjs \
 .pi/taskflows/tf-campaign-mvp.json
 ```
 
-Запуск через taskflow из host project root (долгий прогон — с явным таймаутом):
+Синхронный режим выведен из эксплуатации: только detached-запуск передаёт
+`contact_supervisor`. Текущий путь, который всё ещё документирует установленный
+skill `agile-solve`, — прямой вызов taskflow из host project root (долгий
+прогон — с явным таймаутом):
 
 ```text
 taskflow({ action: 'run', name: '<name>', cwd: '<host project root>', detach: true })
 ```
 
-Отдельного `action=status` нет: состояние прогона лежит в
+Reference-путь миграции на публичный host API: генератор может дополнительно
+выдать план запуска, не запуская Taskflow/Pi сам:
+
+```bash
+node docs/plans/taskflow-pilot/campaign/make-campaign-flow.mjs \
+  --repo D:/Documents/Repositories/pi-agile \
+  --tasks pi-agile-aaa,pi-agile-bbb \
+  --launchPlan D:/tmp/tf-campaign-launch.json \
+  --launchOwnership detached
+```
+
+План содержит ровно аргументы инструмента `agile_taskflow`:
+
+```json
+{
+  "flow": "tf-campaign-mvp",
+  "args": { "taskIds": "pi-agile-aaa,pi-agile-bbb" },
+  "ownership": "detached"
+}
+```
+
+Хост передаёт этот JSON в `agile_taskflow` (имя saved flow берётся из поля
+`flow`). Это **reference-путь, уже покрытый тестом, но ещё не единственный
+документированный**: skill `agile-solve` пока вызывает taskflow напрямую.
+Существующие `spawnSync`-вызовы генератора для bd и генерации leaf flow
+сохранены; новый handoff не порождает процессов.
+
+Отдельного `action=status` у taskflow нет: состояние прогона лежит в
 `<host root>/.pi/taskflows/runs/<name>/*.json`, результаты листов — в
 `<repo>/.pi/taskflows/results/<taskId>.json`, итог — в
 `<repo>/.pi/taskflows/results/campaign-<name>.json`.
+
+## Публичный host API и adapter
+
+`pi-taskflow/host` экспортирует `createTaskflowHost(pi, { cwd?, ownership? })`.
+Это низкоуровневый facade: `start(runnerScript, contextFile, env)`,
+`attach(runId, ui, { emitResult? })`, `status/wait/stop/subscribe/list` и wait-брокер
+(`emitWaitEvent`, `registerWaitListener`, `waitForEvent`, `bindIntercomWaitEvents`).
+detached-ветка `taskflow` движка вынесена сюда: один spawn-путь, `session`
+убивает своих детей на `session_shutdown`, `detached` переживает сессию,
+первый `attach` один раз публикует `taskflow-run-result`, supervisor bridge —
+tолько для detached. Синхронный `action=run` отклоняется.
+
+`extensions/pi-agile/taskflow-launch.ts` даёт тонкий adapter
+`taskflowLaunchTool(pi, { cwd, ui }, hostFactory = createTaskflowHost)`,
+зарегистрированный как `agile_taskflow`. Его вход — `flow` (имя saved flow),
+`args`, `ownership`, `action` (`start` по умолчанию, `attach/status/wait/stop`),
+`runId`, `timeoutMs`; ошибки возвращаются как `{ ok: false, error: { message } }`.
+Adapter не импортирует `child_process`, не трогает bd и не рисует свой widget.
+
+Важная граница: вход adapter `{ flow, args, ownership }` НЕ совпадает с сигнатурой
+установленного `createTaskflowHost.start(runnerScript, contextFile, env)`.
+PI RPC-тесты подменяют `pi-taskflow/host` через loader hook: они доказывают
+проводку плагина, канонический widget, один result, stop и supervisor reply,
+но не прямую совместимость adapter с установленным низкоуровневым host. Подробные
+доказательства и текущие числа — в [RESULTS.md](../mvp/RESULTS.md#public-taskflow-host-api-readiness-snapshot-pi-agile-190).
 
 ## Планировщик эпика
 

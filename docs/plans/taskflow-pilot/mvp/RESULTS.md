@@ -166,7 +166,7 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 - Live induced failure: `detached-rpc-harness.mjs` with saved flow `tf-fail-detach` returned `evidence complete`; the parent-visible `taskflow-run-result` contained `Phase: deliberate-failure` and `Error: Script exited with code 7: LIVE DETACHED DIAGNOSTIC LINE`.
 - Post-reload synchronous smoke test failed: synchronous execution does not provide the `contact_supervisor` bridge, so escalation-dependent work cannot complete reliably. Decision: retire synchronous mode; it is not a supported or verified campaign path. Campaigns must run detached.
 - Detached regression proof: `runner.test.ts` supervisor tests pass 2/2 (`stripSupervisorInstructions` plus the opt-in bridge test), so the default/detached path still exposes `contact_supervisor`.
-- Installed dist inspection found `allowSupervisor: false` on synchronous `runTask` call sites. This implementation detail is consistent with the smoke failure and is not evidence that synchronous campaign runs are supported; only detached runs are documented for campaigns.
+- The later installed dist has no `allowSupervisor` crutch at all (`action=run` rejects `detach !== true` with an actionable error). This confirms the smoke failure: only detached runs are documented for campaigns.
 - Detached failure harness had 270 frames, 1 detached taskflow start, 2 result frames, and 0 supervisor starts for this script-only flow; the opt-in bridge itself is covered by the passing `supervisor opt-in` regression test.
 - Supervisor regression tests cover `stripSupervisorInstructions` and the opt-in bridge. They do not establish support for synchronous campaign execution; that mode was retired after the post-reload smoke failure.
 - Fork dist and installed dist have identical SHA-256 for `index.js`, `runner.js` and `detached-view.js`; no source file is newer than the built dist.
@@ -214,4 +214,42 @@ report are distinct outcomes, not interchangeable labels.
 - `pi-agile-g2v.1` added two compact widget lines for running phases: `phase: <flow> -> <phase> [child:<id> cycle:<n>]` when an active child/cycle exists, and `params: agent=... model=... tools=... timeout=...` with placeholders for absent values. Long values are truncated; prompts, tasks and secrets are never printed. Active child definitions take precedence over parent parameters.
 - The leaf was driven through three fix cycles: first-pass `contact_supervisor` decision, then a fresh-review cycle that tightened child resolution, then a third cycle that brought the legacy fast-check oracle into the leaf file scope.
 - Generator fix: static campaigns now pass `--flowName <saved-leaf-name>` to the leaf generator so `flow.use` matches the generated flow's own `name`; without it cross-repo campaigns failed with `saved flow not found`.
-- Final gates after the campaign: fork gate 20/20; fork build clean; rebuilt `dist/detached-view.js` SHA-256 `e5b12028451de2e5cca1255a82f7ec862ca3019d8d7aae967aac03ce69fec2bd` matches the installed dist. The running Pi session needs a reload to load the new installed dist.
+- Final gates after that campaign: fork gate 20/20; fork build clean; rebuilt `dist/detached-view.js` matched the installed dist at that time. The current host-API gate re-verifies all runtime files below; a running Pi session still needs a reload to load a freshly installed dist.
+
+## Public Taskflow host API: readiness snapshot (pi-agile-190)
+
+This section is the current boundary statement for S1/S2/S3. Numbers come from local re-runs in this worktree and the Taskflow fork, not from hosted CI.
+
+### `createTaskflowHost` contract
+
+- Installed package exports `pi-taskflow/host` (`package.json` `exports["./host"]` → `dist/host.js`, types `dist/host.d.ts`); source of truth is `packages/pi-taskflow/src/host.ts` in the fork. The plugin's `taskflow` tool delegates its detached spawn and first attach to this facade (`src/index.ts`), so there is one spawn path.
+- Factory: `createTaskflowHost(pi, { cwd?, ownership? })`; `ownership` defaults to `"session"`.
+- Returned API: `start(runnerScript, contextFile, env) -> ChildProcess`, `attach(runId, ui, { emitResult? })`, `status(runId)`, `wait(runId, intervalMs?)`, `stop(runId)` (detached cancel request), `subscribe(runId, listener)`, `list()`. Wait broker: `emitWaitEvent`, `registerWaitListener`, `waitForEvent(timeoutMs?)`, `bindIntercomWaitEvents(pi, emit)` and `TASKFLOW_WAIT_NAMESPACE = "taskflow-wait"`.
+- `ownership: "session"` tracks started children and kills the tree on `session_shutdown`; `ownership: "detached"` unrefs them for long campaigns. The first `attach` emits one `taskflow-run-result`; secondary watchers pass `emitResult: false`. The supervisor bridge is detached-only, and `action=run` without `detach: true` is rejected with an actionable error.
+
+**Boundary caveat:** the installed facade starts a runner script with a context file. It does not accept `{ flow, args, ownership }` or trusted inline flow definitions. The adapter input below is a higher-level tool contract, not a mirror of the installed host signature. The RPC harnesses replace `pi-taskflow/host` through a loader hook; they prove plugin/RPC wiring and run semantics, **not** adapter compatibility with the installed low-level host. Treat that as an open integration gap, not a proven capability.
+
+### `agile_taskflow` adapter
+
+- `extensions/pi-agile/taskflow-launch.ts` exports `taskflowLaunchTool(pi, { cwd, ui }, hostFactory = createTaskflowHost)`; `extensions/pi-agile/index.ts` registers it as the `agile_taskflow` tool. The default factory imports the real host; tests inject a fake one.
+- Input: `flow` (saved flow name), optional `args`, `ownership` (`session` | `detached`), `action` (`start` by default, or `attach` | `status` | `wait` | `stop`), `runId`, `timeoutMs`. `start` forwards `{ flow, args, ownership }`; run-control forwards the required `runId` and optional `timeoutMs`.
+- Result: `{ ok: true, result }` or `{ ok: false, error: { message } }`; unknown actions and missing `runId` fail before calling the host. No `child_process` import, no bd mutation, no `process.kill`, no second TUI renderer; an untrusted inline `definition` is not forwarded. `tests/agile-taskflow-launch.test.mjs` covers each delegated field and every error branch with a fake host.
+
+### PI RPC proof (deterministic, no LLM/bd)
+
+- `tests/pi-rpc-taskflow-host.test.mjs` + `tests/fixtures/pi-rpc-taskflow-host.json`: a real Pi CLI child in `--mode rpc` loads the real agile plugin (the tool list contains `agile_taskflow`) and invokes the adapter. Only `pi-taskflow/host` is hook-replaced by a deterministic shim that renders the widget with the **installed** `pi-taskflow/dist/render.js`. Assertions: widget lines equal canonical `renderProgress` output; exactly one `taskflow-run-result` message; run-state and detached-child records exist; `stop` kills the child and no orphan survives. Limitation: the host facade itself is shimmed here — no real host process start is proven.
+- `tests/pi-rpc-taskflow-supervisor.test.mjs` + `tests/fixtures/pi-rpc-taskflow-supervisor.json`: the same RPC/plugin setup routes the host boundary to an adapter that delegates to the **installed** `dist/host.js`, `taskflow-core` and `dist/runner.js`. A scripted detached child writes `contact_supervisor`/`need_decision` with `Which token should I return: ALPHA or BETA?`; the RPC parent observes the same `intercom_ask` on the real host wait broker, replies `ALPHA`, and the same child writes `ack.json` and a completed `final.json` with `supervisorToken: ALPHA`. Canonical widget, one terminal result, exactly one detached launch, zero session launches and no orphan are asserted. The host proxy suppresses `sendUserMessage` only to avoid starting an unattended RPC turn. This is a scripted bridge proof, not an LLM worker escalation.
+- Both RPC tests are registered in `npm test`; combined local result: **308/308 green**.
+
+### Hacky launch-script migration state
+
+- The old handoff was a copyable `taskflow({ action: 'run', name, cwd, detach: true })` line plus manual flow/path plumbing. It is still the launch command documented by the installed `agile-solve` skill.
+- The reference migration is in `docs/plans/taskflow-pilot/campaign/make-campaign-flow.mjs`: optional `--launchPlan <path>` and `--launchOwnership session|detached` make `buildLaunchPlan(name, taskIds, ownership)` emit exactly `{ flow: <generated flow name>, args: { taskIds: "id1,id2" }, ownership: "detached" }`. The generated JSON is written and echoed; this handoff starts no Taskflow/Pi process. The generator's pre-existing `spawnSync` calls for bd and leaf generation are unchanged.
+- Status: **reference path delivered, not yet the only documented path**. `tests/agile-taskflow-launch.test.mjs` proves the emitted plan matches the generated flow name/arguments and that the adapter forwards them. Do not claim that all campaigns already launch through `agile_taskflow`.
+
+### Final gates (current local run)
+
+- `npm test`: 308/308 pass (includes both PI RPC tests and the adapter contract tests).
+- Fork gate from `D:/tmp/taskflow-upstream`: `node D:/tmp/run-retire-sync-gate.mjs` — TypeScript `--noEmit -p packages/pi-taskflow/tsconfig.build.json` clean, 24/24 targeted tests pass, including `runAgentTask: supervisor opt-in exposes contact_supervisor bridge` and the namespaced wait-tool test.
+- Installed `pi-taskflow/dist` and rebuilt fork dist have identical SHA-256 for `index.js`, `runner.js`, `detached-view.js`, `host.js` and `render.js`; no source file is newer than the built dist.
+- Owner-only after merge (not done by this worker): rebuild/sync installed dist, sync the skill, verify byte-identical dist, clean git and push.
