@@ -34,7 +34,14 @@ try {
   if (!repo || !worktree || !branch) throw new Error('TF_MVP_REPO, TF_MVP_WORKTREE_CWD, and TF_MVP_BRANCH are required');
   const baseSha = readFileSync(join(worktree, '.taskflow-mvp', 'base-sha.txt'), 'utf8').trim();
   if (!baseSha) throw new Error('saved base SHA is empty');
-  const changed = run(['diff', '--name-only', baseSha, '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
+  const tracked = run(['diff', '--name-only', baseSha, '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
+  const untracked = run(['ls-files', '--others', '--exclude-standard', '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
+  const hints = (process.env.TF_MVP_FILES_HINT || '').split(',').map((file) => file.trim().replaceAll('\\', '/')).filter(Boolean);
+  if (!hints.length) throw new Error('TF_MVP_FILES_HINT is empty');
+  const inScope = (file) => hints.some((hint) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`));
+  const outside = tracked.filter((file) => !inScope(file));
+  if (outside.length) throw new Error(`tracked files outside filesHint: ${outside.join(', ')}`);
+  const changed = [...new Set([...tracked, ...untracked.filter(inScope)])];
   const forbidden = changed.filter(file => file.startsWith('.beads/') || file.startsWith('.taskflow-mvp/'));
   if (forbidden.length) throw new Error(`forbidden files in merge commit: ${forbidden.join(', ')}`);
   if (changed.length) {

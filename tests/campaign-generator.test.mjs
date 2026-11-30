@@ -160,3 +160,52 @@ test('generator rejects an ineligible explicit task before writing output', () =
     fs.rmSync(fx.dir, { recursive: true, force: true });
   }
 });
+
+test('leaf merge commits declared untracked files', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leaf-merge-untracked-'));
+  const git = (args, cwd = dir) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  try {
+    assert.equal(git(['init', '-q']).status, 0);
+    assert.equal(git(['config', 'user.email', 'test@example.test']).status, 0);
+    assert.equal(git(['config', 'user.name', 'Test']).status, 0);
+    fs.writeFileSync(path.join(dir, 'tracked.mjs'), 'export const base = 1;\n');
+    assert.equal(git(['add', 'tracked.mjs']).status, 0);
+    assert.equal(git(['commit', '-q', '-m', 'base']).status, 0);
+    const base = git(['rev-parse', 'HEAD']).stdout.trim();
+    assert.equal(git(['checkout', '-q', '-b', 'leaf']).status, 0);
+    fs.writeFileSync(path.join(dir, 'new.mjs'), 'export const added = true;\n');
+    fs.writeFileSync(path.join(dir, 'outside.mjs'), 'export const excluded = true;\n');
+    fs.mkdirSync(path.join(dir, '.taskflow-mvp'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.taskflow-mvp', 'base-sha.txt'), `${base}\n`);
+    const mergeScript = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'merge.mjs');
+    const emptyHint = spawnSync(process.execPath, [mergeScript], {
+      cwd: dir,
+      encoding: 'utf8',
+      windowsHide: true,
+      env: { ...process.env, TF_MVP_REPO: dir, TF_MVP_WORKTREE_CWD: dir, TF_MVP_BRANCH: 'leaf', TF_MVP_FILES_HINT: '' },
+    });
+    assert.notEqual(emptyHint.status, 0);
+    assert.match(emptyHint.stderr, /TF_MVP_FILES_HINT is empty/);
+    const result = spawnSync(process.execPath, [mergeScript], {
+      cwd: dir,
+      encoding: 'utf8',
+      windowsHide: true,
+      env: {
+        ...process.env,
+        TF_MVP_REPO: dir,
+        TF_MVP_WORKTREE_CWD: dir,
+        TF_MVP_BRANCH: 'leaf',
+        TF_MVP_TASK_ID: 'T-MERGE',
+        TF_MVP_FILES_HINT: 'tracked.mjs,new.mjs',
+        TF_MVP_TEST_COMMAND: 'node -e "process.exit(0)"',
+      },
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(fs.existsSync(path.join(dir, 'new.mjs')), true);
+    const mergedFiles = git(['show', '--name-only', '--format=', 'HEAD']).stdout;
+    assert.match(mergedFiles, /new\.mjs/);
+    assert.doesNotMatch(mergedFiles, /outside\.mjs/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

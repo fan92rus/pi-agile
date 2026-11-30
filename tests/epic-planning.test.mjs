@@ -73,22 +73,25 @@ function generate(fx, epic, name, extra = []) {
   return { result, out };
 }
 
-test('queue lock acquires exclusively, releases idempotently, and removes stale owners', async () => {
+test('queue lock acquires exclusively, releases only its own token, and fails closed on stale owners', async () => {
   const { acquireQueueLock } = await import(pathToFileURL(queueLockModule));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-lock-'));
   const queuePath = path.join(dir, 'queue.json');
+  const lockDir = `${queuePath}.lock`;
   try {
     const release = acquireQueueLock(queuePath, { timeoutMs: 20 });
     assert.throws(() => acquireQueueLock(queuePath, { timeoutMs: 20 }), /Timed out acquiring queue lock/);
     release();
     release();
-    assert.equal(fs.existsSync(`${queuePath}.lock`), false);
+    assert.equal(fs.existsSync(lockDir), false);
 
-    fs.writeFileSync(`${queuePath}.lock`, JSON.stringify({ pid: 99999999, token: 'stale-token' }));
-    const staleRelease = acquireQueueLock(queuePath, { timeoutMs: 500 });
-    assert.equal(JSON.parse(fs.readFileSync(`${queuePath}.lock`, 'utf8')).token === 'stale-token', false);
-    staleRelease();
-
+    fs.mkdirSync(lockDir);
+    fs.writeFileSync(path.join(lockDir, 'stale.json'), JSON.stringify({ pid: 99999999, token: 'stale-token' }));
+    assert.throws(() => acquireQueueLock(queuePath, { timeoutMs: 100 }), /Timed out acquiring queue lock/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(lockDir, 'stale.json'), 'utf8')).token, 'stale-token');
+    fs.rmSync(lockDir, { recursive: true, force: true });
+    const recovered = acquireQueueLock(queuePath, { timeoutMs: 100 });
+    recovered();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
