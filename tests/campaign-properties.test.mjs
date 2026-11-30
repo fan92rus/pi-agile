@@ -5,11 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import fc from 'fast-check';
+import { buildQueuedLeafDef } from '../extensions/pi-agile/campaign.ts';
 
 const repoRoot = path.resolve('.');
 const campaignDir = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign');
-const mvpScripts = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts');
-const leafGenerator = path.join(mvpScripts, 'make-task-flow.mjs');
 const SEED = Number(process.env.CAMPAIGN_PROPERTY_SEED ?? 20261129);
 const RUNS = 8;
 
@@ -75,7 +74,7 @@ test('property: prepare-slot never loses or duplicates queue ids', (t) => {
       fs.writeFileSync(configPath, JSON.stringify({
         repo: fx.dir, bdBin, queuePath, decisionDir,
         flowProjectRoot: fx.dir, slotArtifactDir: path.join(fx.dir, 'slots'),
-        leafGenerator, worktreeRoot: path.join(fx.dir, 'worktrees'),
+        worktreeRoot: path.join(fx.dir, 'worktrees'),
         branchPrefix: 'tf-prop', testCommand: 'npm test', maxCycles: 1,
         reuseReviewerSession: 'false', reviewerModel: 'r', plannerModel: 'p',
         mergeLock: path.join(fx.dir, 'lock'), queueParent: '', slots: ['tf-prop-slot'],
@@ -117,7 +116,7 @@ test('lead-decision files are applied once and moved out of the pending decision
     const configPath = path.join(fx.dir, 'config.json');
     fs.writeFileSync(configPath, JSON.stringify({
       repo: fx.dir, bdBin, queuePath, decisionDir, flowProjectRoot: fx.dir,
-      slotArtifactDir: path.join(fx.dir, 'slots'), leafGenerator,
+      slotArtifactDir: path.join(fx.dir, 'slots'),
       worktreeRoot: path.join(fx.dir, 'worktrees'), branchPrefix: 'tf-decision',
       testCommand: 'npm test', maxCycles: 1, reuseReviewerSession: 'false',
       reviewerModel: 'r', plannerModel: 'p', mergeLock: path.join(fx.dir, 'lock'),
@@ -199,23 +198,20 @@ test('mutation controls: queue uniqueness, eligibility, and report status oracle
   assert.throws(() => assertReportStatus('merged', true, false), assert.AssertionError);
 });
 
-test('property: generated planner flow preserves per-round contract', (t) => {
-  const safe = fc.stringMatching(/^[A-Za-z0-9._-]{1,16}$/).filter((value) => !value.startsWith('--') && value !== '.' && value !== '..');
+test('property: inline planner flow preserves per-round contract', async (t) => {
+  const safe = fc.stringMatching(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,15}$/);
   let cases = 0;
-  check(fc.property(safe, safe, safe, (taskId, plannerSessionId, roundDigest) => {
+  await check(fc.asyncProperty(safe, safe, safe, async (taskId, plannerSessionId, roundDigest) => {
     const fx = temp();
     const queuePath = path.join(fx.dir, 'queue.json');
     const queueParent = `PARENT-${taskId}`;
-    const flowName = `prop-${taskId}-${plannerSessionId}-${cases++}`;
+    cases++;
     try {
-      const result = spawnSync(process.execPath, [leafGenerator,
-        '--generic', 'true', '--taskId', taskId, '--repo', fx.dir,
-        '--worktree', path.join(fx.dir, 'worktree'), '--flowName', flowName,
-        '--queuePath', queuePath, '--queueParent', queueParent,
-        '--plannerSessionId', plannerSessionId, '--roundDigest', roundDigest,
-        '--out', path.join(fx.dir, 'flow.json')], { encoding: 'utf8' });
-      assert.equal(result.status, 0, result.stderr);
-      const flow = readJson(path.join(fx.dir, 'flow.json'));
+      const { def: flow } = await buildQueuedLeafDef({ id: taskId, title: taskId, description: 'Files: a.mjs\nAcceptance: works' }, {
+        values: { repo: fx.dir, worktreeCwd: path.join(fx.dir, 'worktree'), queuePath, queueParent, plannerSessionId, roundDigest },
+        reuseReviewerSession: true,
+      });
+      assert.deepEqual(fs.readdirSync(fx.dir), []);
       const plan = flow.phases.find((phase) => phase.id === 'plan');
       assert.ok(plan);
       for (const tool of ['read', 'grep', 'find', 'ls', 'bash']) assert.ok(plan.tools.includes(tool));
@@ -228,12 +224,18 @@ test('property: generated planner flow preserves per-round contract', (t) => {
       assert.equal(plan.idempotent, false);
       assert.ok(plan.expect.properties.action.enum.includes('ready'));
       assert.ok(plan.expect.properties.action.enum.includes('needsLeadDecision'));
-      for (const text of ['ROUND DIGEST', roundDigest, queuePath, queueParent, taskId, 'bd create', 'dep', 'label']) assert.ok(plan.task.includes(text), `missing ${text}`);
+      const renderedTask = plan.task.replace(/\{args\.(\w+)\}/g, (original, key) => flow.args[key]?.default ?? original);
+      for (const text of ['ROUND DIGEST', roundDigest, queuePath, queueParent, taskId, 'bd create', 'dep', 'label']) assert.ok(renderedTask.includes(text), `missing ${text}`);
+      const repair = flow.phases.find((phase) => phase.id === 'final-cycles').def.phases[0].def;
+      for (const phase of repair.phases.filter((phase) => phase.type === 'agent' && phase.id.startsWith('review-'))) {
+        assert.ok(phase.session);
+        assert.equal(phase.cache, undefined);
+      }
       assert.ok(!flow.phases.some((phase) => phase.id === 'plan-apply'));
       assert.ok(flow.phases.find((phase) => phase.id === 'diff').dependsOn.includes('plan'));
     } finally {
       fx.cleanup();
     }
   }));
-  t.diagnostic(`fast-check seed ${SEED}, ${cases} generated planner flows`);
+  t.diagnostic(`fast-check seed ${SEED}, ${cases} inline planner flows`);
 });
