@@ -161,6 +161,34 @@ test('generator rejects an ineligible explicit task before writing output', () =
   }
 });
 
+test('leaf diff includes declared untracked files', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leaf-diff-untracked-'));
+  const git = (args, cwd = dir) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  try {
+    assert.equal(git(['init', '-q']).status, 0);
+    assert.equal(git(['config', 'user.email', 'test@example.test']).status, 0);
+    assert.equal(git(['config', 'user.name', 'Test']).status, 0);
+    fs.writeFileSync(path.join(dir, 'tracked.mjs'), 'export const base = 1;\n');
+    assert.equal(git(['add', 'tracked.mjs']).status, 0);
+    assert.equal(git(['commit', '-q', '-m', 'base']).status, 0);
+    const base = git(['rev-parse', 'HEAD']).stdout.trim();
+    fs.writeFileSync(path.join(dir, 'new.mjs'), 'export const added = true;\n');
+    fs.mkdirSync(path.join(dir, '.taskflow-mvp'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.taskflow-mvp', 'base-sha.txt'), `${base}\n`);
+    const criteria = path.join(dir, 'criteria.txt');
+    fs.writeFileSync(criteria, 'acceptance');
+    const diffScript = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'diff.mjs');
+    const result = spawnSync(process.execPath, [diffScript], {
+      cwd: dir, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, TF_MVP_WORKTREE_CWD: dir, TF_MVP_FILES_HINT: 'new.mjs', TF_MVP_CRITERIA_FILE: criteria },
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const patch = fs.readFileSync(path.join(dir, '.taskflow-mvp', 'diff.patch'), 'utf8');
+    assert.match(patch, /new\.mjs/);
+    assert.match(patch, /added = true/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('leaf merge commits declared untracked files', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leaf-merge-untracked-'));
   const git = (args, cwd = dir) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });

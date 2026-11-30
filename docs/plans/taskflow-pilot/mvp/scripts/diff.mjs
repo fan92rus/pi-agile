@@ -10,13 +10,26 @@ if (!fs.existsSync(baseFile)) fail('base SHA file missing');
 const base = fs.readFileSync(baseFile, 'utf8').trim();
 const result = spawnSync('git', ['diff', base, '--', '.'], { cwd, encoding: 'utf8', shell: false, windowsHide: true });
 if (result.error || result.status !== 0) fail(`git diff failed: ${result.stderr || result.error?.message}`);
+const hints = (process.env.TF_MVP_FILES_HINT || '').split(',').map((file) => file.trim().replaceAll('\\', '/')).filter(Boolean);
+if (!hints.length) fail('TF_MVP_FILES_HINT is empty');
+const inScope = (file) => hints.some((hint) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`));
+const untrackedResult = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '--', '.'], { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+if (untrackedResult.error || untrackedResult.status !== 0) fail(`git ls-files failed: ${untrackedResult.stderr || untrackedResult.error?.message}`);
+let patch = result.stdout;
+for (const raw of untrackedResult.stdout.split(/\r?\n/).filter(Boolean)) {
+  const file = raw.replaceAll('\\', '/');
+  if (!inScope(file) || file.startsWith('.beads/') || file.startsWith('.taskflow-mvp/')) continue;
+  const addition = spawnSync('git', ['diff', '--no-index', '--binary', '--', '/dev/null', file], { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  if (addition.error || ![0, 1].includes(addition.status)) fail(`git diff for untracked ${file} failed: ${addition.stderr || addition.error?.message}`);
+  patch += addition.stdout;
+}
 const digest = (v) => createHash('sha256').update(v).digest('hex');
-const diffHash = digest(result.stdout);
+const diffHash = digest(patch);
 const criteriaFile = process.env.TF_MVP_CRITERIA_FILE;
 if (!criteriaFile || !fs.existsSync(criteriaFile)) fail('criteria file missing');
 const criteriaHash = digest(fs.readFileSync(criteriaFile));
 fs.mkdirSync(dir, { recursive: true });
-fs.writeFileSync(path.join(dir, 'diff.patch'), result.stdout, 'utf8');
+fs.writeFileSync(path.join(dir, 'diff.patch'), patch, 'utf8');
 fs.writeFileSync(path.join(dir, 'diff-sha256.txt'), `${diffHash}\n`, 'utf8');
 fs.writeFileSync(path.join(dir, 'criteria-sha256.txt'), `${criteriaHash}\n`, 'utf8');
 fs.writeFileSync(path.join(dir, 'review-fingerprint.txt'), `${diffHash}${criteriaHash}\n`, 'utf8');
