@@ -5,16 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const repoRoot = path.resolve('.');
-const campaignScript = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'make-campaign-flow.mjs');
+const campaignDir = path.resolve('docs/plans/taskflow-pilot/campaign');
 
-function fixture() {
+function fixture(name, initialTasks = ['D-1'], slotCount = 1) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'campaign-dynamic-'));
-  const pilot = path.join(dir, 'docs', 'plans', 'taskflow-pilot');
-  fs.mkdirSync(pilot, { recursive: true });
-  for (const part of ['campaign', 'mvp']) {
-    fs.cpSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', part), path.join(pilot, part), { recursive: true });
-  }
+  const stateDir = path.join(dir, '.pi', 'taskflows', 'state');
+  const slotArtifactDir = path.join(stateDir, 'slots');
+  const decisionDir = path.join(stateDir, 'decisions');
+  for (const folder of [slotArtifactDir, decisionDir]) fs.mkdirSync(folder, { recursive: true });
   const shim = path.join(dir, 'bd.mjs');
   fs.writeFileSync(shim, [
     'const issues = {',
@@ -28,61 +26,31 @@ function fixture() {
     'process.exit(1);',
     '',
   ].join('\n'));
-  return { dir, bdBin: `node ${shim.replaceAll('\\', '/')}` };
+  const config = {
+    name, repo: dir, flowProjectRoot: dir, bdBin: `node ${shim.replaceAll('\\', '/')}`,
+    initialTasks, slotArtifactDir, decisionDir,
+    slots: Array.from({ length: slotCount }, (_, index) => `slot-${index}`),
+    queuePath: path.join(stateDir, `queue-${name}.json`), queueParent: 'E-1',
+    epicPlanApplyPath: path.join(stateDir, 'epic-plan-apply.json'),
+    worktreeRoot: path.join(dir, 'worktrees'), branchPrefix: 'tf-test', testCommand: 'npm test',
+    maxCycles: 1, reuseReviewerSession: false, reviewerModel: 'test/reviewer', plannerModel: 'test/planner',
+    mergeLock: path.join(dir, 'merge.lock'), plannerSessionId: 'tf-test-planner', roundDigest: 'last round completed',
+  };
+  const configPath = path.join(stateDir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify(config));
+  // Disable type stripping when available: these standalone phases must be plain JS.
+  const nodeFlags = process.allowedNodeEnvironmentFlags.has('--no-experimental-strip-types') ? ['--no-experimental-strip-types'] : [];
+  const run = (script, ...args) => spawnSync(process.execPath, [...nodeFlags, path.join(campaignDir, script), configPath, ...args], { encoding: 'utf8' });
+  return { dir, config, run };
 }
 
-test('dynamic mode emits a static slot chain and a config artifact', () => {
-  const fx = fixture();
-  try {
-    const out = path.join(fx.dir, 'dynamic.json');
-    const result = spawnSync(process.execPath, [campaignScript,
-      '--repo', fx.dir, '--bdBin', fx.bdBin, '--tasks', 'D-1,D-2',
-      '--mode', 'dynamic', '--slots', '2', '--concurrency', '1', '--name', 'dyn', '--out', out,
-    ], { cwd: fx.dir, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
-    assert.equal(flow.concurrency, 1);
-    assert.equal(flow.mode, undefined);
-    assert.deepEqual(flow.phases.map((phase) => phase.id), [
-      'queue-init',
-      'prepare-slot-0', 'leaf-slot-0',
-      'prepare-slot-1', 'leaf-slot-1',
-      'campaign-report',
-    ]);
-    assert.equal(flow.phases[2].use, undefined);
-    assert.equal(flow.phases[4].use, undefined);
-    assert.equal(flow.phases[2].def, '{steps.prepare-slot-0.json.def}');
-    assert.equal(flow.phases[4].def, '{steps.prepare-slot-1.json.def}');
-    assert.equal(flow.phases[2].defTrusted, true);
-    assert.equal(flow.phases[4].defTrusted, true);
-    // Idle slots still run a no-op generated def, so leaf phases must not be
-    // skipped by a `when` guard — otherwise campaign-report is blocked by the
-    // skipped upstream phase and the full cycle never reports.
-    assert.equal(flow.phases[2].when, undefined);
-    const prepareSource = fs.readFileSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'prepare-slot.mjs'), 'utf8');
-    assert.ok(prepareSource.includes('config.leafGenerator'), 'prepare-slot must generate the leaf def at runtime');
-    assert.ok(flow.args.configPath.default.endsWith('config.json'));
-    const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
-    assert.equal(config.queueParent, 'E-1');
-    assert.ok(config.dynamicDefDir.endsWith('dynamic-defs-dyn'));
-    assert.ok(config.queuePath.replaceAll('\\', '/').includes('.pi/taskflows/state/queue-dyn.json'));
-    assert.deepEqual(config.initialTasks, ['D-1', 'D-2']);
-  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
-});
-
 test('queue helpers allocate each queued task once and idle remaining slots', () => {
-  const fx = fixture();
+  const fx = fixture('dynq', ['D-1', 'D-2'], 3);
   try {
-    const out = path.join(fx.dir, 'dynamic.json');
-    const generated = spawnSync(process.execPath, [campaignScript,
-      '--repo', fx.dir, '--bdBin', fx.bdBin, '--tasks', 'D-1,D-2',
-      '--mode', 'dynamic', '--slots', '3', '--concurrency', '1', '--name', 'dynq', '--out', out,
-    ], { cwd: fx.dir, encoding: 'utf8' });
-    assert.equal(generated.status, 0, generated.stderr);
-    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
-    const configPath = flow.args.configPath.default;
-    const run = (script, ...args) => spawnSync(process.execPath, [path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', script), configPath, ...args], { encoding: 'utf8' });
-    assert.equal(run('queue-init.mjs').status, 0);
+    const { run } = fx;
+    const initialized = run('queue-init.mjs');
+    assert.equal(initialized.status, 0, initialized.stderr);
+    assert.deepEqual(JSON.parse(initialized.stdout).pending, ['D-1', 'D-2']);
     const first = run('prepare-slot.mjs', '0');
     assert.equal(first.status, 0, first.stderr);
     const firstArtifact = JSON.parse(first.stdout);
@@ -95,6 +63,22 @@ test('queue helpers allocate each queued task once and idle remaining slots', ()
       String(firstArtifact.def.args.acceptanceFile.default).replaceAll('\\', '/'),
       String(firstArtifact.acceptanceFile).replaceAll('\\', '/'),
     );
+    assert.equal(firstArtifact.def.args.plannerSessionId.default, 'tf-test-planner-s0');
+    assert.equal(firstArtifact.def.args.roundDigest.default, 'last round completed');
+    assert.equal(path.normalize(firstArtifact.def.args.queuePath.default), fx.config.queuePath);
+    const repair = firstArtifact.def.phases.find((phase) => phase.id === 'final-cycles');
+    assert.equal(repair.defTrusted, true);
+    assert.equal(repair.use, undefined);
+    assert.equal(repair.def.phases[0].repeat.max, 1);
+    assert.equal(repair.def.phases[0].defTrusted, true);
+    const packet = firstArtifact.def.phases.find((phase) => phase.id === 'prepare-packet');
+    assert.equal(fs.existsSync(firstArtifact.acceptanceFile), false);
+    const [node, flag, code] = packet.run;
+    const written = spawnSync(node, [flag, code, firstArtifact.acceptanceFile, firstArtifact.criteriaFile], { input: packet.input, encoding: 'utf8' });
+    assert.equal(written.status, 0, written.stderr);
+    assert.match(fs.readFileSync(firstArtifact.acceptanceFile, 'utf8'), /Allowed files: a\.mjs/);
+    const stored = JSON.parse(fs.readFileSync(path.join(fx.config.slotArtifactDir, 'slot-0.json'), 'utf8'));
+    assert.equal(stored.def, undefined);
     const second = run('prepare-slot.mjs', '1');
     assert.equal(second.status, 0, second.stderr);
     const secondArtifact = JSON.parse(second.stdout);
@@ -109,7 +93,7 @@ test('queue helpers allocate each queued task once and idle remaining slots', ()
     assert.equal(thirdArtifact.def.name, 'tf-dynamic-idle-dynq-2');
     assert.equal(thirdArtifact.def.phases[0].type, 'script');
     assert.ok(fs.existsSync(path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dynq.json')));
-    assert.equal(fs.readdirSync(path.join(fx.dir, '.pi', 'taskflows')).some((name) => /^queue-.*\.json$/.test(name)), false);
+    assert.deepEqual(fs.readdirSync(path.join(fx.dir, '.pi', 'taskflows')).sort(), ['state', 'task-packets']);
     const q = JSON.parse(fs.readFileSync(path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dynq.json'), 'utf8'));
     assert.deepEqual(q.active, ['D-1', 'D-2']);
     assert.deepEqual(q.pending, []);
@@ -117,18 +101,10 @@ test('queue helpers allocate each queued task once and idle remaining slots', ()
 });
 
 test('dynamic report drains completed queue items and succeeds', () => {
-  const fx = fixture();
+  const fx = fixture('dyndone');
   try {
-    const out = path.join(fx.dir, 'dynamic.json');
-    const generated = spawnSync(process.execPath, [campaignScript,
-      '--repo', fx.dir, '--bdBin', fx.bdBin, '--tasks', 'D-1',
-      '--mode', 'dynamic', '--slots', '1', '--concurrency', '1', '--name', 'dyndone', '--out', out,
-    ], { cwd: fx.dir, encoding: 'utf8' });
-    assert.equal(generated.status, 0, generated.stderr);
-    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
-    const configPath = flow.args.configPath.default;
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dyndone.json');
+    const { config } = fx;
+    const qPath = config.queuePath;
     fs.mkdirSync(path.dirname(qPath), { recursive: true });
     fs.writeFileSync(qPath, JSON.stringify({ version: 2, pending: [], active: ['D-1'], completed: [], skipped: [] }));
     const slotName = config.slots[0];
@@ -139,7 +115,7 @@ test('dynamic report drains completed queue items and succeeds', () => {
     fs.writeFileSync(path.join(fx.dir, '.pi', 'taskflows', 'results', 'D-1.json'), JSON.stringify({
       status: 'merged', merged: true, bdClosed: true, blockers: [], needsAttention: null,
     }));
-    const report = spawnSync(process.execPath, [config.dynamicReportScript, configPath], { encoding: 'utf8' });
+    const report = fx.run('dynamic-report.mjs');
     assert.equal(report.status, 0, report.stderr);
     const summary = JSON.parse(report.stdout);
     assert.equal(summary.status, 'merged');
@@ -151,16 +127,9 @@ test('dynamic report drains completed queue items and succeeds', () => {
 });
 
 test('dynamic report preserves failed leaf phase diagnostics in the campaign report', () => {
-  const fx = fixture();
+  const fx = fixture('dynfailed');
   try {
-    const out = path.join(fx.dir, 'dynamic.json');
-    const generated = spawnSync(process.execPath, [campaignScript,
-      '--repo', fx.dir, '--bdBin', fx.bdBin, '--tasks', 'D-1',
-      '--mode', 'dynamic', '--slots', '1', '--concurrency', '1', '--name', 'dynfailed', '--out', out,
-    ], { cwd: fx.dir, encoding: 'utf8' });
-    assert.equal(generated.status, 0, generated.stderr);
-    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
-    const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
+    const { config } = fx;
     const resultsDir = path.join(fx.dir, '.pi', 'taskflows', 'results');
     const runDir = path.join(fx.dir, '.pi', 'taskflows', 'runs', 'dynfailed');
     fs.mkdirSync(resultsDir, { recursive: true });
@@ -177,7 +146,7 @@ test('dynamic report preserves failed leaf phase diagnostics in the campaign rep
     fs.writeFileSync(path.join(runDir, 'state.json'), JSON.stringify({ phases: {
       'leaf-slot-0': { error: 'leaf stopped', stopReason: 'worker-error', diagnostics: ['line one', 'line two', 'line three', 'line four', 'line five', 'line six'].join('\n') },
     } }));
-    const report = spawnSync(process.execPath, [config.dynamicReportScript, flow.args.configPath.default], { encoding: 'utf8' });
+    const report = fx.run('dynamic-report.mjs');
     assert.notEqual(report.status, 0);
     const summary = JSON.parse(report.stdout);
     assert.equal(summary.status, 'failed');
@@ -189,17 +158,9 @@ test('dynamic report preserves failed leaf phase diagnostics in the campaign rep
 });
 
 test('dynamic report fails for applied id lost from queue without merged result', () => {
-  const fx = fixture();
+  const fx = fixture('dynapplied');
   try {
-    const out = path.join(fx.dir, 'dynamic.json');
-    const generated = spawnSync(process.execPath, [campaignScript,
-      '--repo', fx.dir, '--bdBin', fx.bdBin, '--tasks', 'D-1',
-      '--mode', 'dynamic', '--slots', '1', '--concurrency', '1', '--name', 'dynapplied', '--out', out,
-    ], { cwd: fx.dir, encoding: 'utf8' });
-    assert.equal(generated.status, 0, generated.stderr);
-    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
-    const configPath = flow.args.configPath.default;
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    const { config } = fx;
     const resultsDir = path.join(fx.dir, '.pi', 'taskflows', 'results');
     fs.mkdirSync(resultsDir, { recursive: true });
     fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
@@ -212,7 +173,7 @@ test('dynamic report fails for applied id lost from queue without merged result'
       status: 'merged', merged: true, bdClosed: true, blockers: [], needsAttention: null,
     }));
     fs.writeFileSync(config.epicPlanApplyPath, JSON.stringify({ applied: ['D-2'] }));
-    const report = spawnSync(process.execPath, [config.dynamicReportScript, configPath], { encoding: 'utf8' });
+    const report = fx.run('dynamic-report.mjs');
     assert.notEqual(report.status, 0);
     const summary = JSON.parse(report.stdout);
     assert.equal(summary.status, 'failed');
@@ -222,32 +183,18 @@ test('dynamic report fails for applied id lost from queue without merged result'
 });
 
 test('unusable queued ids are recorded as skipped instead of silently lost', () => {
-  const fx = fixture();
+  const fx = fixture('dynskip');
   try {
-    const out = path.join(fx.dir, 'dynamic.json');
-    const generated = spawnSync(process.execPath, [campaignScript,
-      '--repo', fx.dir, '--bdBin', fx.bdBin, '--tasks', 'D-1',
-      '--mode', 'dynamic', '--slots', '1', '--concurrency', '1', '--name', 'dynskip', '--out', out,
-    ], { cwd: fx.dir, encoding: 'utf8' });
-    assert.equal(generated.status, 0, generated.stderr);
-    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
-    const configPath = flow.args.configPath.default;
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dynskip.json');
+    const qPath = fx.config.queuePath;
     fs.mkdirSync(path.dirname(qPath), { recursive: true });
     fs.writeFileSync(qPath, JSON.stringify({ version: 2, pending: ['MISSING-1'], active: [], completed: [], skipped: [] }));
-    const prepare = spawnSync(process.execPath, [
-      path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'prepare-slot.mjs'),
-      configPath, '0',
-    ], { encoding: 'utf8' });
+    const prepare = fx.run('prepare-slot.mjs', '0');
     assert.equal(prepare.status, 0, prepare.stderr);
     assert.equal(JSON.parse(prepare.stdout).ready, false);
     const queue = JSON.parse(fs.readFileSync(qPath, 'utf8'));
     assert.deepEqual(queue.skipped.map((row) => row.id), ['MISSING-1']);
     assert.deepEqual(queue.pending, []);
-    const report = spawnSync(process.execPath, [
-      config.dynamicReportScript, configPath,
-    ], { encoding: 'utf8' });
+    const report = fx.run('dynamic-report.mjs');
     assert.notEqual(report.status, 0);
     const summary = JSON.parse(report.stdout);
     assert.deepEqual(summary.queue.skipped.map((row) => row.id), ['MISSING-1']);
@@ -255,18 +202,10 @@ test('unusable queued ids are recorded as skipped instead of silently lost', () 
 });
 
 test('dynamic report fails when a valid task is mixed with a skipped queue id', () => {
-  const fx = fixture();
+  const fx = fixture('dynmix');
   try {
-    const out = path.join(fx.dir, 'dynamic.json');
-    const generated = spawnSync(process.execPath, [campaignScript,
-      '--repo', fx.dir, '--bdBin', fx.bdBin, '--tasks', 'D-1',
-      '--mode', 'dynamic', '--slots', '1', '--concurrency', '1', '--name', 'dynmix', '--out', out,
-    ], { cwd: fx.dir, encoding: 'utf8' });
-    assert.equal(generated.status, 0, generated.stderr);
-    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
-    const configPath = flow.args.configPath.default;
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dynmix.json');
+    const { config } = fx;
+    const qPath = config.queuePath;
     fs.mkdirSync(path.dirname(qPath), { recursive: true });
     fs.writeFileSync(qPath, JSON.stringify({
       version: 2, pending: [], active: [], completed: ['D-1'], skipped: [{ id: 'BAD-1', reason: 'not eligible' }],
@@ -278,7 +217,7 @@ test('dynamic report fails when a valid task is mixed with a skipped queue id', 
     fs.writeFileSync(path.join(fx.dir, '.pi', 'taskflows', 'results', 'D-1.json'), JSON.stringify({
       status: 'merged', merged: true, bdClosed: true, blockers: [], needsAttention: null,
     }));
-    const report = spawnSync(process.execPath, [config.dynamicReportScript, configPath], { encoding: 'utf8' });
+    const report = fx.run('dynamic-report.mjs');
     assert.notEqual(report.status, 0);
     const summary = JSON.parse(report.stdout);
     assert.equal(summary.status, 'failed');
@@ -287,26 +226,14 @@ test('dynamic report fails when a valid task is mixed with a skipped queue id', 
 });
 
 test('lead decisions release parked tasks before slot selection', () => {
-  const fx = fixture();
+  const fx = fixture('dynlead');
   try {
-    const out = path.join(fx.dir, 'dynamic.json');
-    const generated = spawnSync(process.execPath, [campaignScript,
-      '--repo', fx.dir, '--bdBin', fx.bdBin, '--tasks', 'D-1',
-      '--mode', 'dynamic', '--slots', '1', '--concurrency', '1', '--name', 'dynlead', '--out', out,
-    ], { cwd: fx.dir, encoding: 'utf8' });
-    assert.equal(generated.status, 0, generated.stderr);
-    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
-    const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
+    const { config } = fx;
     fs.writeFileSync(path.join(config.decisionDir, 'D-2.json'), JSON.stringify({
       taskId: 'D-2', instructions: 'proceed with b.mjs',
     }));
-    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dynlead.json');
-    fs.mkdirSync(path.dirname(qPath), { recursive: true });
-    fs.writeFileSync(qPath, JSON.stringify({ version: 2, pending: [], active: [], completed: [] }));
-    const prepare = spawnSync(process.execPath, [
-      path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'prepare-slot.mjs'),
-      flow.args.configPath.default, '0',
-    ], { encoding: 'utf8' });
+    fs.writeFileSync(config.queuePath, JSON.stringify({ version: 2, pending: [], active: [], completed: [] }));
+    const prepare = fx.run('prepare-slot.mjs', '0');
     assert.equal(prepare.status, 0, prepare.stderr);
     assert.equal(JSON.parse(prepare.stdout).taskId, 'D-2');
     assert.ok(fs.existsSync(path.join(config.decisionDir, 'D-2.json.applied')));

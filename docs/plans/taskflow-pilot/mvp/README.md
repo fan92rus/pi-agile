@@ -1,42 +1,28 @@
 # tf-leaf-mvp — one-task Taskflow MVP
 
-Цель: довести **одну bd-задачу** от `bd show` до `bd close` через детерминированный Taskflow DAG, не трогая `agile-loop.js`.
-
-Это не campaign engine. Это vertikal'ный срез, который потом можно расширять до спринтов и `repeat`.
+Leaf DAG ведёт **одну bd-задачу** от `bd show` до `bd close`. Кампания
+встраивает один такой DAG на лист, не запуская `agile-loop.js`.
 
 ## Решения владельца (2026-11-27)
 
 1. **Merge target** — в `base` (текущая branch тестового репо), а не в фиксированный `main`.
 2. **bd export** — отдельный финальный script phase после успешного merge.
 3. **Worker tools** — давать `bash`, но worker не должен вызывать `bd`, коммитить или пушить. Нарушение ловится gates.
-4. **Models** — по умолчанию worker на `openai-codex/gpt-6-luna`, reviewer'ы на `opencode-go/hy4-flash-free`. Taskflow 0.2.1 не интерполирует `{args.X}` в поле `model`, поэтому модель задаётся генератором (`--workerModel`, `--reviewerModel`) или правкой сгенерированного flow, а не аргументом ранна.
+4. **Models** — активный запуск по умолчанию использует `openai-codex/gpt-6-luna` для worker и `zcode/glm-5.3-flash` для reviewer; сборщик задаёт их в inline def по `workModels` и `reviewModels`.
 
-## Генерация flow под bd-лист
+## Как запускается leaf
 
-```bash
-node docs/plans/taskflow-pilot/mvp/scripts/make-task-flow.mjs \
-  --taskId pi-agile-xzy \
-  --repo D:/Documents/Repositories/pi-agile \
-  --worktree D:/tmp/tf-leaf-mvp-worktrees/pi-agile-xzy \
-  --filesHint extensions/pi-agile/bd.ts,workflows/agile-loop.js,tests/agile-loop.test.mjs
-```
+`agile_run action=start` передаёт `host.launch` доверенный inline DAG. Вложенные
+leaf, repeat-wrapper и final-cycle собираются в памяти из шаблонов `flow.json`,
+`loop-flow.json` и `final-cycle.json`. Промежуточных saved-flow файлов нет.
+Запуск эпика описан в [документации кампании](../campaign/README.md).
+`prepare-packet` материализует `acceptance.md` и `criteria.md` вне base repo
+из снимка `Files:`/`Acceptance:` перед `preflight`.
 
-Скрипт читает `bd show <taskId> --json`, достаёт `Files:`/`Acceptance:` из описания, пишет `acceptance.md` и `criteria.md` во временную директорию вне репо и создаёт:
-
-- `.pi/taskflows/tf-leaf-mvp-<taskId>.json` — главный flow;
-- `.pi/taskflows/mvp-loop-<taskId>.json` — repeat-wrapper;
-- `.pi/taskflows/mvp-final-cycle-<taskId>.json` — saved subflow одного цикла.
-
-Флаги:
-
-- `--filesHint` — когда тестовый файл не перечислен в bd-описании;
-- `--workerModel` / `--reviewerModel` — модели прямо в сгенерированный flow;
-- `--maxCycles` — потолок финальных циклов (по умолчанию 3);
-- `--reuseReviewerSession true|false` — переиспользовать ли сессии reviewer'ов между циклами; по умолчанию `false`.
-
-Worker/fix всегда переиспользуют `{args.sessionId}` с `cleanup: keep`. Reviewer'ы по умолчанию работают в свежих сессиях и получают только инкрементальный diff и untrusted fix summary. Переиспользование reviewer-сессии остаётся опцией для случаев, когда важна преемственность предыдущих blockers.
-
-`review-gate` после первых двух ревью пропускает `fix` и весь `final-cycles`, если оба reviewer'а дали `pass`. Финальные reviewer'ы кешируются по incremental diff + criteria + acceptance + fix summary. При `reuseReviewerSession true` cross-run cache у них отключается, потому что taskflow запрещает кешировать сессионные фазы.
+Worker/fix переиспользуют `{args.sessionId}` с `cleanup: keep`. При двух `pass`
+`review-gate` пропускает `fix` и `final-cycles`. В активном пути reviewer-сессии
+не переиспользуются; кеш финальных ревью зависит от incremental diff, criteria,
+acceptance и fix summary. Динамические slot-фазы не экспонируются этим запуском.
 
 ## Входные аргументы
 
@@ -54,16 +40,9 @@ Worker/fix всегда переиспользуют `{args.sessionId}` с `clea
 | `forceEscalation` | no | `false` | `true` заставляет worker спросить супервизора до работы |
 | `bdBin` | no | `bd` | путь к `bd`; нужен для тестовых shim |
 
-## Paths caveat
-
-`flow.json` сейчас hardware-pin'ит `cwd` на:
-
-```text
-D:/tmp/tf-leaf-mvp-repo
-D:/tmp/tf-leaf-mvp-worktrees/8en
-```
-
-Taskflow 0.2.1 разрешает `{args.X}` в `cwd` только для `type: "relative-path"`, а абсолютные пути туда нельзя передать. Для другого task/repo нужно сгенерировать копию flow с подставленными literal cwd. Это осознанное ограничение MVP.
+Аргументы в таблице относятся к внутреннему leaf def, а не к `agile_run`.
+Абсолютные `cwd` и путь до `phase-runner.mjs` подставляет inline builder при
+чтении шаблонов; пути из исходных шаблонов не требуют ручной настройки.
 
 ## Запреты
 
@@ -115,7 +94,8 @@ preflight → task-packet → work → gates → diff
       → merge-gate → merge → bd-owner → bd-export → report → cleanup
 ```
 
-`fix` запускается всегда: при отсутствии blockers он дешёвый за счёт session reuse и cross-run cache. Это исключает каскадные skip через `dependsOn`.
+На чистом ревью `review-gate` ведёт к merge-gate без исправлений. Ветка с
+blockers проходит через fix, recheck и вложенные финальные циклы.
 
 ## Контракты script-фаз
 
@@ -224,7 +204,7 @@ Output: `MERGE GATE OK` / `MERGE GATE FAIL: ...`.
 
 ## Definition of done
 
-- [ ] `taskflow action=compile defineFile=...` — 0 errors
+- [ ] `npm test` проверяет inline leaf DAG и запуск кампании через реальный Taskflow host
 - [ ] preflight создаёт worktree
 - [ ] worker не вызывает bd и не коммитит
 - [ ] gates ловит выход за `filesHint`

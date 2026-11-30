@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
-
-const { buildLaunchPlan } = await import(new URL("../docs/plans/taskflow-pilot/campaign/make-campaign-flow.mjs", import.meta.url));
+import { runLaunch } from "../extensions/pi-agile/launch.ts";
 
 function fixture() {
   const calls = [];
@@ -69,17 +68,31 @@ test("unknown actions return an error without stopping a run", async () => {
   assert.deepEqual(fx.calls, []);
 });
 
-test("launch plan builder returns exact host arguments for the saved flow", () => {
-  assert.deepEqual(buildLaunchPlan("saved-flow", ["TASK-1", "TASK-2"]), {
-    flow: "saved-flow",
-    args: { taskIds: "TASK-1,TASK-2" },
-    ownership: "detached",
+test("campaign start sends the trusted inline definition directly to host.launch", async () => {
+  const fx = fixture();
+  const rows = {
+    EPIC: { id: "EPIC", status: "open" },
+    "TASK-1": { id: "TASK-1", status: "open", description: "Files: one.mjs\nAcceptance: passes" },
+    "TASK-2": { id: "TASK-2", status: "open", description: "Files: two.mjs\nAcceptance: passes" },
+  };
+  const run = async ([cmd, ...args]) => JSON.stringify(cmd === "show"
+    ? args.slice(0, -1).map((id) => rows[id])
+    : args[1] === "EPIC" ? [{ id: "TASK-1" }, { id: "TASK-2" }] : []);
+  const result = await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test" }, {
+    cwd: process.cwd(), ui: "fake-ui", run, getHost: () => fx.host,
   });
-  assert.deepEqual(buildLaunchPlan("saved-flow", ["TASK-1"], "session"), {
-    flow: "saved-flow",
-    args: { taskIds: "TASK-1" },
-    ownership: "session",
-  });
+  assert.deepEqual(result.leafIds, ["TASK-1", "TASK-2"]);
+  assert.equal(result.runId, "run-1");
+  assert.equal(fx.calls.length, 1);
+  const [{ method, args: [request] }] = fx.calls;
+  assert.equal(method, "launch");
+  assert.deepEqual(Object.keys(request).sort(), ["attachUi", "define", "ownership"]);
+  assert.equal(request.ownership, "detached");
+  assert.equal(request.attachUi, "fake-ui");
+  assert.equal(request.define.name, "agile-campaign-EPIC");
+  const leaves = request.define.phases.filter((phase) => phase.type === "flow");
+  assert.deepEqual(leaves.map((phase) => phase.def.args.taskId.default), result.leafIds);
+  assert.ok(leaves.every((phase) => phase.defTrusted === true && !phase.use));
 });
 
 test("run-control actions require runId and return a structured error", async () => {

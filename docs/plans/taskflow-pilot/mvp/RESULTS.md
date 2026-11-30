@@ -1,6 +1,26 @@
 # RESULTS — tf-leaf-mvp
 
-> Исторические прогоны ниже были на 19-фазовой версии до добавления `cleanup` и repeat-циклов. Текущий flow: 19 топ-level фаз, внутри `final-cycles` — повторяемый saved subflow.
+## Current inline campaign launch
+
+`agile_run action=start` reads the code leaves of an epic, assembles the campaign
+and nested leaf/review definitions in memory, and calls the public Taskflow
+`host.launch({ define: def, ownership: "detached", attachUi })`. No generator,
+launch-plan handoff or saved campaign/leaf flow file is required. The packaged
+leaf JSON files are templates, and Taskflow still runs the leaf scripts and the
+final `campaign-report`. Run-state and result JSON files are runtime artifacts,
+not launch inputs. Dynamic slots and `planEpic` helpers remain covered as
+standalone script phases; neither is exposed by `agile_run action=start`.
+`prepare-slot.mjs` builds its inline leaf through the same plain JS
+`mvp/scripts/inline-leaf.mjs` used by the plugin's `campaign.ts`. The standalone
+phase is tested with Node's TypeScript stripping disabled when available.
+
+`tests/pi-rpc-campaign-launch.test.mjs` runs a fixture epic using the real
+`pi-taskflow/host` with no host shim. It checks the campaign report for
+`status: "merged"`, `merged: true` and `bdClosed: true`, verifies the Taskflow
+widget and exactly one `taskflow-run-result`, and checks that no orphan survives
+stop. This is separate from the historical adapter proofs below.
+
+> Results below describe earlier pilot versions and are not launch instructions.
 
 ## Fix session reuse A/B
 
@@ -53,15 +73,15 @@ The first four runs looked like a reviewer-reuse penalty, but the reverse-order 
 
 Root cause: the numbers are governed by **provider prompt-cache state**, not by taskflow session reuse as such. Continuing a reviewer session sends the already-warmed prefix from the initial review, so the incremental review is cheap; a fresh session must rebuild that prefix and can be cold or warm depending on whether the provider has cached an identical prompt. Taskflow's own cross-run cache was disabled for both variants, but provider-level prefix caching was not observable or controllable from the flow. The `final-cycles` aggregate also includes `final-fix`, adding worker-session variance to the first table.
 
-Practical conclusion: reviewer session reuse gives a *stable hot prefix* for the second review, but it is not a reliable token-cost win in these measurements. `make-task-flow.mjs` therefore defaults to `--reuseReviewerSession false`; worker/fix session reuse stays enabled. Any future claim must control run order and cache warmth, and should instrument nested phases separately instead of relying on the aggregate `final-cycles` usage.
+Practical conclusion: reviewer session reuse gives a *stable hot prefix* for the second review, but it is not a reliable token-cost win in these measurements. The pilot therefore defaulted to fresh reviewer sessions and kept worker/fix session reuse enabled. Any future claim must control run order and cache warmth, and should instrument nested phases separately instead of relying on the aggregate `final-cycles` usage.
 
 ## Campaign layer proof
 
-`campaign/make-campaign-flow.mjs` builds a Taskflow DAG from ready bd leaves; each leaf is the existing saved `tf-leaf-mvp-<taskId>` flow, and a final deterministic `campaign-report` checks leaf result artifacts. No new engine was introduced.
+This early proof built a Taskflow DAG from ready bd leaves using saved leaf defs. A final deterministic `campaign-report` checked leaf result artifacts. The current inline launch retains the same report boundary.
 
 Synthetic two-leaf campaign `tf-campaign-mvp-mwzccj7w-e809b0`: completed 3/3; both leaves `merged`, `bdClosed true`, blockers empty, final report `status: merged`. Leaves ran with `concurrency: 1` because each merges into the same base branch.
 
-Current real repo has no eligible ready code leaves after `pi-agile-8en`; `pi-agile-2nh` and `pi-agile-337` have no `Files:`/`Acceptance:` code-leaf shape and are intentionally filtered out.
+At the time, the repo had no eligible ready code leaves after `pi-agile-8en`; `pi-agile-2nh` and `pi-agile-337` lacked the `Files:`/`Acceptance:` code-leaf shape and were intentionally filtered out.
 
 ## Repeat-cycle proof
 
@@ -218,7 +238,7 @@ report are distinct outcomes, not interchangeable labels.
 
 ## Public Taskflow host API: readiness snapshot (pi-agile-190)
 
-This section is the current boundary statement for S1/S2/S3. Numbers come from local re-runs in this worktree and the Taskflow fork, not from hosted CI.
+This is a historical snapshot of the low-level host integration before the current inline launch. Numbers came from local re-runs in the worktree and the Taskflow fork, not from hosted CI.
 
 ### `createTaskflowHost` contract
 
@@ -227,7 +247,7 @@ This section is the current boundary statement for S1/S2/S3. Numbers come from l
 - Returned API: `start(runnerScript, contextFile, env) -> ChildProcess`, `attach(runId, ui, { emitResult? })`, `status(runId)`, `wait(runId, intervalMs?)`, `stop(runId)` (detached cancel request), `subscribe(runId, listener)`, `list()`. Wait broker: `emitWaitEvent`, `registerWaitListener`, `waitForEvent(timeoutMs?)`, `bindIntercomWaitEvents(pi, emit)` and `TASKFLOW_WAIT_NAMESPACE = "taskflow-wait"`.
 - `ownership: "session"` tracks started children and kills the tree on `session_shutdown`; `ownership: "detached"` unrefs them for long campaigns. The first `attach` emits one `taskflow-run-result`; secondary watchers pass `emitResult: false`. The supervisor bridge is detached-only, and `action=run` without `detach: true` is rejected with an actionable error.
 
-**Boundary caveat:** the installed facade starts a runner script with a context file. It does not accept `{ flow, args, ownership }` or trusted inline flow definitions. The adapter input below is a higher-level tool contract, not a mirror of the installed host signature. The RPC harnesses replace `pi-taskflow/host` through a loader hook; they prove plugin/RPC wiring and run semantics, **not** adapter compatibility with the installed low-level host. Treat that as an open integration gap, not a proven capability.
+**Historical boundary:** that version of the facade started a runner script with a context file and did not accept trusted inline definitions. Those RPC harnesses replaced `pi-taskflow/host` through a loader hook and proved plugin/RPC wiring, not compatibility with the low-level host. For the later real-host integration, see [Current inline campaign launch](#current-inline-campaign-launch).
 
 ### `agile_taskflow` adapter
 
@@ -241,13 +261,15 @@ This section is the current boundary statement for S1/S2/S3. Numbers come from l
 - `tests/pi-rpc-taskflow-supervisor.test.mjs` + `tests/fixtures/pi-rpc-taskflow-supervisor.json`: the same RPC/plugin setup routes the host boundary to an adapter that delegates to the **installed** `dist/host.js`, `taskflow-core` and `dist/runner.js`. A scripted detached child writes `contact_supervisor`/`need_decision` with `Which token should I return: ALPHA or BETA?`; the RPC parent observes the same `intercom_ask` on the real host wait broker, replies `ALPHA`, and the same child writes `ack.json` and a completed `final.json` with `supervisorToken: ALPHA`. Canonical widget, one terminal result, exactly one detached launch, zero session launches and no orphan are asserted. The host proxy suppresses `sendUserMessage` only to avoid starting an unattended RPC turn. This is a scripted bridge proof, not an LLM worker escalation.
 - Both RPC tests are registered in `npm test`; combined local result: **308/308 green**.
 
-### Hacky launch-script migration state
+### Historical launch handoff
 
-- The old handoff was a copyable `taskflow({ action: 'run', name, cwd, detach: true })` line plus manual flow/path plumbing. It is still the launch command documented by the installed `agile-solve` skill.
-- The reference migration is in `docs/plans/taskflow-pilot/campaign/make-campaign-flow.mjs`: optional `--launchPlan <path>` and `--launchOwnership session|detached` make `buildLaunchPlan(name, taskIds, ownership)` emit exactly `{ flow: <generated flow name>, args: { taskIds: "id1,id2" }, ownership: "detached" }`. The generated JSON is written and echoed; this handoff starts no Taskflow/Pi process. The generator's pre-existing `spawnSync` calls for bd and leaf generation are unchanged.
-- Status: **reference path delivered, not yet the only documented path**. `tests/agile-taskflow-launch.test.mjs` proves the emitted plan matches the generated flow name/arguments and that the adapter forwards them. Do not claim that all campaigns already launch through `agile_taskflow`.
+The reference migration replaced a manual Taskflow launch command with a JSON
+handoff naming a saved flow. The current path supersedes both: the plugin calls
+`host.launch` directly with an inline definition. The separate
+`agile_taskflow` tool still accepts user-owned saved flows; it is not the
+campaign launcher.
 
-### Final gates (current local run)
+### Final gates for the readiness snapshot
 
 - `npm test`: 308/308 pass (includes both PI RPC tests and the adapter contract tests).
 - Fork gate from `D:/tmp/taskflow-upstream`: `node D:/tmp/run-retire-sync-gate.mjs` — TypeScript `--noEmit -p packages/pi-taskflow/tsconfig.build.json` clean, 24/24 targeted tests pass, including `runAgentTask: supervisor opt-in exposes contact_supervisor bridge` and the namespaced wait-tool test.
