@@ -3,6 +3,8 @@
 
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { acquireQueueLock } from './queue-lock.mjs';
 
 const fail = (message) => { console.error(`epic-plan-commit: ${message}`); process.exit(1); };
 const configPath = process.argv[2];
@@ -10,6 +12,10 @@ if (!configPath) fail('missing config path');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 const repo = String(config.repo || '');
 if (!repo) fail('config.repo is required');
+if (!config.queuePath) fail('config.queuePath is required for serialization');
+fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
+const releaseQueueLock = acquireQueueLock(config.queuePath);
+process.once('exit', releaseQueueLock);
 const bdParts = String(config.bdBin || 'bd').match(/\S+/g) || ['bd'];
 
 function run(command, args) {

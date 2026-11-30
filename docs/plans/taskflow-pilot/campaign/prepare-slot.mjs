@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { acquireQueueLock } from './queue-lock.mjs';
 
 const fail = (message) => { console.error(`PREPARE SLOT FAIL: ${message}`); process.exit(1); };
 const slash = (p) => String(p).replaceAll('\\', '/');
@@ -20,6 +21,9 @@ const idleDef = () => ({
     run: ['node', '-e', 'console.log("IDLE")'], final: true,
   }],
 });
+fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
+const releaseQueueLock = acquireQueueLock(config.queuePath);
+process.once('exit', releaseQueueLock);
 const queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
 const [bin, ...prefix] = String(config.bdBin || 'bd').match(/\S+/g) || ['bd'];
 const bd = (args) => spawnSync(bin, [...prefix, ...args], {

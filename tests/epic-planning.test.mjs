@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const repoRoot = path.resolve('.');
 const campaignDir = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign');
@@ -48,6 +48,17 @@ function fixture() {
   ].join('\n'));
   const generatorCopy = path.join(pilot, 'campaign', 'make-campaign-flow.mjs');
   return { dir, calls, bdBin: `node ${shim.replaceAll('\\', '/')}`, generator: generatorCopy };
+}
+
+function runChild(command, args, options) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, options);
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
 }
 
 function generate(fx, epic, name, extra = []) {
@@ -200,6 +211,30 @@ test('epic-plan-apply rejects over-limit plans and label failures before queue i
     assert.notEqual(labelFailure.status, 0);
     assert.match(labelFailure.stderr, /bd label add NEW-1 failed/);
     assert.deepEqual(JSON.parse(fs.readFileSync(config.queuePath, 'utf8')), queue);
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
+test('concurrent epic-plan-apply and prepare-slot preserve all queue ids', async () => {
+  const fx = fixture();
+  try {
+    const { result, out } = generate(fx, 'E-EMPTY', 'epic-concurrent');
+    assert.equal(result.status, 0, result.stderr);
+    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
+    const configPath = flow.args.configPath.default;
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
+    fs.writeFileSync(config.queuePath, JSON.stringify({ version: 2, pending: ['NEW-1'], active: [], completed: [], skipped: [] }));
+    const prepareScript = path.join(campaignDir, 'prepare-slot.mjs');
+    const env = { ...process.env, BD_CALLS_FILE: fx.calls };
+    const [applied, prepared] = await Promise.all([
+      runChild(process.execPath, [applyScript, configPath, 'NEW-2'], { cwd: fx.dir, env, windowsHide: true }),
+      runChild(process.execPath, [prepareScript, configPath, '0'], { cwd: fx.dir, env, windowsHide: true }),
+    ]);
+    assert.equal(applied.status, 0, applied.stderr);
+    assert.equal(prepared.status, 0, prepared.stderr);
+    const queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
+    assert.deepEqual(queue.pending, ['NEW-2']);
+    assert.deepEqual(queue.active, ['NEW-1']);
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
 });
 

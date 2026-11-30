@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { acquireQueueLock } from './queue-lock.mjs';
 
 const fail = (message) => { console.error(`EPIC PLAN APPLY FAIL: ${message}`); process.exit(1); };
 const [configPath, idsArg = ''] = process.argv.slice(2);
@@ -32,6 +33,9 @@ if (ids.length > maxTasks) fail(`created ${ids.length} ids, limit is ${maxTasks}
 for (const id of ids) {
   if (!/^[A-Za-z0-9._-]+$/.test(id)) fail(`unsafe task id ${id}`);
 }
+fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
+const releaseQueueLock = acquireQueueLock(config.queuePath);
+process.once('exit', releaseQueueLock);
 let queue;
 try { queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8')); }
 catch { fail(`cannot read queue ${config.queuePath}`); }
