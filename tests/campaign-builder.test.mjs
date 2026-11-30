@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import { buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
+
+const runner = fileURLToPath(new URL('../docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs', import.meta.url));
+const report = fileURLToPath(new URL('../docs/plans/taskflow-pilot/campaign/report.mjs', import.meta.url));
+const dependency = (id, dependency_type = 'blocks') => ({ id, dependency_type });
+const row = (id, fields = {}) => ({
+  id, title: id, status: 'open', description: `Files: ${id}.ts\nAcceptance: implement ${id}`, ...fields,
+});
+
+function fixture(rows, children = {}, repo = path.join(os.tmpdir(), 'campaign-builder-fixture-repo')) {
+  const calls = [];
+  const run = async (args, cwd) => {
+    assert.equal(path.resolve(cwd), path.resolve(repo));
+    calls.push(args);
+    if (args[0] === 'show') {
+      assert.equal(args.at(-1), '--json');
+      return JSON.stringify(rows.filter((item) => args.slice(1, -1).includes(item.id)));
+    }
+    assert.deepEqual(args, ['list', '--parent', args[2], '--all', '-n', '0', '--json']);
+    return JSON.stringify((children[args[2]] ?? []).map((id) => ({ id })));
+  };
+  return {
+    calls,
+    build: (selection, options = {}) => buildCampaignDef({
+      repo, testCommand: 'npm run gate', workModels: ['worker/a', 'worker/b'], reviewerModel: 'reviewer/a',
+      concurrency: 2, worktreeRoot: path.join(os.tmpdir(), 'campaign-builder-fixture-worktrees'),
+      mergeLock: path.join(os.tmpdir(), 'campaign-builder-fixture.lock'), ...selection, ...options,
+    }, { run }),
+  };
+}
+
+const leaves = (def) => def.phases.filter((phase) => phase.type === 'flow');
+
+test('epic selects open code leaves in dependency order and wires only blocking edges', async () => {
+  const fx = fixture([
+    row('E'),
+    row('T-later', { dependencies: [dependency('T-first'), dependency('T-closed'), dependency('T-independent', 'related')] }),
+    row('T-closed', { status: 'closed' }),
+    row('T-no-acceptance', { description: 'Files: a.ts' }),
+    row('T-no-files', { description: 'Acceptance: test it' }),
+    row('T-independent'),
+    row('T-first', { description: 'Файлы: a.ts; b.ts. Acceptance: npm test' }),
+    row('T-parent'), row('T-grandchild'),
+  ], { E: ['T-later', 'T-closed', 'T-no-acceptance', 'T-no-files', 'T-independent', 'T-first', 'T-parent'], 'T-parent': ['T-grandchild'] });
+
+  const { def, leafIds, notes } = await fx.build({ epic: 'E' });
+  assert.equal(def.concurrency, 2);
+  assert.deepEqual(new Set(leafIds), new Set(['T-first', 'T-later', 'T-independent']));
+  assert.ok(leafIds.indexOf('T-first') < leafIds.indexOf('T-later'));
+  assert.deepEqual(leaves(def).map((phase) => phase.id), leafIds.map((id) => `leaf-${id}`));
+  assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['leaf-T-first']);
+  assert.ok(notes.some((note) => note.includes('T-no-acceptance')));
+  assert.ok(notes.some((note) => note.includes('T-no-files')));
+});
+
+test('explicit task ids are deduplicated and parents are not scheduled', async () => {
+  const fx = fixture([row('T-a'), row('T-b'), row('T-parent')], { 'T-parent': ['T-b'] });
+  const { leafIds } = await fx.build({ tasks: ['T-b', 'T-parent', 'T-b', 'T-a'] });
+  assert.deepEqual(leafIds, ['T-b', 'T-a']);
+  assert.deepEqual(fx.calls[0], ['show', 'T-b', 'T-parent', 'T-a', '--json']);
+});
+
+test('a blocking cycle errors with its member ids', async () => {
+  const fx = fixture([
+    row('T-a', { dependencies: [dependency('T-b')] }),
+    row('T-b', { dependencies: [dependency('T-a')] }),
+  ]);
+  await assert.rejects(fx.build({ tasks: ['T-a', 'T-b'] }), /cycle.*T-a.*T-b.*T-a/i);
+});
+
+test('empty and all-ineligible epics are clear errors', async () => {
+  const fx = fixture([row('E-empty'), row('E-ineligible'), row('T-invalid', { description: 'Files: a.ts' })], {
+    'E-ineligible': ['T-invalid'],
+  });
+  for (const id of ['E-empty', 'E-ineligible']) {
+    await assert.rejects(fx.build({ epic: id }), new RegExp(`${id}.*no eligible.*leaves`));
+  }
+});
+
+test('builds trusted inline leaf and repair defs from plugin assets without writing files', async (t) => {
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-inline-campaign-'));
+  t.after(() => fs.rm(repo, { recursive: true, force: true }));
+  const fx = fixture([row('T-a'), row('T-b')], {}, repo);
+  const { def } = await fx.build({ tasks: ['T-a', 'T-b'] });
+  assert.deepEqual(await fs.readdir(repo), []);
+  const [a, b] = leaves(def);
+  assert.equal(a.def.phases.find((phase) => phase.id === 'work').model, 'worker/a');
+  assert.equal(b.def.phases.find((phase) => phase.id === 'work').model, 'worker/b');
+  assert.equal(a.def.phases.find((phase) => phase.id === 'review-correctness').model, 'reviewer/a');
+  assert.equal(a.def.args.testCommand.default, 'npm run gate');
+  assert.equal(path.normalize(a.def.args.mergeLock.default), path.join(os.tmpdir(), 'campaign-builder-fixture.lock'));
+  assert.equal(path.normalize(a.def.args.worktreeCwd.default), path.join(os.tmpdir(), 'campaign-builder-fixture-worktrees', 'T-a'));
+
+  function inspect(flow) {
+    for (const phase of flow.phases) {
+      if (phase.type === 'flow') {
+        assert.equal(phase.defTrusted, true);
+        assert.equal(phase.use, undefined);
+        assert.equal(typeof phase.def, 'object');
+        inspect(phase.def);
+      } else if (phase.type === 'script' && !['campaign-report', 'prepare-packet'].includes(phase.id)) {
+        assert.equal(path.normalize(phase.run[1]), runner);
+        assert.ok(path.isAbsolute(phase.cwd));
+      }
+    }
+  }
+  inspect(def);
+  const reportPhase = def.phases.find((phase) => phase.id === 'campaign-report');
+  assert.equal(path.normalize(reportPhase.run[1]), report);
+  assert.deepEqual(reportPhase.dependsOn, [a.id, b.id]);
+  const finalCycles = a.def.phases.find((phase) => phase.id === 'final-cycles');
+  assert.equal(finalCycles.def.phases[0].repeat.max, 3);
+  assert.doesNotMatch(JSON.stringify(def), /D:\/Documents\/Repositories\/pi-agile|D:\/tmp\/tf-leaf-mvp-/);
+});
+
+test('runtime packet phase materializes the snapshotted criteria only when executed', async (t) => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-campaign-packet-'));
+  t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));
+  const description = 'Файлы: ignored.ts\nFiles: a.ts; b.ts.\nAcceptance: preserve {args.example} and \"quotes\"\nМетод измерения: npm test';
+  const fx = fixture([row('T-a', { description })]);
+  const { def } = await fx.build({ tasks: ['T-a'] });
+  const leaf = leaves(def)[0].def;
+  const phase = leaf.phases.find((item) => item.id === 'prepare-packet');
+  assert.deepEqual(leaf.phases.find((item) => item.id === 'preflight').dependsOn, [phase.id]);
+  assert.equal(leaf.args.filesHint.default, 'a.ts,b.ts');
+  const [node, ...args] = phase.run;
+  const result = spawnSync(node, args.map((arg) => arg.replace(/\{args\.(acceptanceFile|criteriaFile)\}/g,
+    (_, key) => path.join(tmpDir, `${key}.md`))), { cwd: tmpDir, input: phase.input, encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+  assert.match(await fs.readFile(path.join(tmpDir, 'acceptanceFile.md'), 'utf8'), /preserve \{args.example\} and "quotes"/);
+  assert.match(await fs.readFile(path.join(tmpDir, 'criteriaFile.md'), 'utf8'), /a\.ts,b\.ts/);
+});
