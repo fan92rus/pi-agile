@@ -118,7 +118,13 @@ test('builds trusted inline leaf and repair defs from plugin assets without writ
   assert.deepEqual(reportPhase.dependsOn, [a.id, b.id]);
   const finalCycles = a.def.phases.find((phase) => phase.id === 'final-cycles');
   assert.equal(finalCycles.def.phases[0].repeat.max, 3);
-  assert.doesNotMatch(JSON.stringify(def), /D:\/Documents\/Repositories\/pi-agile|D:\/tmp\/tf-leaf-mvp-/);
+  // No hardcoded repo roots in ARGUMENT DEFAULTS (script paths legitimately derive
+  // from the plugin location and are asserted equal to runner/report above).
+  const argDefaults = JSON.stringify([
+    def.args ?? {},
+    ...leaves(def).map((phase) => phase.def.args ?? {}),
+  ]);
+  assert.doesNotMatch(argDefaults, /D:\/Documents\/Repositories\/pi-agile|D:\/tmp\/tf-leaf-mvp-/);
 });
 
 test('runtime packet phase materializes the snapshotted criteria only when executed', async (t) => {
