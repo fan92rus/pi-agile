@@ -1,5 +1,5 @@
 /**
- * launch.ts — agile_run: the launch station. Mechanical, no LLM, starts nothing.
+ * launch.ts — agile_run: legacy dry-run snapshot and in-memory Taskflow launch.
  *
  * 1. read-only bd check: the epic exists, has open leaves, closed leaves have no open deps;
  * 2. snapshot of the open leaves in the shape the engine reads (workflows/agile-loop.js normalizeLeaf);
@@ -11,6 +11,8 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readEpic, runBd, type BdIssue, type BdRunner } from "./bd.ts";
+import { buildCampaignDef } from "./campaign.ts";
+import { launchTaskflow, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
 
 /** Absolute path of the campaign engine, resolved from this file (extensions/pi-agile -> repo root). */
 export const ENGINE_WORKFLOW = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../workflows/agile-loop.js");
@@ -21,6 +23,8 @@ const DEFAULT_MAX_SPRINTS = 3;
 const DEFAULT_MAX_PARALLEL = 3;
 
 export interface LaunchInput {
+  action?: "plan" | "start";
+  attachUi?: boolean;
   epic: string;
   testCommand: string;
   cwd?: string;
@@ -204,4 +208,35 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
 
   const call = `subagent({ workflow: ${JSON.stringify(ENGINE_WORKFLOW)}, args: ${JSON.stringify(args)}, async: true, options: { timeoutMs: ${LAUNCH_TIMEOUT_MS} } })`;
   return { workflow: ENGINE_WORKFLOW, args, cwd, timeoutMs: LAUNCH_TIMEOUT_MS, warnings, call };
+}
+
+export async function runLaunch(
+  input: LaunchInput,
+  opts: LaunchOptions & { ui?: TaskflowUi; getHost: (cwd: string) => TaskflowHost | Promise<TaskflowHost> },
+) {
+  const action = input.action ?? "plan";
+  if (action === "plan") {
+    const { call: _legacyCall, ...plan } = await planLaunch(input, opts);
+    return { action: "plan" as const, ...plan };
+  }
+  if (action !== "start") throw new Error(`unsupported action: ${action}`);
+  if (input.mergeApproval !== undefined && input.mergeApproval !== "auto") {
+    throw new Error("Taskflow campaign start requires mergeApproval=auto; confirmation is not supported");
+  }
+
+  const epic = input.epic?.trim();
+  if (!epic) throw new Error("epic is required (bd epic id)");
+  const cwd = path.resolve(opts.cwd, input.cwd?.trim() || ".");
+  const workModels = modelList(input.workModels, "workModels");
+  const [reviewerModel] = modelList(input.reviewModels, "reviewModels");
+  if (reviewerModel && workModels.includes(reviewerModel)) {
+    throw new Error(`workModels and reviewModels overlap on ${reviewerModel}: the reviewer must differ from its author model`);
+  }
+  const { def, leafIds, notes } = await buildCampaignDef({
+    epic, repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel, concurrency: input.maxParallel,
+  }, { run: opts.run });
+  const { runId, state } = await launchTaskflow(await opts.getHost(cwd), {
+    define: def, ownership: "detached", attachUi: input.attachUi === false ? undefined : opts.ui,
+  });
+  return { action: "start" as const, cwd, runId, state, leafIds, notes };
 }

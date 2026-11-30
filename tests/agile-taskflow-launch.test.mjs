@@ -1,33 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-
-// Unit tests inject a fake host and do not require the runtime pi-taskflow package.
-const sourceUrl = new URL("../extensions/pi-agile/taskflow-launch.ts", import.meta.url);
-const source = await fs.readFile(sourceUrl, "utf8");
-const isolatedSource = source.replace(
-  'import { createTaskflowHost } from "pi-taskflow/host";',
-  'const createTaskflowHost = () => { throw new Error("unexpected default host"); };',
-);
-const tempModule = path.join(os.tmpdir(), `taskflow-launch-${process.pid}.ts`);
-await fs.writeFile(tempModule, isolatedSource);
-let taskflowLaunchTool;
-try {
-  ({ taskflowLaunchTool } = await import(`${pathToFileURL(tempModule).href}?test=${Date.now()}`));
-} finally {
-  await fs.rm(tempModule, { force: true });
-}
+import { taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
 
 const { buildLaunchPlan } = await import(new URL("../docs/plans/taskflow-pilot/campaign/make-campaign-flow.mjs", import.meta.url));
 
 function fixture() {
   const calls = [];
-  const responses = { start: { runId: "run-1" }, attach: { attached: true }, status: { state: "running" }, wait: { state: "done" }, stop: { stopped: true } };
-  const host = Object.fromEntries(Object.keys(responses).map((method) => [method, async (input) => {
-    calls.push({ method, input });
+  const responses = {
+    launch: { runId: "run-1", state: { status: "running" }, child: { pid: 42 } },
+    attach: undefined,
+    status: { runId: "run-7", status: "running" },
+    wait: { runId: "run-7", status: "completed" },
+    stop: { runId: "run-7", status: "running" },
+  };
+  const host = Object.fromEntries(Object.keys(responses).map((method) => [method, (...args) => {
+    calls.push({ method, args });
     return responses[method];
   }]));
   let factoryArgs;
@@ -40,30 +27,40 @@ function fixture() {
 
 test("constructs host with the public facade and forwards cwd/ui", async () => {
   const fx = fixture();
-  assert.deepEqual(fx.getFactoryArgs(), ["pi-facade", { cwd: "/repo", ui: "fake-ui" }]);
   const result = await fx.run({ flow: "saved-flow", args: { task: "one" }, ownership: "detached" });
-  assert.deepEqual(fx.calls, [{ method: "start", input: { flow: "saved-flow", args: { task: "one" }, ownership: "detached" } }]);
-  assert.deepEqual(result, { ok: true, result: { runId: "run-1" } });
+  assert.deepEqual(fx.getFactoryArgs(), ["pi-facade", { cwd: "/repo" }]);
+  assert.deepEqual(fx.calls, [{ method: "launch", args: [{ flow: "saved-flow", args: { task: "one" }, ownership: "detached", attachUi: "fake-ui" }] }]);
+  assert.deepEqual(result, { ok: true, result: { runId: "run-1", state: { status: "running" } } });
 });
 
 test("does not forward untrusted inline flow definitions", async () => {
   const fx = fixture();
-  await fx.run({ flow: "saved-flow", definition: { steps: ["untrusted"] }, args: {} });
-  assert.deepEqual(fx.calls[0], { method: "start", input: { flow: "saved-flow", args: {}, ownership: undefined } });
+  const untrusted = { phases: [] };
+  await fx.run({ flow: "saved-flow", define: untrusted, defineFile: "untrusted.json", args: {} });
+  assert.deepEqual(fx.calls[0], { method: "launch", args: [{ flow: "saved-flow", args: {}, ownership: undefined, attachUi: "fake-ui" }] });
 });
 
-test("delegates attach, status, wait and stop with run id and timeout", async () => {
+test("delegates attach, status, wait and stop with a positional run id and UI", async () => {
   const fx = fixture();
-  for (const [action, extra] of [["attach", {}], ["status", {}], ["wait", { timeoutMs: 321 }], ["stop", {}]]) {
-    const result = await fx.run({ action, flow: "ignored-for-run-control", runId: "run-7", ...extra });
-    assert.deepEqual(result, { ok: true, result: fx.host[action] && (action === "attach" ? { attached: true } : action === "status" ? { state: "running" } : action === "wait" ? { state: "done" } : { stopped: true }) });
+  for (const [action, result] of [["attach", { attached: true }], ["status", { status: "running" }], ["wait", { status: "completed" }], ["stop", { status: "running" }]]) {
+    assert.deepEqual(await fx.run({ action, runId: "run-7" }), { ok: true, result: { runId: "run-7", ...result } });
   }
   assert.deepEqual(fx.calls, [
-    { method: "attach", input: { runId: "run-7" } },
-    { method: "status", input: { runId: "run-7" } },
-    { method: "wait", input: { runId: "run-7", timeoutMs: 321 } },
-    { method: "stop", input: { runId: "run-7" } },
+    { method: "status", args: ["run-7"] }, // attach validates the run before passing it to the view
+    { method: "attach", args: ["run-7", "fake-ui"] },
+    { method: "status", args: ["run-7"] },
+    { method: "wait", args: ["run-7"] },
+    { method: "stop", args: ["run-7"] },
   ]);
+});
+
+test("wait with a deadline checks status without treating timeoutMs as the host poll interval", async () => {
+  const fx = fixture();
+  const input = { action: "wait", runId: "run-7", timeoutMs: 0 };
+  assert.deepEqual(await fx.run(input), { ok: false, error: { message: "timed out waiting for run run-7 after 0 ms" } });
+  assert.deepEqual(fx.calls, [{ method: "status", args: ["run-7"] }]);
+  fx.host.status = () => ({ status: "completed" });
+  assert.deepEqual(await fx.run(input), { ok: true, result: { status: "completed" } });
 });
 
 test("unknown actions return an error without stopping a run", async () => {
@@ -93,8 +90,8 @@ test("run-control actions require runId and return a structured error", async ()
 
 test("host failures become structured errors for Error and non-Error values", async () => {
   const fx = fixture();
-  fx.host.start = async () => { throw new Error("host unavailable"); };
+  fx.host.launch = async () => { throw new Error("host unavailable"); };
   assert.deepEqual(await fx.run({ flow: "saved-flow" }), { ok: false, error: { message: "host unavailable" } });
-  fx.host.start = async () => { throw "bad host"; };
+  fx.host.launch = async () => { throw "bad host"; };
   assert.deepEqual(await fx.run({ flow: "saved-flow" }), { ok: false, error: { message: "bad host" } });
 });
