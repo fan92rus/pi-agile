@@ -262,6 +262,80 @@ test('concurrent epic-plan-apply and prepare-slot preserve all queue ids', async
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
 });
 
+test('epic-plan-commit restores issues bytes and staged index after pre-commit failure', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epic-plan-commit-'));
+  try {
+    fs.mkdirSync(path.join(dir, '.beads'));
+    fs.writeFileSync(path.join(dir, '.beads', 'issues.jsonl'), 'original\r\n');
+    const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true });
+    assert.equal(git('init').status, 0);
+    fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '\nbd.mjs\nconfig.json\nqueue.json.lock/\n');
+    git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    fs.writeFileSync(path.join(dir, '.gitignore'), 'bd.mjs\nconfig.json\nqueue.json.lock/\n');
+    fs.writeFileSync(path.join(dir, 'tracked'), 'base');
+    git('add', 'tracked', '.gitignore', '.beads/issues.jsonl'); git('commit', '-m', 'base');
+    fs.writeFileSync(path.join(dir, '.beads', 'issues.jsonl'), 'staged-before\n');
+    git('add', '.beads/issues.jsonl');
+    const indexPath = path.join(dir, '.git', 'index');
+    const index = fs.readFileSync(indexPath);
+    const issuesPath = path.join(dir, '.beads', 'issues.jsonl');
+    const issues = fs.readFileSync(issuesPath);
+    const bd = path.join(dir, 'bd.mjs');
+    fs.writeFileSync(bd, 'import fs from "node:fs"; fs.writeFileSync(".beads/issues.jsonl", "exported");');
+    fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const config = path.join(dir, 'config.json');
+    fs.writeFileSync(config, JSON.stringify({ repo: dir, queuePath: path.join(dir, 'queue.json'), bdBin: `node ${bd}`, epicId: 'E' }));
+    const result = spawnSync(process.execPath, [path.join(campaignDir, 'epic-plan-commit.mjs'), config], { encoding: 'utf8', windowsHide: true });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /git commit failed/);
+    assert.deepEqual(fs.readFileSync(issuesPath), issues);
+    assert.deepEqual(fs.readFileSync(indexPath), index);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('epic-plan-commit reports and preserves a commit followed by failing post-commit hook', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epic-plan-commit-post-'));
+  try {
+    fs.mkdirSync(path.join(dir, '.beads'));
+    fs.writeFileSync(path.join(dir, '.beads', 'issues.jsonl'), 'old\n');
+    const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true });
+    assert.equal(git('init').status, 0);
+    fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '\nbd.mjs\nconfig.json\nqueue.json.lock/\n');
+    git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test');
+    fs.writeFileSync(path.join(dir, '.gitignore'), 'bd.mjs\nconfig.json\nqueue.json.lock/\n');
+    git('add', '.gitignore', '.beads/issues.jsonl'); git('commit', '-m', 'base');
+    const bd = path.join(dir, 'bd.mjs');
+    fs.writeFileSync(bd, 'import fs from "node:fs"; fs.writeFileSync(".beads/issues.jsonl", "new\\n");');
+    fs.writeFileSync(path.join(dir, '.git', 'hooks', 'post-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const config = path.join(dir, 'config.json');
+    fs.writeFileSync(config, JSON.stringify({ repo: dir, queuePath: path.join(dir, 'queue.json'), bdBin: `node ${bd}` }));
+    const result = spawnSync(process.execPath, [path.join(campaignDir, 'epic-plan-commit.mjs'), config], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(git('log', '-1', '--format=%s').stdout, /chore\(bd\): commit epic planner output/);
+    assert.equal(fs.readFileSync(path.join(dir, '.beads', 'issues.jsonl'), 'utf8'), 'new\n');
+    assert.equal(git('status', '--porcelain').stdout, '');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('epic-plan-apply does not enqueue ids when the planner needs a lead decision', () => {
+  const fx = fixture();
+  try {
+    const { result, out } = generate(fx, 'E-EMPTY', 'epic-needs-lead');
+    assert.equal(result.status, 0, result.stderr);
+    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
+    const configPath = flow.args.configPath.default;
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
+    fs.writeFileSync(config.queuePath, `${JSON.stringify({ version: 2, pending: [], active: [], completed: [], skipped: [] })}\n`);
+    const run = spawnSync(process.execPath, [applyScript, configPath, JSON.stringify({ action: 'needsLeadDecision', createdIds: ['NEW-1'] })], {
+      cwd: fx.dir, encoding: 'utf8', windowsHide: true, env: { ...process.env, BD_CALLS_FILE: fx.calls },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(config.queuePath, 'utf8')).pending, []);
+    assert.deepEqual(JSON.parse(fs.readFileSync(config.epicPlanApplyPath, 'utf8')).applied, []);
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
 test('epic-plan-apply appends only eligible unique ids to the queue', () => {
   const fx = fixture();
   try {

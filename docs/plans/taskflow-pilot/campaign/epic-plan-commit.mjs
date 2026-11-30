@@ -28,16 +28,42 @@ const unrelated = status.stdout.split('\n').map((line) => line.trim()).filter(Bo
   .filter((line) => line.slice(3) !== '.beads/issues.jsonl');
 if (unrelated.length > 0) fail(`Base repo has unrelated changes before leaf execution: ${unrelated.join(', ')}`);
 
+const issuesPath = path.join(repo, '.beads', 'issues.jsonl');
+const originalIssuesExists = fs.existsSync(issuesPath);
+const originalIssues = originalIssuesExists ? fs.readFileSync(issuesPath) : null;
+const indexResult = run('git', ['rev-parse', '--git-path', 'index']);
+if (indexResult.error || indexResult.status !== 0) fail(`git index lookup failed: ${indexResult.stderr || indexResult.error?.message || 'unknown error'}`);
+const indexPath = path.resolve(repo, indexResult.stdout.trim());
+const originalIndexExists = fs.existsSync(indexPath);
+const originalIndex = originalIndexExists ? fs.readFileSync(indexPath) : null;
+function restorePhaseState() {
+  if (originalIssuesExists) fs.writeFileSync(issuesPath, originalIssues);
+  else fs.rmSync(issuesPath, { force: true });
+  if (originalIndexExists) fs.writeFileSync(indexPath, originalIndex);
+  else fs.rmSync(indexPath, { force: true });
+}
+function failAndRestore(message) {
+  restorePhaseState();
+  fail(message);
+}
 const exported = run(bdParts[0], [...bdParts.slice(1), 'export', '-o', '.beads/issues.jsonl']);
-if (exported.error || exported.status !== 0) fail(`bd export failed: ${exported.stderr || exported.error?.message || 'unknown error'}`);
+if (exported.error || exported.status !== 0) failAndRestore(`bd export failed: ${exported.stderr || exported.error?.message || 'unknown error'}`);
 const added = run('git', ['add', '--', '.beads/issues.jsonl']);
-if (added.error || added.status !== 0) fail(`git add failed: ${added.stderr || added.error?.message || 'unknown error'}`);
+if (added.error || added.status !== 0) failAndRestore(`git add failed: ${added.stderr || added.error?.message || 'unknown error'}`);
 const changed = run('git', ['diff', '--cached', '--quiet', '--', '.beads/issues.jsonl']);
 if (changed.error) fail(`git diff failed: ${changed.error.message}`);
 let committed = false;
 if (changed.status === 1) {
+  const beforeCommit = run('git', ['rev-parse', 'HEAD']);
+  if (beforeCommit.error || beforeCommit.status !== 0) failAndRestore(`git HEAD lookup failed: ${beforeCommit.stderr || beforeCommit.error?.message || 'unknown error'}`);
   const committedResult = run('git', ['commit', '-m', 'chore(bd): commit epic planner output', '--', '.beads/issues.jsonl']);
-  if (committedResult.error || committedResult.status !== 0) fail(`git commit failed: ${committedResult.stderr || committedResult.error?.message || 'unknown error'}`);
+  if (committedResult.error || committedResult.status !== 0) {
+    const afterCommit = run('git', ['rev-parse', 'HEAD']);
+    if (!afterCommit.error && afterCommit.status === 0 && afterCommit.stdout.trim() !== beforeCommit.stdout.trim()) {
+      fail(`recovery required: git commit created ${afterCommit.stdout.trim()} but exited nonzero; commit was left intact. ${committedResult.stderr || committedResult.error?.message || 'unknown error'}`);
+    }
+    failAndRestore(`git commit failed: ${committedResult.stderr || committedResult.error?.message || 'unknown error'}`);
+  }
   committed = true;
 } else if (changed.status !== 0) {
   fail(`git diff exited with ${changed.status}`);

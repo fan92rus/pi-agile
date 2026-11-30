@@ -23,8 +23,11 @@ if (trimmed.startsWith('[')) {
   let plan;
   try { plan = JSON.parse(trimmed); }
   catch { fail('planner JSON is invalid'); }
-  parsedIds = plan?.createdIds;
-  if (!Array.isArray(parsedIds)) fail('planner JSON must contain a createdIds array');
+  if (plan?.action === 'needsLeadDecision') parsedIds = [];
+  else {
+    parsedIds = plan?.createdIds;
+    if (!Array.isArray(parsedIds)) fail('planner JSON must contain a createdIds array');
+  }
 } else {
   parsedIds = idsArg.split(/[,\s]+/);
 }
