@@ -145,7 +145,7 @@ const flowArgs = {
 
 if (mode === 'static') {
   for (const taskId of taskIds) {
-    const leafFlowName = `tf-leaf-mvp-${taskId}`;
+    const leafFlowName = `tf-leaf-mvp-${name}-${taskId}`;
     const worktree = slash(path.join(worktreeRoot, taskId));
     const genArgs = [
       '--taskId', taskId,
@@ -186,7 +186,7 @@ if (mode === 'static') {
 } else {
   const slotArtifactDir = slash(path.join(repo, '.pi', 'taskflows', `slots-${name}`));
   const dynamicDefDir = slash(path.join(flowProjectRoot, '.pi', 'taskflows', `dynamic-defs-${name}`));
-  const queuePath = slash(path.join(repo, '.pi', 'taskflows', `queue-${name}.json`));
+  const queuePath = slash(path.join(repo, '.pi', 'taskflows', 'state', `queue-${name}.json`));
   const decisionDir = slash(path.join(flowProjectRoot, '.pi', 'taskflows', 'lead-decisions'));
   const configPath = slash(path.join(slotArtifactDir, 'config.json'));
   const epicContextPath = slash(path.join(slotArtifactDir, 'epic-context.json'));

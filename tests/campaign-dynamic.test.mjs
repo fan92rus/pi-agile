@@ -65,6 +65,7 @@ test('dynamic mode emits a static slot chain and a config artifact', () => {
     const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
     assert.equal(config.queueParent, 'E-1');
     assert.ok(config.dynamicDefDir.endsWith('dynamic-defs-dyn'));
+    assert.ok(config.queuePath.replaceAll('\\', '/').includes('.pi/taskflows/state/queue-dyn.json'));
     assert.deepEqual(config.initialTasks, ['D-1', 'D-2']);
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
 });
@@ -107,7 +108,9 @@ test('queue helpers allocate each queued task once and idle remaining slots', ()
     assert.equal(thirdArtifact.ready, false);
     assert.equal(thirdArtifact.def.name, 'tf-dynamic-idle-dynq-2');
     assert.equal(thirdArtifact.def.phases[0].type, 'script');
-    const q = JSON.parse(fs.readFileSync(path.join(fx.dir, '.pi', 'taskflows', 'queue-dynq.json'), 'utf8'));
+    assert.ok(fs.existsSync(path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dynq.json')));
+    assert.equal(fs.readdirSync(path.join(fx.dir, '.pi', 'taskflows')).some((name) => /^queue-.*\.json$/.test(name)), false);
+    const q = JSON.parse(fs.readFileSync(path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dynq.json'), 'utf8'));
     assert.deepEqual(q.active, ['D-1', 'D-2']);
     assert.deepEqual(q.pending, []);
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
@@ -125,7 +128,8 @@ test('dynamic report drains completed queue items and succeeds', () => {
     const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
     const configPath = flow.args.configPath.default;
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'queue-dyndone.json');
+    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dyndone.json');
+    fs.mkdirSync(path.dirname(qPath), { recursive: true });
     fs.writeFileSync(qPath, JSON.stringify({ version: 2, pending: [], active: ['D-1'], completed: [], skipped: [] }));
     const slotName = config.slots[0];
     fs.mkdirSync(path.join(fx.dir, '.pi', 'taskflows', 'results'), { recursive: true });
@@ -146,6 +150,44 @@ test('dynamic report drains completed queue items and succeeds', () => {
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
 });
 
+test('dynamic report preserves failed leaf phase diagnostics in the campaign report', () => {
+  const fx = fixture();
+  try {
+    const out = path.join(fx.dir, 'dynamic.json');
+    const generated = spawnSync(process.execPath, [campaignScript,
+      '--repo', fx.dir, '--bdBin', fx.bdBin, '--tasks', 'D-1',
+      '--mode', 'dynamic', '--slots', '1', '--concurrency', '1', '--name', 'dynfailed', '--out', out,
+    ], { cwd: fx.dir, encoding: 'utf8' });
+    assert.equal(generated.status, 0, generated.stderr);
+    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
+    const config = JSON.parse(fs.readFileSync(flow.args.configPath.default, 'utf8'));
+    const resultsDir = path.join(fx.dir, '.pi', 'taskflows', 'results');
+    const runDir = path.join(fx.dir, '.pi', 'taskflows', 'runs', 'dynfailed');
+    fs.mkdirSync(resultsDir, { recursive: true });
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
+    fs.mkdirSync(config.slotArtifactDir, { recursive: true });
+    fs.writeFileSync(config.queuePath, JSON.stringify({ version: 2, pending: [], active: [], completed: [], skipped: [] }));
+    fs.writeFileSync(path.join(config.slotArtifactDir, `${config.slots[0]}.json`), JSON.stringify({
+      slot: 0, phaseId: 'leaf-slot-0', taskId: 'D-1', ready: true,
+    }));
+    fs.writeFileSync(path.join(resultsDir, 'D-1.json'), JSON.stringify({
+      status: 'failed', error: 'leaf stopped', stopReason: 'worker-error', diagnostics: ['line one', 'line two', 'line three', 'line four', 'line five', 'line six'].join('\n'),
+    }));
+    fs.writeFileSync(path.join(runDir, 'state.json'), JSON.stringify({ phases: {
+      'leaf-slot-0': { error: 'leaf stopped', stopReason: 'worker-error', diagnostics: ['line one', 'line two', 'line three', 'line four', 'line five', 'line six'].join('\n') },
+    } }));
+    const report = spawnSync(process.execPath, [config.dynamicReportScript, flow.args.configPath.default], { encoding: 'utf8' });
+    assert.notEqual(report.status, 0);
+    const summary = JSON.parse(report.stdout);
+    assert.equal(summary.status, 'failed');
+    assert.equal(summary.tasks[0].phaseId, 'leaf-slot-0');
+    assert.equal(summary.tasks[0].error, 'leaf stopped');
+    assert.equal(summary.tasks[0].stopReason, 'worker-error');
+    assert.deepEqual(summary.tasks[0].diagnostics, ['line one', 'line two', 'line three', 'line four', 'line five']);
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
 test('dynamic report fails for applied id lost from queue without merged result', () => {
   const fx = fixture();
   try {
@@ -160,6 +202,7 @@ test('dynamic report fails for applied id lost from queue without merged result'
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     const resultsDir = path.join(fx.dir, '.pi', 'taskflows', 'results');
     fs.mkdirSync(resultsDir, { recursive: true });
+    fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
     fs.writeFileSync(config.queuePath, JSON.stringify({ version: 2, pending: ['D-3'], active: [], completed: ['D-1'], skipped: [] }));
     fs.mkdirSync(config.slotArtifactDir, { recursive: true });
     fs.writeFileSync(path.join(config.slotArtifactDir, `${config.slots[0]}.json`), JSON.stringify({
@@ -190,7 +233,8 @@ test('unusable queued ids are recorded as skipped instead of silently lost', () 
     const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
     const configPath = flow.args.configPath.default;
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'queue-dynskip.json');
+    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dynskip.json');
+    fs.mkdirSync(path.dirname(qPath), { recursive: true });
     fs.writeFileSync(qPath, JSON.stringify({ version: 2, pending: ['MISSING-1'], active: [], completed: [], skipped: [] }));
     const prepare = spawnSync(process.execPath, [
       path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'prepare-slot.mjs'),
@@ -222,7 +266,8 @@ test('dynamic report fails when a valid task is mixed with a skipped queue id', 
     const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
     const configPath = flow.args.configPath.default;
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'queue-dynmix.json');
+    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dynmix.json');
+    fs.mkdirSync(path.dirname(qPath), { recursive: true });
     fs.writeFileSync(qPath, JSON.stringify({
       version: 2, pending: [], active: [], completed: ['D-1'], skipped: [{ id: 'BAD-1', reason: 'not eligible' }],
     }));
@@ -255,7 +300,8 @@ test('lead decisions release parked tasks before slot selection', () => {
     fs.writeFileSync(path.join(config.decisionDir, 'D-2.json'), JSON.stringify({
       taskId: 'D-2', instructions: 'proceed with b.mjs',
     }));
-    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'queue-dynlead.json');
+    const qPath = path.join(fx.dir, '.pi', 'taskflows', 'state', 'queue-dynlead.json');
+    fs.mkdirSync(path.dirname(qPath), { recursive: true });
     fs.writeFileSync(qPath, JSON.stringify({ version: 2, pending: [], active: [], completed: [] }));
     const prepare = spawnSync(process.execPath, [
       path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'prepare-slot.mjs'),

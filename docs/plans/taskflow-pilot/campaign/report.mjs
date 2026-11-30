@@ -35,7 +35,13 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
   for (const taskId of tasks) {
     const file = path.join(resultsDir, `${taskId}.json`);
     if (!fs.existsSync(file)) {
-      rows.push({ taskId, status: 'missing', file });
+      const phaseId = usageMap[taskId] || `leaf-${taskId}`;
+      const phase = runState?.phases?.[phaseId] || {};
+      rows.push({ taskId, phaseId, status: 'missing', file,
+        error: phase.error || null,
+        stopReason: phase.stopReason || null,
+        diagnostics: String(phase.diagnostics ?? phase.stderr ?? phase.error ?? '').split(/\r?\n/).filter(Boolean).slice(0, 5),
+      });
       failed = true;
       continue;
     }
@@ -50,7 +56,10 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
       && !result.needsAttention && (!result.blockers || result.blockers.length === 0);
     if (!ok) failed = true;
     const phaseId = usageMap[taskId] || `leaf-${taskId}`;
-    const usage = runState?.phases?.[phaseId]?.usage;
+    const phase = runState?.phases?.[phaseId] || {};
+    const usage = phase.usage;
+    const diagnostics = String(phase.diagnostics ?? phase.stderr ?? result.diagnostics ?? phase.error ?? result.error ?? '')
+      .split(/\r?\n/).filter(Boolean).slice(0, 5);
     const hasUsage = Boolean(usage && typeof usage === 'object');
     const campaignTokens = hasUsage ? tokensOf({}, usage) : null;
     const leafTokens = hasUsage ? campaignTokens : tokensOf(result, null);
@@ -63,7 +72,13 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
     tokens.cacheRead += leafTokens.cacheRead;
     rows.push({
       taskId,
+      phaseId,
       status: result.status,
+      ...(ok ? {} : {
+        error: phase.error || result.error || null,
+        stopReason: phase.stopReason || result.stopReason || null,
+        diagnostics,
+      }),
       commit: result.commit || null,
       merged: result.merged === true,
       bdClosed: result.bdClosed === true,
