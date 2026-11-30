@@ -1,0 +1,22 @@
+{
+  "epic": {
+    "id": "rpc-fixture",
+    "title": "Launch a one-leaf campaign through RPC",
+    "status": "open",
+    "issue_type": "epic"
+  },
+  "leaf": {
+    "id": "rpc-fixture.1",
+    "title": "Update the fixture feature",
+    "status": "open",
+    "issue_type": "task",
+    "description": "Files: feature.txt\nAcceptance: feature.txt contains the text campaign merged and passes the fixture gate."
+  },
+  "repo": {
+    "file": "feature.txt",
+    "before": "not merged\n",
+    "after": "campaign merged\n",
+    "testCommand": "node gate.cjs",
+    "seedBundleBase64": "IyB2MiBnaXQgYnVuZGxlCmNkNzYwOGRmOWY2YTIzMmNkY2E4ODJiZTM4N2IzZjEzMjlhZTczNTIgSEVBRApjZDc2MDhkZjlmNmEyMzJjZGNhODgyYmUzODdiM2YxMzI5YWU3MzUyIHJlZnMvaGVhZHMvbWFpbgoKUEFDSwAAAAIAAAAFtgF4nNPXK8jU59LXK0kszk7LyS/XzS0r0OcCAEyNBvE7eJzLyy9RyE0tSk9N4QIAGV8D8LEaeJxtkMFqwzAQRO/5ir2tRBzVPRRKjHsJ9AdyLKUIaaWIyJIjrWlMyb+XlGAa2uvOzvBmTE6VwVXoodBpCoUEpmxp6yrKbmV+5C+gM5nXEGk/JwOXP8/mEKL9GEs2VH/5KjGH5KEHcaRZQv9yFyTQB8YG3tDk5ILHBnCz8XS9odHDqINPCmENR5rfmytGMtmG5LeAE7tnbIDDQHniLTy1bQsXqbiEQSwE0UEPey4heeVKHnYHXXbZknhsZbe6L6FrpcIPlUswjFLRadJRuKoKabsw3zoJdCESyuZGIhtYFDqPZJgsSlhDdLJbuar0OFL6J8Zrppj9NeC2nzKfVizWb086ieihB3icMzQwMDMxUdBLzyzJTM/LL0plcDbZP90kOP15rMVk2/1Rq2a6H8k/aQhRlZaaWFJalKpXUlHC0Pvi4Mxr7Wm2TtUvuG+u/eypV7PABqosPbEkVS85q5hhd/zefKWfP3Lz4u/8Zi1astB/vZssALlCLmGYDXicpYxBCsIwEEX3OcXsBUlragiIFDyCJ5gmvxpoTEimUG8vQj2Bf/EWD96XCtB5ttwZa+E09zpY59gHPfhh6mGHE8xsYZzpFa/yzJVunArHx4vmuMlaQRe/mxEbp7LgKGhypc7qfXT4UvmcUhTBPx/qDgQKsZXceFpAv5AqSm5Rcn2rD/BFRb1dOssWeg/dk+vtkD57TbZEIcHxpg=="
+  }
+}
