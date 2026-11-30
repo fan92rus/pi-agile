@@ -149,6 +149,7 @@ if (mode === 'static') {
     const worktree = slash(path.join(worktreeRoot, taskId));
     const genArgs = [
       '--taskId', taskId,
+      '--flowName', leafFlowName,
       '--repo', repo,
       '--worktree', worktree,
       '--branch', `${branchPrefix}/${taskId}`,

@@ -66,6 +66,9 @@ test('generator deduplicates explicit tasks and records the unique ids', () => {
     assert.equal(flow.args.taskIds.default, 'T-A');
     const leafPhase = flow.phases.find((phase) => phase.type === 'flow');
     assert.ok(leafPhase);
+    assert.equal(leafPhase.use, 'tf-leaf-mvp-tf-dedupe-T-A');
+    const savedLeaf = JSON.parse(fs.readFileSync(path.join(fx.dir, '.pi', 'taskflows', `${leafPhase.use}.json`), 'utf8'));
+    assert.equal(savedLeaf.name, leafPhase.use);
     const reportPhase = flow.phases.find((phase) => phase.id === 'campaign-report');
     assert.equal(reportPhase.run[3], '{args.taskIds}');
     assert.equal(reportPhase.run.at(-2), 'tf-dedupe');
@@ -84,7 +87,7 @@ test('epic selects direct child leaves and writes host campaign copy', () => {
     assert.equal(flow.args.taskIds.default, 'T-A,T-RU');
     const hostCopy = path.join(fx.dir, '.pi', 'taskflows', 'epic-flow.json');
     assert.deepEqual(JSON.parse(fs.readFileSync(hostCopy, 'utf8')), flow);
-    const leaf = JSON.parse(fs.readFileSync(path.join(fx.dir, '.pi', 'taskflows', 'tf-leaf-mvp-T-RU.json'), 'utf8'));
+    const leaf = JSON.parse(fs.readFileSync(path.join(fx.dir, '.pi', 'taskflows', 'tf-leaf-mvp-epic-flow-T-RU.json'), 'utf8'));
     assert.match(leaf.args.filesHint.default, /b\.mjs/);
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
 });
@@ -94,7 +97,7 @@ test('generated leaf uses cheap reviewers and skips clean final cycles', () => {
   try {
     const { result } = generate(fx, 'T-A', 'tf-clean');
     assert.equal(result.status, 0, result.stderr);
-    const leafPath = path.join(fx.dir, '.pi', 'taskflows', 'tf-leaf-mvp-T-A.json');
+    const leafPath = path.join(fx.dir, '.pi', 'taskflows', 'tf-leaf-mvp-tf-clean-T-A.json');
     const leaf = JSON.parse(fs.readFileSync(leafPath, 'utf8'));
     for (const phase of leaf.phases.filter((p) => /^review/.test(p.id))) {
       assert.equal(phase.model, 'opencode-go/hy4-flash-free');
