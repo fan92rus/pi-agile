@@ -14,6 +14,7 @@ import { Type } from "@sinclair/typebox";
 import { planLaunch, type LaunchInput } from "./launch.ts";
 import { statusReport } from "./status.ts";
 import { installTaskflowAssets, packageRoot, readVersion } from "./taskflow-install.ts";
+import { taskflowLaunchTool, type TaskflowLaunchInput } from "./taskflow-launch.ts";
 
 function textResult(text: string) {
   return { content: [{ type: "text" as const, text }] };
@@ -57,6 +58,24 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       } catch (e) {
         return errorText("agile_run", e);
       }
+    },
+  });
+
+  pi.registerTool({
+    name: "agile_taskflow",
+    label: "agile_taskflow",
+    description: "Launch or manage a saved Taskflow flow.",
+    parameters: Type.Object({
+      flow: Type.String({ description: "Saved flow name (required for start)" }),
+      args: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+      ownership: Type.Optional(Type.Union([Type.Literal("session"), Type.Literal("detached")])),
+      action: Type.Optional(Type.Union([Type.Literal("start"), Type.Literal("attach"), Type.Literal("status"), Type.Literal("wait"), Type.Literal("stop")])),
+      runId: Type.Optional(Type.String()),
+      timeoutMs: Type.Optional(Type.Integer()),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const run = taskflowLaunchTool(pi, { cwd: ctx.cwd, ui: ctx.ui });
+      return textResult(JSON.stringify(await run(params as TaskflowLaunchInput), null, 2));
     },
   });
 
