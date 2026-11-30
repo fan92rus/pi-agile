@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 
 const repoRoot = path.resolve('.');
@@ -10,6 +11,7 @@ const campaignDir = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'camp
 const generator = path.join(campaignDir, 'make-campaign-flow.mjs');
 const contextScript = path.join(campaignDir, 'epic-context.mjs');
 const applyScript = path.join(campaignDir, 'epic-plan-apply.mjs');
+const queueLockModule = path.join(campaignDir, 'queue-lock.mjs');
 
 function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epic-planning-'));
@@ -70,6 +72,25 @@ function generate(fx, epic, name, extra = []) {
   ], { cwd: fx.dir, encoding: 'utf8', windowsHide: true });
   return { result, out };
 }
+
+test('queue lock acquires exclusively, releases idempotently, and removes stale owners', async () => {
+  const { acquireQueueLock } = await import(pathToFileURL(queueLockModule));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-lock-'));
+  const queuePath = path.join(dir, 'queue.json');
+  try {
+    const release = acquireQueueLock(queuePath, { timeoutMs: 20 });
+    assert.throws(() => acquireQueueLock(queuePath, { timeoutMs: 20 }), /Timed out acquiring queue lock/);
+    release();
+    release();
+    assert.equal(fs.existsSync(`${queuePath}.lock`), false);
+
+    fs.writeFileSync(`${queuePath}.lock`, JSON.stringify({ pid: 99999999, token: 'stale-token' }));
+    const staleRelease = acquireQueueLock(queuePath, { timeoutMs: 500 });
+    assert.equal(JSON.parse(fs.readFileSync(`${queuePath}.lock`, 'utf8')).token === 'stale-token', false);
+    staleRelease();
+
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('planEpic inserts deterministic context and trusted planner before slots', () => {
   const fx = fixture();
