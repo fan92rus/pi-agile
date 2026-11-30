@@ -175,6 +175,16 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 
 ## Async campaign: sync mode retirement and coverage stability
 
+Run-state evidence boundary (DYN-4): a raw Taskflow run-state artifact records the
+engine's observed phase/run statuses and can establish that the engine reached
+`completed` (or that a phase recorded a failure). It does **not** by itself prove
+that a leaf was merged, bd was closed, or that the campaign's semantic outcome
+was successful. Those claims require the corresponding leaf result and the
+separate `campaign-report` artifact; only `campaign-<name>.json` with
+`status: "merged"`, all leaves merged and bd-closed, and empty blockers supports
+the campaign-success claim. `completed` in run state and `merged` in campaign
+report are distinct outcomes, not interchangeable labels.
+
 - Epics: `pi-agile-ya6` (fork TaskFlow, 3 leaves) and `pi-agile-o9e` (pi-agile, 3 leaves). All six leaves are closed.
 - Fork campaign final report: `D:/tmp/taskflow-upstream/.pi/taskflows/results/campaign-tf-retire-sync-final.json` — `status: merged`, all leaves `merged: true`, `bdClosed: true`, `needsAttention: null`, `blockers: []`; final fork merge `e471445`.
 - pi-agile campaign final report: `.pi/taskflows/results/campaign-tf-async-stability-final.json` — `status: merged`, all leaves `merged: true`, `bdClosed: true`, `needsAttention: null`, `blockers: []`; final merge `f447b79`.
@@ -186,4 +196,4 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 - Final gates: `npm test` 288/288; fork gate `node D:/tmp/run-retire-sync-gate.mjs` 18/18; `tsc --noEmit -p packages/pi-taskflow/tsconfig.build.json` clean; installed dist SHA-256 matches rebuilt fork dist; installed skill matches repo skill.
 - User-facing effect: campaigns now have a single supported launch mode (`detach: true`) instead of a flaky sync path; planner output no longer fails on legitimate array/null optional fields; leaf retries are scoped to failed tasks instead of rerunning merged work; the shared `.beads/issues.jsonl` race was removed by serializing campaigns against the same bd file; docs gates no longer require workers to fabricate a `GODEN` verdict.
 - Measured outcomes: both final campaign reports are `status: merged` with 6/6 leaves merged and `bdClosed: true`; pi-agile suite grew from 286 to 288 tests; fork targeted gate passes 18/18; both repositories were pushed (`pi-agile` 6213295, fork `e471445`) with clean trees.
-- Known limitation: the shared `.beads/issues.jsonl` race was avoided operationally by running campaigns against the same bd database sequentially; there is no dedicated file lock in the campaign generator. Parallel campaigns on the same bd DB can still dirty the base repo and fail `preflight`/`merge-gate`.
+- Remaining limitation: the campaign queue lock serializes the implemented queue and bd-related critical sections (`prepare-slot`, `epic-plan-apply`, `epic-plan-commit`); it is not a database-wide lock and does not serialize arbitrary external bd writes or unrelated phases. Concurrent campaigns sharing a bd database can therefore still modify `.beads/issues.jsonl` outside those protected sections and dirty the base repo, causing `preflight`/`merge-gate` to fail. Avoid concurrent campaigns against the same bd database unless all writers participate in the same lock.

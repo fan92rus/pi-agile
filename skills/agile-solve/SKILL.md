@@ -91,11 +91,11 @@ taskflow({ action: 'run', name: '<name>', cwd: '<host project root>', detach: tr
 
 | Что | Где |
 |---|---|
-| Состояние прогона taskflow (по новейшему mtime `.json`) | `<host root>/.pi/taskflows/runs/<name>/*.json` |
+| Состояние прогона taskflow (по новейшему mtime `.json`): `completed` означает, что run-engine завершил фазы, но само по себе не доказывает успешный merge или закрытие bd | `<host root>/.pi/taskflows/runs/<name>/*.json` |
 | Результат каждого листа | `<repo>/.pi/taskflows/results/<taskId>.json` |
 | Итог кампании (финальная фаза `campaign-report`) | `<repo>/.pi/taskflows/results/campaign-<name>.json` |
 
-Кампания успешна, когда в `campaign-<name>.json` `status: "merged"` и у каждого
+Успешное завершение кампании подтверждает только итоговый `campaign-report`: она успешна, когда в `campaign-<name>.json` `status: "merged"` и у каждого
 листа `status: "merged"`, `merged: true`, `bdClosed: true`, `needsAttention: null`,
 `blockers: []`. Любая другая комбинация — не «почти готово». Эти поля формируются
 `campaign/report.mjs` (`status`, `tasks[]`, `tokens`); это контракт артефакта,
@@ -133,7 +133,10 @@ prepare-slot-N → leaf-slot-N → campaign-report`. `epic-context` детерм
 `epic-plan-apply` — детерминированный gate: проверяет открытый статус,
 parent-child, обязательные маркеры и лимит, добавляет `tf-queued` и дедуплирует
 очередь. `epic-plan-commit` экспортирует bd и коммитит `.beads/issues.jsonl`, чтобы
-preflight листьев видел чистый base repo. Планировщик работает всегда; уже размеченный
+preflight листьев видел чистый base repo. Операции с campaign queue и bd в
+`prepare-slot`, `epic-plan-apply` и `epic-plan-commit` используют общий файловый
+queue lock для сериализации критических секций между процессами; он не является
+универсальной блокировкой всех внешних записей в bd. Планировщик работает всегда; уже размеченный
 эпик даёт `ready` с пустым `createdIds` и не создаёт дубликатов.
 
 Для запроса решения создаётся файл

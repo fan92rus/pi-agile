@@ -57,7 +57,7 @@ node docs/plans/taskflow-pilot/campaign/make-campaign-flow.mjs \
 Запуск через taskflow из host project root (долгий прогон — с явным таймаутом):
 
 ```text
-taskflow({ action: 'run', name: '<name>', cwd: '<host project root>' })
+taskflow({ action: 'run', name: '<name>', cwd: '<host project root>', detach: true })
 ```
 
 Отдельного `action=status` нет: состояние прогона лежит в
@@ -113,7 +113,7 @@ queue-init → epic-context → epic-plan → epic-plan-apply → epic-plan-comm
 
 ## Почему parallelism безопасен
 
-Leaf-и работают в отдельных worktree и могут правитьпересекающиеся файлы: совместимые изменения смержатся обычным `git merge`, а только текстовые additive-конфликты разрешаются union-резолвером (обе стороны сохраняются, артефакт `.taskflow-mvp/merge-resolution.json`). Не-additive конфликт НЕ резолвится автоматически. Фазы, которые трогают общую базовую ветку (`preflight`, `merge-gate`, `merge`, `bd-owner`, `bd-export`, `cleanup`), сериализуются через общий lock (`--mergeLock`). Неразрешённый конфликт не игнорируется: `merge.mjs` записывает `.taskflow-mvp/merge-conflict.json`, откатывает merge и сообщает о `needs attention`.
+Leaf-и работают в отдельных worktree и могут правитьпересекающиеся файлы: совместимые изменения смержатся обычным `git merge`, а только текстовые additive-конфликты разрешаются union-резолвером (обе стороны сохраняются, артефакт `.taskflow-mvp/merge-resolution.json`). Не-additive конфликт НЕ резолвится автоматически. Фазы, которые трогают общую базовую ветку (`preflight`, `merge-gate`, `merge`, `bd-owner`, `bd-export`, `cleanup`), сериализуются через общий lock (`--mergeLock`). Операции с campaign queue и экспортом/применением bd, которые выполняют `prepare-slot`, `epic-plan-apply` и `epic-plan-commit`, дополнительно сериализованы файловым queue lock: это предотвращает одновременное read-modify-write очереди между процессами. Lock ограничен этими критическими секциями; он сам по себе не доказывает, что произвольные или внешние записи в bd сериализованы. Неразрешённый конфликт не игнорируется: `merge.mjs` записывает `.taskflow-mvp/merge-conflict.json`, откатывает merge и сообщает о `needs attention`.
 
 ## Ограничения v1
 
