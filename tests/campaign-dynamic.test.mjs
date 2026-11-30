@@ -146,6 +146,38 @@ test('dynamic report drains completed queue items and succeeds', () => {
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
 });
 
+test('dynamic report fails for applied id lost from queue without merged result', () => {
+  const fx = fixture();
+  try {
+    const out = path.join(fx.dir, 'dynamic.json');
+    const generated = spawnSync(process.execPath, [campaignScript,
+      '--repo', fx.dir, '--bdBin', fx.bdBin, '--tasks', 'D-1',
+      '--mode', 'dynamic', '--slots', '1', '--concurrency', '1', '--name', 'dynapplied', '--out', out,
+    ], { cwd: fx.dir, encoding: 'utf8' });
+    assert.equal(generated.status, 0, generated.stderr);
+    const flow = JSON.parse(fs.readFileSync(out, 'utf8'));
+    const configPath = flow.args.configPath.default;
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    const resultsDir = path.join(fx.dir, '.pi', 'taskflows', 'results');
+    fs.mkdirSync(resultsDir, { recursive: true });
+    fs.writeFileSync(config.queuePath, JSON.stringify({ version: 2, pending: ['D-3'], active: [], completed: ['D-1'], skipped: [] }));
+    fs.mkdirSync(config.slotArtifactDir, { recursive: true });
+    fs.writeFileSync(path.join(config.slotArtifactDir, `${config.slots[0]}.json`), JSON.stringify({
+      slot: 0, phaseId: 'leaf-slot-0', taskId: 'D-1', ready: true,
+    }));
+    fs.writeFileSync(path.join(resultsDir, 'D-1.json'), JSON.stringify({
+      status: 'merged', merged: true, bdClosed: true, blockers: [], needsAttention: null,
+    }));
+    fs.writeFileSync(config.epicPlanApplyPath, JSON.stringify({ applied: ['D-2'] }));
+    const report = spawnSync(process.execPath, [config.dynamicReportScript, configPath], { encoding: 'utf8' });
+    assert.notEqual(report.status, 0);
+    const summary = JSON.parse(report.stdout);
+    assert.equal(summary.status, 'failed');
+    assert.match(summary.reason, /D-2/);
+    assert.match(summary.reason, /campaign queue is not clean/);
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
 test('unusable queued ids are recorded as skipped instead of silently lost', () => {
   const fx = fixture();
   try {

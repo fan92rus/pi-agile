@@ -59,10 +59,31 @@ const { summary, failed } = writeCampaignReport({
   usageMap,
 });
 summary.queue = queueState;
+let appliedIds = [];
+if (config.epicPlanApplyPath && fs.existsSync(config.epicPlanApplyPath)) {
+  try {
+    const applyArtifact = JSON.parse(fs.readFileSync(config.epicPlanApplyPath, 'utf8'));
+    appliedIds = Array.isArray(applyArtifact.applied) ? [...new Set(applyArtifact.applied.map(String))] : [];
+  } catch {
+    summary.status = 'failed';
+    summary.reason = 'epic-plan-apply artifact is invalid JSON';
+  }
+}
+const missingAppliedResults = appliedIds.filter((id) => {
+  const resultFile = path.join(resultsDir, `${id}.json`);
+  if (!fs.existsSync(resultFile)) return true;
+  try { return !isMerged(JSON.parse(fs.readFileSync(resultFile, 'utf8'))); }
+  catch { return true; }
+});
+if (missingAppliedResults.length) {
+  summary.status = 'failed';
+  summary.reason = `applied task ids lack merged results: ${missingAppliedResults.join(', ')}`;
+}
 if (queueState.pending.length || queueState.active.length || queueState.skipped.length) {
   summary.status = 'failed';
-  summary.reason = `campaign queue is not clean: ${queueState.pending.length} pending, ${queueState.active.length} active, ${queueState.skipped.length} skipped`;
-} else if (summary.status === 'failed') {
+  const queueReason = `campaign queue is not clean: ${queueState.pending.length} pending, ${queueState.active.length} active, ${queueState.skipped.length} skipped`;
+  summary.reason = summary.reason ? `${summary.reason}; ${queueReason}` : queueReason;
+} else if (summary.status === 'failed' && !summary.reason) {
   summary.reason = 'one or more leaf results failed';
 }
 const output = `${JSON.stringify(summary, null, 2)}\n`;
