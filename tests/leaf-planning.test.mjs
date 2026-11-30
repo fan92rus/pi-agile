@@ -22,6 +22,12 @@ function shim(dir, calls) {
   return `node ${file.replaceAll('\\', '/')}`;
 }
 
+test('generated merge phase passes filesHint to the merge script', () => {
+  const flow = JSON.parse(fs.readFileSync('docs/plans/taskflow-pilot/mvp/flow.json', 'utf8'));
+  const merge = flow.phases.find((phase) => phase.id === 'merge');
+  assert.ok(merge.run.includes('TF_MVP_FILES_HINT={args.filesHint}'));
+});
+
 test('generated leaf passes planner wiring without mutating the current task', () => {
   const flow = JSON.parse(fs.readFileSync('docs/plans/taskflow-pilot/mvp/flow.json', 'utf8'));
   const context = flow.phases.find((phase) => phase.id === 'planning-context');

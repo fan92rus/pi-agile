@@ -574,6 +574,7 @@
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
         "TF_MVP_BRANCH={args.branch}",
         "TF_MVP_TASK_ID={args.taskId}",
+        "TF_MVP_FILES_HINT={args.filesHint}",
         "TF_MVP_TEST_COMMAND={args.testCommand}",
         "TF_MVP_MERGE_LOCK={args.mergeLock}"
       ],
