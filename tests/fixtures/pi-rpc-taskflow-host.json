@@ -1,0 +1,36 @@
+{
+  "flow": "rpc-host-flow",
+  "runId": "rpc-host-run-1",
+  "ownership": "detached",
+  "finalOutput": "RPC_HOST_OK",
+  "resultText": "Taskflow 'rpc-host-flow' completed (1/1 done). Run id: rpc-host-run-1",
+  "resultType": "taskflow-run-result",
+  "toolName": "agile_taskflow",
+  "widgetKeyPrefix": "taskflow:detached:",
+  "childScript": "setInterval(() => {}, 1000)",
+  "state": {
+    "runId": "rpc-host-run-1",
+    "flowName": "rpc-host-flow",
+    "status": "completed",
+    "detached": true,
+    "def": {
+      "name": "rpc-host-flow",
+      "phases": [
+        { "id": "probe", "type": "script" }
+      ]
+    },
+    "phases": {
+      "probe": {
+        "id": "probe",
+        "type": "script",
+        "status": "done",
+        "output": "RPC_HOST_OK"
+      }
+    },
+    "finalOutput": "RPC_HOST_OK"
+  },
+  "widgetLines": [
+    "✓ taskflow rpc-host-flow  1/1",
+    "    ✓ probe  script  script"
+  ]
+}

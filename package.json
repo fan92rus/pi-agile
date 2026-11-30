@@ -48,7 +48,7 @@
   },
   "scripts": {
     "validate:campaign-soak": "node tests/campaign-soak-validator.mjs",
-    "test": "node --test tests/agile-taskflow-launch.test.mjs tests/agile-loop.test.mjs tests/pi-agile-tools.test.mjs tests/taskflow-install.test.mjs tests/campaign-report.test.mjs tests/campaign-generator.test.mjs tests/campaign-dynamic.test.mjs tests/campaign-properties.test.mjs tests/leaf-preflight.test.mjs tests/leaf-planning.test.mjs tests/epic-planning.test.mjs tests/review-gate.test.mjs tests/merge-resolution.test.mjs tests/merge-lock.test.mjs tests/wave-overlap.test.mjs tests/campaign-soak-validator.test.mjs tests/planepic-autopick.mjs"
+    "test": "node --test tests/agile-taskflow-launch.test.mjs tests/pi-rpc-taskflow-host.test.mjs tests/agile-loop.test.mjs tests/pi-agile-tools.test.mjs tests/taskflow-install.test.mjs tests/campaign-report.test.mjs tests/campaign-generator.test.mjs tests/campaign-dynamic.test.mjs tests/campaign-properties.test.mjs tests/leaf-preflight.test.mjs tests/leaf-planning.test.mjs tests/epic-planning.test.mjs tests/review-gate.test.mjs tests/merge-resolution.test.mjs tests/merge-lock.test.mjs tests/wave-overlap.test.mjs tests/campaign-soak-validator.test.mjs tests/planepic-autopick.mjs"
   },
   "devDependencies": {
     "fast-check": "^4.11.0"
