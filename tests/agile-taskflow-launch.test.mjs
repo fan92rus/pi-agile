@@ -21,6 +21,8 @@ try {
   await fs.rm(tempModule, { force: true });
 }
 
+const { buildLaunchPlan } = await import(new URL("../docs/plans/taskflow-pilot/campaign/make-campaign-flow.mjs", import.meta.url));
+
 function fixture() {
   const calls = [];
   const responses = { start: { runId: "run-1" }, attach: { attached: true }, status: { state: "running" }, wait: { state: "done" }, stop: { stopped: true } };
@@ -62,6 +64,25 @@ test("delegates attach, status, wait and stop with run id and timeout", async ()
     { method: "wait", input: { runId: "run-7", timeoutMs: 321 } },
     { method: "stop", input: { runId: "run-7" } },
   ]);
+});
+
+test("unknown actions return an error without stopping a run", async () => {
+  const fx = fixture();
+  assert.deepEqual(await fx.run({ action: "stpo", flow: "saved-flow", runId: "run-1" }), { ok: false, error: { message: "unsupported action: stpo" } });
+  assert.deepEqual(fx.calls, []);
+});
+
+test("launch plan builder returns exact host arguments for the saved flow", () => {
+  assert.deepEqual(buildLaunchPlan("saved-flow", ["TASK-1", "TASK-2"]), {
+    flow: "saved-flow",
+    args: { taskIds: "TASK-1,TASK-2" },
+    ownership: "detached",
+  });
+  assert.deepEqual(buildLaunchPlan("saved-flow", ["TASK-1"], "session"), {
+    flow: "saved-flow",
+    args: { taskIds: "TASK-1" },
+    ownership: "session",
+  });
 });
 
 test("run-control actions require runId and return a structured error", async () => {

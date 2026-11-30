@@ -16,6 +16,11 @@ import { spawnSync } from 'node:child_process';
 
 const fail = (message) => { console.error(`make-campaign-flow: ${message}`); process.exit(1); };
 const slash = (p) => String(p).replaceAll('\\', '/');
+export function buildLaunchPlan(flow, taskIds, ownership = 'detached') {
+  if (!['session', 'detached'].includes(ownership)) throw new Error('ownership must be session or detached');
+  return { flow, args: { taskIds: taskIds.join(',') }, ownership };
+}
+
 function parseArgs(argv) {
   const opts = {};
   for (let i = 0; i < argv.length; i += 1) {
@@ -43,6 +48,7 @@ const epicPlanCommitScript = slash(path.join(campaignDir, 'epic-plan-commit.mjs'
 const prepareSlotScript = slash(path.join(campaignDir, 'prepare-slot.mjs'));
 const flowProjectRoot = slash(path.resolve(campaignDir, '../../../..'));
 
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 const opts = parseArgs(process.argv.slice(2));
 const repo = slash(path.resolve(opts.repo || process.cwd()));
 const bdBin = opts.bdBin || (process.platform === 'win32' ? 'C:/tools/bd.exe' : 'bd');
@@ -79,6 +85,9 @@ const mergeLock = slash(path.resolve(opts.mergeLock || path.join(os.tmpdir(), `t
 const name = opts.name || 'tf-campaign-mvp';
 if (!/^(?!\.\.?$)[A-Za-z0-9._-]+$/.test(name)) fail('--name contains unsafe characters');
 const out = slash(path.resolve(opts.out || path.join(repo, '.pi', 'taskflows', `${name}.json`)));
+const launchPlanPath = opts.launchPlan ? slash(path.resolve(opts.launchPlan)) : null;
+const launchOwnership = opts.launchOwnership || 'detached';
+if (!['session', 'detached'].includes(launchOwnership)) fail('--launchOwnership must be session or detached');
 
 const bdParts = bdBin.match(/\S+/g) || ['bd'];
 function bd(args) {
@@ -325,8 +334,14 @@ if (out !== hostCampaignPath) {
   fs.mkdirSync(path.dirname(hostCampaignPath), { recursive: true });
   fs.writeFileSync(hostCampaignPath, campaignJson, 'utf8');
 }
+const launchPlan = launchPlanPath ? buildLaunchPlan(name, taskIds, launchOwnership) : null;
+if (launchPlanPath) {
+  fs.mkdirSync(path.dirname(launchPlanPath), { recursive: true });
+  fs.writeFileSync(launchPlanPath, `${JSON.stringify(launchPlan, null, 2)}\n`, 'utf8');
+}
 console.log(JSON.stringify({
   flow: out,
+  launchPlan,
   name,
   mode,
   tasks: taskIds,
@@ -344,3 +359,4 @@ console.log(JSON.stringify({
   worktreeRoot,
   mergeLock,
 }, null, 2));
+}

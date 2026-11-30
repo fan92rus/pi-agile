@@ -14,6 +14,7 @@ export function taskflowLaunchTool(pi: unknown, ctx: { cwd: string; ui: unknown 
   return async (input: TaskflowLaunchInput) => {
     try {
       const action = input.action ?? "start";
+      if (!["start", "attach", "status", "wait", "stop"].includes(action)) throw new Error(`unsupported action: ${action}`);
       if (action === "start") return { ok: true, result: await host.start({ flow: input.flow, args: input.args, ownership: input.ownership }) };
       if (!input.runId) throw new Error(`${action} requires runId`);
       if (action === "attach") return { ok: true, result: await host.attach({ runId: input.runId }) };
