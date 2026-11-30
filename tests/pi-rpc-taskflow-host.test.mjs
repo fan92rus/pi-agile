@@ -111,7 +111,7 @@ const widgetLines = () => renderProgress(fixture.state, plainTheme).split("\\n")
 
 export function createTaskflowHost(pi, opts = {}) {
   const cwd = opts.cwd ?? process.cwd();
-  const ui = opts.ui ?? {};
+  let attachedUi;
   const key = fixture.widgetKeyPrefix + fixture.runId;
   const runDir = path.join(cwd, ".pi", "taskflows", "runs", fixture.flow);
   const stateFile = path.join(runDir, fixture.runId + ".json");
@@ -119,7 +119,9 @@ export function createTaskflowHost(pi, opts = {}) {
   const readState = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
 
   return {
-    async start(input) {
+    async launch(input) {
+      const ui = input.attachUi;
+      attachedUi = ui;
       if (input.flow !== fixture.flow || input.ownership !== "detached") {
         throw new Error("unexpected launch input: " + JSON.stringify(input));
       }
@@ -139,27 +141,28 @@ export function createTaskflowHost(pi, opts = {}) {
         content: [{ type: "text", text: fixture.resultText }],
         details: { runId: fixture.runId, finalOutput: fixture.finalOutput, state: fixture.state },
       }, { triggerTurn: false });
-      return { runId: fixture.runId, status: "started", ownership: input.ownership };
+      return { runId: fixture.runId, state: readState(), child };
     },
-    async attach(input) {
+    attach(_runId, ui) {
+      attachedUi = ui;
       ui.setWidget?.(key, widgetLines(), { placement: "belowEditor" });
-      return { runId: input.runId, attached: true };
     },
-    async status() { return readState(); },
-    async wait() { return readState(); },
-    async stop(input) {
+    status(runId) { return runId === fixture.runId ? readState() : undefined; },
+    async wait(runId) { return this.status(runId); },
+    stop(runId) {
       let info;
       try { info = JSON.parse(fs.readFileSync(childFile, "utf8")); }
-      catch { return { runId: input.runId, stopped: false }; }
+      catch { return undefined; }
+      if (runId !== info.runId) return undefined;
       if (process.platform === "win32") {
         spawnSync("taskkill", ["/PID", String(info.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
       } else {
         try { process.kill(-info.pid, "SIGTERM"); }
         catch { try { process.kill(info.pid, "SIGTERM"); } catch { /* already gone */ } }
       }
-      ui.setWidget?.(key, undefined);
-      ui.setStatus?.(key, undefined);
-      return { runId: input.runId, stopped: true, pid: info.pid };
+      attachedUi?.setWidget?.(key, undefined);
+      attachedUi?.setStatus?.(key, undefined);
+      return readState();
     },
   };
 }
@@ -302,7 +305,7 @@ register(new URL("./hooks.mjs", import.meta.url).href);
     const toolResult = JSON.parse(textOf(toolFrame));
     assert.equal(toolResult.ok, true, JSON.stringify(toolResult.error));
     assert.equal(toolResult.result.runId, fixture.runId);
-    assert.equal(toolResult.result.status, "started");
+    assert.deepEqual(toolResult.result.state, fixture.state);
     assert.ok(toolResult.tools.includes(fixture.toolName), "the real agile plugin tool must be registered in Pi");
 
     const widget = await client.waitFor((frame) =>
@@ -325,8 +328,9 @@ register(new URL("./hooks.mjs", import.meta.url).href);
     assert.ok(existsSync(stateFile), "run state file must exist");
     assert.ok(existsSync(childFile), "detached child record must exist");
     assert.deepEqual(JSON.parse(await fs.readFile(stateFile, "utf8")), fixture.state);
-    const { pid } = JSON.parse(await fs.readFile(childFile, "utf8"));
+    const { pid, ownership } = JSON.parse(await fs.readFile(childFile, "utf8"));
     assert.ok(Number.isInteger(pid) && pid > 0);
+    assert.equal(ownership, "detached");
 
     const stopPrompt = await client.command({
       type: "prompt",
@@ -335,7 +339,7 @@ register(new URL("./hooks.mjs", import.meta.url).href);
     assert.equal(stopPrompt.success, true, stopPrompt.error);
     const stopFrame = await client.waitFor((frame) => customTypeOf(frame) === "rpc-host-stop-result");
     assert.deepEqual(JSON.parse(textOf(stopFrame)), {
-      ok: true, result: { runId: fixture.runId, stopped: true, pid },
+      ok: true, result: fixture.state,
     });
     await waitForProcessExit(pid);
   } finally {

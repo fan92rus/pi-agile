@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { isAbsolute, resolve } from "node:path";
+import { runLaunch } from "../extensions/pi-agile/launch.ts";
+import { taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
+
+const base = { epic: "E", testCommand: "npm test" };
+
+function fixture({ empty = false } = {}) {
+  const epic = { id: "E", title: "Campaign", status: "open" };
+  const blocker = { id: "A", title: "Blocker", status: "open", description: "Файлы: a.js\nAcceptance: gate passes" };
+  const dependent = {
+    id: "B", title: "Dependent", status: "open", description: "Files: b.js\nAcceptance: gate passes",
+    dependencies: [{ id: "A", dependency_type: "blocks" }],
+  };
+  const run = async ([command, ...args]) => {
+    if (command === "show") return JSON.stringify(args.slice(0, -1).map((id) => ({ E: epic, A: blocker, B: dependent })[id]));
+    if (command === "list" && args[0] === "--parent") return JSON.stringify(args[1] === "E" && !empty ? [dependent, blocker] : []);
+    assert.fail(`unexpected read: ${command} ${args.join(" ")}`);
+  };
+  const launches = [];
+  const roots = [];
+  const state = { runId: "campaign-run-42", status: "running" };
+  const host = {
+    async launch(request) {
+      launches.push(request);
+      const child = {};
+      child.self = child; // A child handle must not leak into JSON.
+      return { runId: state.runId, state, child };
+    },
+    status(runId) { return runId === state.runId ? state : undefined; },
+  };
+  const opts = { cwd: process.cwd(), run, ui: { setWidget() {} }, getHost: (cwd) => (roots.push(cwd), host) };
+  return { launches, roots, opts, state, host };
+}
+
+test("plan keeps the dry-run snapshot and paths without touching the host", async () => {
+  const { launches, roots, opts } = fixture();
+  const plan = await runLaunch({ ...base, action: "plan" }, opts);
+  assert.equal(plan.action, "plan");
+  assert.equal(plan.cwd, opts.cwd);
+  assert.ok(isAbsolute(plan.workflow));
+  assert.deepEqual(plan.args.bdTasks.map((leaf) => leaf.id), ["B", "A"]);
+  assert.ok(Array.isArray(plan.warnings));
+  assert.equal(Object.hasOwn(plan, "call"), false);
+  assert.deepEqual(launches, []);
+  assert.deepEqual(roots, []);
+  assert.deepEqual(await runLaunch(base, opts), plan, "omitting action remains a dry run");
+});
+
+test("start launches a detached in-memory campaign and its runId is usable by the controls", async () => {
+  const { launches, roots, opts, state, host } = fixture();
+  const result = await runLaunch({ ...base, action: "start", cwd: "campaign-repo", maxParallel: 2 }, opts);
+  assert.equal(roots.length, 1);
+  assert.equal(roots[0], resolve(opts.cwd, "campaign-repo"));
+  assert.equal(launches.length, 1);
+  const request = launches[0];
+  assert.deepEqual(Object.keys(request).sort(), ["attachUi", "define", "ownership"]);
+  assert.equal(request.ownership, "detached");
+  assert.equal(request.attachUi, opts.ui);
+  assert.equal(request.define.concurrency, 2);
+  const [a, b, report] = request.define.phases;
+  assert.deepEqual([a.id, b.id, report.id], ["leaf-A", "leaf-B", "campaign-report"]);
+  for (const phase of [a, b]) {
+    assert.equal(phase.type, "flow");
+    assert.equal(phase.defTrusted, true);
+    assert.ok(phase.def.phases.length);
+  }
+  assert.deepEqual(b.dependsOn, ["leaf-A"]);
+  assert.deepEqual(result.leafIds, ["A", "B"]);
+  assert.equal(result.runId, state.runId);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)).state, state);
+  const manage = taskflowLaunchTool({}, { cwd: result.cwd, ui: opts.ui }, () => host);
+  assert.deepEqual(await manage({ action: "status", runId: result.runId }), { ok: true, result: state });
+});
+
+test("start with no leaves returns an actionable error before looking up the host", async () => {
+  const { opts, roots } = fixture({ empty: true });
+  await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /epic E has no eligible open bd leaves/);
+  assert.deepEqual(roots, []);
+});
+
+test("host failures reject the launch instead of returning a started result", async () => {
+  const { opts, host } = fixture();
+  host.launch = async () => { throw new Error("runner spawn failed"); };
+  await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /runner spawn failed/);
+  host.launch = undefined;
+  host.start = () => assert.fail("must not use the spawn primitive as a public launch API");
+  await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /does not expose launch\(\).*sync/i);
+});
+
+test("start can skip UI attachment without launching in session ownership", async () => {
+  const { opts, launches } = fixture();
+  await runLaunch({ ...base, action: "start", attachUi: false }, opts);
+  assert.equal(launches[0].attachUi, undefined);
+  assert.equal(launches[0].ownership, "detached");
+});

@@ -161,27 +161,26 @@ export async function replyToSupervisor(cwd, input) {
 
 export function createTaskflowHost(pi, opts = {}) {
   const cwd = opts.cwd ?? process.cwd();
-  const ui = opts.ui ?? {};
   const host = realCreateTaskflowHost(hostPiFor(pi), { cwd, ownership: "detached" });
   let pollTimer;
   let escalated = false;
-  let childPid;
   const stopPolling = () => {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined; }
   };
   pi.on?.("session_shutdown", stopPolling);
 
   return {
-    async start(input) {
+    async launch(input) {
       fs.appendFileSync(process.env.PI_RPC_SUPERVISOR_LAUNCH_LOG, JSON.stringify({
-        event: "start", ownership: input.ownership ?? null, flow: input.flow, at: Date.now(),
+        event: "launch", ownership: input.ownership ?? null, flow: input.flow, at: Date.now(),
       }) + "\\n");
       if (input.ownership !== "detached") {
         throw new Error("synchronous launch rejected: contact_supervisor requires ownership=detached");
       }
       if (input.flow !== fixture.flow) throw new Error("unexpected flow: " + input.flow);
       fs.mkdirSync(supervisorDir(cwd), { recursive: true });
-      saveRun({ ...fixture.runningState, cwd });
+      const state = { ...fixture.runningState, cwd };
+      saveRun(state);
       const contextPath = path.join(supervisorDir(cwd), "context.json");
       fs.writeFileSync(contextPath, JSON.stringify({ ...fixture, cwd, dir: supervisorDir(cwd) }, null, 2));
       const child = host.start(process.env.PI_RPC_SUPERVISOR_RUNNER, contextPath, {
@@ -189,8 +188,9 @@ export function createTaskflowHost(pi, opts = {}) {
         PI_RPC_SUPERVISOR_CONTEXT: contextPath,
         PI_RPC_SUPERVISOR_CORE: coreUrl,
       });
-      childPid = child.pid;
-      host.attach(fixture.runId, ui);
+      state.pid = child.pid;
+      saveRun(state);
+      if (input.attachUi) host.attach(fixture.runId, input.attachUi);
       pollTimer = setInterval(() => {
         if (escalated) return;
         let ask;
@@ -205,18 +205,12 @@ export function createTaskflowHost(pi, opts = {}) {
         host.emitWaitEvent(event);
         send(pi, fixture.events.escalation, { ...ask, event });
       }, 50);
-      return { runId: fixture.runId, status: "started", ownership: "detached", pid: child.pid };
+      return { runId: fixture.runId, state, child };
     },
-    async attach(input) {
-      host.attach(input.runId, ui);
-      return { runId: input.runId, attached: true };
-    },
-    async status(input) { return host.status(input.runId); },
-    async wait(input) { return host.wait(input.runId, 100); },
-    async stop(input) {
-      const state = host.stop(input.runId);
-      return { runId: input.runId, stopped: true, pid: childPid, state };
-    },
+    attach(runId, ui, options) { return host.attach(runId, ui, options); },
+    status(runId) { return host.status(runId); },
+    wait(runId, intervalMs) { return host.wait(runId, intervalMs); },
+    stop(runId) { return host.stop(runId); },
   };
 }
 `;
@@ -436,11 +430,11 @@ register(new URL("./hooks.mjs", import.meta.url).href);
     const launchResult = JSON.parse(textOf(launchFrame));
     assert.equal(launchResult.ok, true, JSON.stringify(launchResult.error));
     assert.equal(launchResult.result.runId, fixture.runId);
-    assert.equal(launchResult.result.status, "started");
-    assert.equal(launchResult.result.ownership, "detached");
-    assert.ok(Number.isInteger(launchResult.result.pid) && launchResult.result.pid > 0);
+    assert.equal(launchResult.result.state.status, "running");
+    assert.equal(launchResult.result.state.detached, true);
+    assert.ok(Number.isInteger(launchResult.result.state.pid) && launchResult.result.state.pid > 0);
     assert.ok(launchResult.tools.includes(fixture.toolName), "the real agile plugin tool must be registered in Pi");
-    supervisorPid = launchResult.result.pid;
+    supervisorPid = launchResult.result.state.pid;
 
     const escalationFrame = await client.waitFor((frame) => customTypeOf(frame) === fixture.events.escalation);
     const escalation = JSON.parse(textOf(escalationFrame));
@@ -505,7 +499,7 @@ register(new URL("./hooks.mjs", import.meta.url).href);
 
     const launches = (await fs.readFile(launchLog, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
     assert.equal(launches.length, 1, "exactly one launch must reach the host");
-    assert.equal(launches[0].event, "start");
+    assert.equal(launches[0].event, "launch");
     assert.equal(launches[0].flow, fixture.flow);
     assert.equal(launches[0].ownership, "detached");
     assert.ok(launches.every((entry) => entry.ownership !== "session"), "zero synchronous launches");

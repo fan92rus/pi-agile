@@ -1,7 +1,50 @@
-import { createTaskflowHost } from "pi-taskflow/host";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { createTaskflowHost } from "pi-taskflow/host";
+
+type HostControls = ReturnType<typeof createTaskflowHost>;
+export type TaskflowUi = Parameters<HostControls["attach"]>[1];
+interface LaunchRequest {
+  flow?: string;
+  define?: unknown;
+  args?: Record<string, unknown>;
+  ownership?: "session" | "detached";
+  attachUi?: TaskflowUi;
+}
+
+// Older pi-taskflow builds have the controls but not the public launch method.
+export type TaskflowHost = Pick<HostControls, "attach" | "status" | "stop" | "wait"> & {
+  launch?: (request: LaunchRequest) => Promise<{ runId: string; state: NonNullable<ReturnType<HostControls["status"]>> }>;
+};
+
+const hosts = new WeakMap<ExtensionAPI, Map<string, Promise<TaskflowHost>>>();
+export function getTaskflowHost(pi: ExtensionAPI, cwd: string): Promise<TaskflowHost> {
+  const root = resolve(cwd);
+  let byRoot = hosts.get(pi);
+  if (!byRoot) hosts.set(pi, byRoot = new Map());
+  let host = byRoot.get(root);
+  if (!host) {
+    host = import("pi-taskflow/host").then(({ createTaskflowHost }) => createTaskflowHost(pi, { cwd: root })).catch((error) => {
+      byRoot.delete(root);
+      throw new Error("Could not load pi-taskflow/host; install or sync the Taskflow fork build", { cause: error });
+    });
+    byRoot.set(root, host);
+  }
+  return host;
+}
+
+export async function launchTaskflow(host: TaskflowHost, request: LaunchRequest) {
+  if (typeof host.launch !== "function") {
+    throw new Error("Installed pi-taskflow does not expose launch(); sync the Taskflow fork build");
+  }
+  // ChildProcess is a runtime handle, not part of a tool's JSON result.
+  const { runId, state } = await host.launch(request);
+  return { runId, state };
+}
 
 export interface TaskflowLaunchInput {
-  flow: string;
+  flow?: string;
   args?: Record<string, unknown>;
   ownership?: "session" | "detached";
   action?: "start" | "attach" | "status" | "wait" | "stop";
@@ -9,20 +52,52 @@ export interface TaskflowLaunchInput {
   timeoutMs?: number;
 }
 
-export function taskflowLaunchTool(pi: unknown, ctx: { cwd: string; ui: unknown }, hostFactory = createTaskflowHost) {
-  const host = hostFactory(pi as never, { cwd: ctx.cwd, ui: ctx.ui } as never);
+async function waitForRun(host: TaskflowHost, runId: string, timeoutMs?: number) {
+  if (timeoutMs === undefined) return host.wait(runId);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 0) throw new Error("timeoutMs must be a non-negative integer");
+  // The host's second wait argument is a polling interval, not a timeout.
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const state = host.status(runId);
+    if (!state || state.status !== "running") return state;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(`timed out waiting for run ${runId} after ${timeoutMs} ms`);
+    await sleep(Math.min(250, remaining));
+  }
+}
+
+export function taskflowLaunchTool(
+  pi: ExtensionAPI,
+  ctx: { cwd: string; ui: TaskflowUi },
+  hostFactory?: (pi: ExtensionAPI, opts: { cwd: string }) => TaskflowHost,
+) {
+  const getHost = () => hostFactory ? hostFactory(pi, { cwd: ctx.cwd }) : getTaskflowHost(pi, ctx.cwd);
   return async (input: TaskflowLaunchInput) => {
     try {
       const action = input.action ?? "start";
       if (!["start", "attach", "status", "wait", "stop"].includes(action)) throw new Error(`unsupported action: ${action}`);
-      if (action === "start") return { ok: true, result: await host.start({ flow: input.flow, args: input.args, ownership: input.ownership }) };
-      if (!input.runId) throw new Error(`${action} requires runId`);
-      if (action === "attach") return { ok: true, result: await host.attach({ runId: input.runId }) };
-      if (action === "status") return { ok: true, result: await host.status({ runId: input.runId }) };
-      if (action === "wait") return { ok: true, result: await host.wait({ runId: input.runId, timeoutMs: input.timeoutMs }) };
-      return { ok: true, result: await host.stop({ runId: input.runId }) };
+      if (action === "start") {
+        const flow = input.flow?.trim();
+        if (!flow) throw new Error("start requires flow");
+        return { ok: true as const, result: await launchTaskflow(await getHost(), {
+          flow, args: input.args, ownership: input.ownership, attachUi: ctx.ui,
+        }) };
+      }
+      const runId = input.runId?.trim();
+      if (!runId) throw new Error(`${action} requires runId`);
+      const host = await getHost();
+      if (action === "attach") {
+        if (!host.status(runId)) throw new Error(`run ${runId} not found`);
+        await host.attach(runId, ctx.ui);
+        return { ok: true as const, result: { runId, attached: true } };
+      }
+      const result = action === "status" ? await host.status(runId)
+        : action === "wait" ? await waitForRun(host, runId, input.timeoutMs)
+        : await host.stop(runId);
+      if (!result) throw new Error(`run ${runId} not found`);
+      return { ok: true as const, result };
     } catch (error) {
-      return { ok: false, error: { message: error instanceof Error ? error.message : String(error) } };
+      return { ok: false as const, error: { message: error instanceof Error ? error.message : String(error) } };
     }
   };
 }
