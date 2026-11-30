@@ -1,0 +1,74 @@
+{
+  "flow": "rpc-supervisor-flow",
+  "runId": "rpc-supervisor-run-1",
+  "ownership": "detached",
+  "toolName": "agile_taskflow",
+  "supervisor": {
+    "tool": "contact_supervisor",
+    "reason": "need_decision",
+    "target": "parent",
+    "question": "Which token should I return: ALPHA or BETA?",
+    "askId": "rpc-supervisor-ask-1",
+    "answer": "ALPHA",
+    "timeoutMs": 600000
+  },
+  "events": {
+    "launch": "rpc-supervisor-tool-result",
+    "escalation": "rpc-supervisor-escalation",
+    "wait": "rpc-supervisor-wait-result",
+    "reply": "rpc-supervisor-reply-sent"
+  },
+  "resultType": "taskflow-run-result",
+  "resultText": "Taskflow 'rpc-supervisor-flow' completed (1/1 done). Run id: rpc-supervisor-run-1",
+  "finalOutput": "SUPERVISOR_OK",
+  "state": {
+    "runId": "rpc-supervisor-run-1",
+    "flowName": "rpc-supervisor-flow",
+    "status": "completed",
+    "detached": true,
+    "def": {
+      "name": "rpc-supervisor-flow",
+      "phases": [
+        { "id": "work", "type": "script" }
+      ]
+    },
+    "phases": {
+      "work": {
+        "id": "work",
+        "type": "script",
+        "status": "done",
+        "output": "SUPERVISOR_OK",
+        "supervisor": {
+          "tool": "contact_supervisor",
+          "reason": "need_decision",
+          "question": "Which token should I return: ALPHA or BETA?",
+          "answer": "ALPHA"
+        }
+      }
+    },
+    "finalOutput": "SUPERVISOR_OK"
+  },
+  "runningState": {
+    "runId": "rpc-supervisor-run-1",
+    "flowName": "rpc-supervisor-flow",
+    "status": "running",
+    "detached": true,
+    "def": {
+      "name": "rpc-supervisor-flow",
+      "phases": [
+        { "id": "work", "type": "script" }
+      ]
+    },
+    "phases": {
+      "work": {
+        "id": "work",
+        "type": "script",
+        "status": "running"
+      }
+    }
+  },
+  "widgetLines": [
+    "✓ taskflow rpc-supervisor-flow  1/1",
+    "    ✓ work  script  script"
+  ]
+}
