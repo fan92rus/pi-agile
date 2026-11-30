@@ -235,6 +235,7 @@
         "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
         "diff",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+        "TF_MVP_FILES_HINT={args.filesHint}",
         "TF_MVP_CRITERIA_FILE={args.criteriaFile}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
