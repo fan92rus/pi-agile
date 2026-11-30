@@ -51,6 +51,7 @@ const flowProjectRoot = slash(path.resolve(campaignDir, '../../../..'));
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 const opts = parseArgs(process.argv.slice(2));
 const repo = slash(path.resolve(opts.repo || process.cwd()));
+const workerModel = opts.workerModel || 'openai-codex/gpt-6-luna';
 const bdBin = opts.bdBin || (process.platform === 'win32' ? 'C:/tools/bd.exe' : 'bd');
 const worktreeRoot = slash(path.resolve(opts.worktreeRoot || path.join(path.parse(repo).root, 'tmp', 'tf-campaign-worktrees')));
 const mode = opts.mode || 'static';
@@ -169,6 +170,7 @@ if (mode === 'static') {
       '--reuseReviewerSession', reuseReviewerSession,
       '--reviewerModel', reviewerModel,
       '--plannerModel', plannerModel,
+      '--workerModel', workerModel,
     ];
     if (opts.plannerSessionId) genArgs.push('--plannerSessionId', plannerSessionId);
     else if (concurrency === 1) genArgs.push('--plannerSessionId', `${plannerSessionId}-s0`);
