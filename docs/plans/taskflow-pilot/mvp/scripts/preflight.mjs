@@ -39,6 +39,26 @@ if (fs.existsSync(worktree)) {
 }
 const sha = run(repo, ['rev-parse', 'HEAD']);
 if (sha.error || sha.status !== 0) fail('Could not resolve base HEAD');
+// A fresh worktree has no dependencies, and `gates` runs the real suite inside it: without this
+// every leaf dies at gates on the first bare import ("Cannot find package 'fast-check'") —
+// measured on the ic2 campaign 2026-12-01, three leaves in a row. A junction to the base
+// repository's node_modules costs nothing and keeps the leaf on the same dependency graph.
+const deps = path.join(worktree, 'node_modules');
+if (!fs.existsSync(deps)) {
+  const baseDeps = path.join(repo, 'node_modules');
+  if (!fs.existsSync(baseDeps)) {
+    // A fixture repo may have no dependencies at all (its testCommand needs none): warn, do not
+    // fail. A real repo whose npm install was forgotten shows up at gates with the same message.
+    console.log('PREFLIGHT: no node_modules in the base repo; the worktree suite will not resolve dependencies');
+  } else {
+    try {
+      fs.symlinkSync(baseDeps, deps, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (error) {
+      fail(`Could not link node_modules into the worktree: ${error.message}`);
+    }
+    console.log('PREFLIGHT: linked node_modules from the base repo (a worktree has no dependencies of its own)');
+  }
+}
 const metadata = path.join(worktree, '.taskflow-mvp');
 fs.mkdirSync(metadata, { recursive: true });
 fs.writeFileSync(path.join(metadata, 'base-sha.txt'), `${sha.stdout.trim()}\n`, 'utf8');
