@@ -1,7 +1,9 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { withLock } from './merge-lock.mjs';
 const fail = (m) => { console.error(`GATES FAIL: ${m}`); process.exit(1); };
 const mode = process.argv[2];
 if (!['full', 'quick'].includes(mode)) fail('mode must be full or quick');
@@ -27,10 +29,19 @@ if (mode === 'full') {
   if (!argv.length) fail('testCommand is empty');
   const executable = process.platform === 'win32' && argv[0] === 'npm' ? 'npm.cmd' : argv[0];
   const useShell = process.platform === 'win32' && executable.endsWith('.cmd');
-  const test = spawnSync(executable, argv.slice(1), { cwd, encoding: 'utf8', shell: useShell, windowsHide: true });
-  const log = `${test.stdout || ''}${test.stderr || ''}`;
-  fs.mkdirSync(path.join(cwd, '.taskflow-mvp'), { recursive: true });
-  fs.writeFileSync(path.join(cwd, '.taskflow-mvp', 'gates.log'), log, 'utf8');
-  if (test.error || test.status !== 0) fail(`tests failed: ${(test.error?.message || `exit ${test.status}`).trim()}`);
+  const runSuite = () => {
+    const test = spawnSync(executable, argv.slice(1), { cwd, encoding: 'utf8', shell: useShell, windowsHide: true });
+    const log = `${test.stdout || ''}${test.stderr || ''}`;
+    fs.mkdirSync(path.join(cwd, '.taskflow-mvp'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.taskflow-mvp', 'gates.log'), log, 'utf8');
+    if (test.error || test.status !== 0) fail(`tests failed: ${(test.error?.message || `exit ${test.status}`).trim()}`);
+  };
+  // Leaves run in parallel worktrees on one machine: two full suites at once
+  // starve the tests that spawn real child processes (RPC, release gate) and
+  // turn a green leaf red for no reason. One suite at a time, machine-wide.
+  const suiteLock = process.env.TF_MVP_TEST_LOCK || path.join(os.tmpdir(), 'pi-agile-test-suite.lock');
+  const waitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 1800000);
+  if (fs.existsSync(suiteLock)) console.log(`GATES: another full suite holds ${suiteLock}; waiting up to ${Math.round(waitMs / 1000)}s`);
+  await withLock(suiteLock, runSuite, { waitMs });
 }
 console.log('GATES OK');

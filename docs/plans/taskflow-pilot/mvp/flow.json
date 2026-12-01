@@ -136,8 +136,8 @@
       "agent": "executor-code",
       "model": "openai-codex/gpt-6.2-sol",
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
-      "timeout": 1800000,
-      "idleTimeout": 240000,
+      "timeout": 3600000,
+      "idleTimeout": 1500000,
       "tools": [
         "read",
         "grep",
@@ -183,7 +183,7 @@
       "dependsOn": [
         "task-packet"
       ],
-      "task": "Implement exactly one bd leaf in the isolated worktree. Read .taskflow-mvp/task.json and .taskflow-mvp/acceptance.txt. Allowed files: {args.filesHint}. HARD RULES: never call bd, never commit, never push, never edit .beads/ or .taskflow-mvp/ except writing .taskflow-mvp/worker.json with your final JSON. You MAY use bash for local inspection/tests, but never with bd/commit/push. OUTPUT-SIZE HARD RULE: every bash command MUST be small-output; NEVER run bare `tsc --noEmit`, full test suites, or any command that can print megabytes — if you must capture verbose output, redirect it to a file and read only a tail/grep of it (`cmd ... > /tmp/x.log 2>&1; echo exit=$?; tail -20 /tmp/x.log`). The runner kills sessions emitting >1MB stdout records. Before returning, run `{args.testCommand}` locally with bash and fix every failure; do not report success until it is green. If blocked by an API/scope/product decision, call contact_supervisor with reason need_decision and continue with the answer in the same turn. FORCE ESCALATION FLAG: {args.forceEscalation}. If it is exactly 'true', first call contact_supervisor with reason need_decision and question 'Which token should I return: ALPHA or BETA?', wait for the answer, include `supervisorToken:<answer>` in your summary, and only then implement. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
+      "task": "Implement exactly one bd leaf in the isolated worktree. Read .taskflow-mvp/task.json and .taskflow-mvp/acceptance.txt. Allowed files: {args.filesHint}. HARD RULES: never call bd, never commit, never push, never edit .beads/ or .taskflow-mvp/ except writing .taskflow-mvp/worker.json with your final JSON. You MAY use bash for local inspection/tests, but never with bd/commit/push. OUTPUT-SIZE HARD RULE: every bash command MUST be small-output; NEVER run bare `tsc --noEmit`, full test suites, or any command that can print megabytes — if you must capture verbose output, redirect it to a file and read only a tail/grep of it (`cmd ... > /tmp/x.log 2>&1; echo exit=$?; tail -20 /tmp/x.log`). The runner kills sessions emitting >1MB stdout records. Before returning, run the targeted tests for the files you touched (for example `node --test tests/<name>.test.mjs`, redirecting output to a file and reading only the tail) and fix every failure. Do NOT run the full `{args.testCommand}` suite yourself: the deterministic gates phase runs it immediately after you, and two parallel full suites starve the process-spawning tests. If blocked by an API/scope/product decision, call contact_supervisor with reason need_decision and continue with the answer in the same turn. FORCE ESCALATION FLAG: {args.forceEscalation}. If it is exactly 'true', first call contact_supervisor with reason need_decision and question 'Which token should I return: ALPHA or BETA?', wait for the answer, include `supervisorToken:<answer>` in your summary, and only then implement. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
     },
     {
       "id": "gates",
@@ -217,7 +217,8 @@
       "agent": "worker",
       "model": "openai-codex/gpt-6-luna",
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
-      "timeout": 600000,
+      "timeout": 3600000,
+      "idleTimeout": 1500000,
       "tools": ["read", "grep", "find", "ls", "bash"],
       "session": {"id":"{args.plannerSessionId}","cleanup":"keep"},
       "supervisor": {"target": "parent", "timeoutMs": 600000},
@@ -248,8 +249,8 @@
       "agent": "reviewer",
       "model": "openai-codex/gpt-6-luna",
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
-      "timeout": 600000,
-      "idleTimeout": 180000,
+      "timeout": 3600000,
+      "idleTimeout": 1500000,
       "tools": [
         "read",
         "grep",
@@ -304,8 +305,8 @@
       "agent": "reviewer",
       "model": "openai-codex/gpt-6-luna",
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
-      "timeout": 600000,
-      "idleTimeout": 180000,
+      "timeout": 3600000,
+      "idleTimeout": 1500000,
       "tools": [
         "read",
         "grep",
@@ -395,8 +396,8 @@
       "agent": "executor-code",
       "model": "openai-codex/gpt-6.2-sol",
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
-      "timeout": 1800000,
-      "idleTimeout": 240000,
+      "timeout": 3600000,
+      "idleTimeout": 1500000,
       "tools": [
         "read",
         "grep",
@@ -444,7 +445,7 @@
         "rework-input",
         "review-gate"
       ],
-      "task": "Continue the SAME worker session. Status from rework-input: {steps.rework-input.output}. If blockers exist, read .taskflow-mvp/blockers.json and fix ONLY those blockers in at most 8 turns. If no blockers, verify nothing changed and return {\"summary\":\"no changes required\",\"filesChanged\":[],\"decisions\":[]}. Same hard rules: never call bd, never commit/push, never edit .beads/ or .taskflow-mvp/ except .taskflow-mvp/worker.json. If you changed files, run `{args.testCommand}` locally with bash and fix every failure; deterministic phases will still re-verify. Same OUTPUT-SIZE HARD RULE: no bare `tsc --noEmit` or other megabyte-output commands from bash; redirect verbose output to a file and read only a tail. If blocked by a decision, call contact_supervisor with reason need_decision. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
+      "task": "Continue the SAME worker session. Status from rework-input: {steps.rework-input.output}. If blockers exist, read .taskflow-mvp/blockers.json and fix ONLY those blockers in at most 8 turns. If no blockers, verify nothing changed and return {\"summary\":\"no changes required\",\"filesChanged\":[],\"decisions\":[]}. Same hard rules: never call bd, never commit/push, never edit .beads/ or .taskflow-mvp/ except .taskflow-mvp/worker.json. If you changed files, run the targeted tests for those files and fix every failure. Do NOT run the full `{args.testCommand}` suite: gates and recheck run it deterministically, and a parallel full suite starves the process-spawning tests. Same OUTPUT-SIZE HARD RULE: no bare `tsc --noEmit` or other megabyte-output commands from bash; redirect verbose output to a file and read only a tail. If blocked by a decision, call contact_supervisor with reason need_decision. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
     },
     {
       "id": "fix-noop",
@@ -566,7 +567,7 @@
     },
     {
       "id": "merge",
-      "type": "script",
+      "type": "script", 
       "run": [
         "node",
         "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",

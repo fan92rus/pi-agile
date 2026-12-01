@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { hasConflictMarkers, resolveUnionConflicts } from './merge-resolution.mjs';
+import { withLock } from './merge-lock.mjs';
 
 function run(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
@@ -63,7 +65,11 @@ try {
     run(['commit', '-m', 'chore(bd): export issues before merge'], repo);
   }
   run(['rebase', baseSha], worktree);
-  test(command, worktree);
+  // Same machine-wide suite lock as gates.mjs: a merge test run must never
+  // compete with a leaf's gate run for the same CPU/memory.
+  const suiteLock = process.env.TF_MVP_TEST_LOCK || join(os.tmpdir(), 'pi-agile-test-suite.lock');
+  const suiteWaitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 1800000);
+  await withLock(suiteLock, () => test(command, worktree), { waitMs: suiteWaitMs });
   const merged = runAllow(['merge', '--no-edit', '--no-ff', branch], repo);
   if (merged.status !== 0) {
     const conflicts = runAllow(['diff', '--name-only', '--diff-filter=U'], repo).stdout.split(/\r?\n/).filter(Boolean);

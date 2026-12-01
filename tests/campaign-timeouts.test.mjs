@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const mvp = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp');
+const gatesScript = path.join(mvp, 'scripts', 'gates.mjs');
+
+// 1500s: the full suite took 266s with two leaves running at once (345 tests),
+// so any watchdog near that number kills a healthy worker mid-command.
+const MIN_AGENT_IDLE_MS = 1_500_000;
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'campaign-timeouts-test-'));
+}
+
+function agentPhases(file) {
+  const def = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const found = [];
+  const walk = (phases, trail) => {
+    for (const phase of phases || []) {
+      const label = `${path.basename(file)}:${[...trail, phase.id].join('.')}`;
+      if (phase.type === 'agent') found.push({ label, phase });
+      if (phase.phases) walk(phase.phases, [...trail, phase.id]);
+      if (phase.def?.phases) walk(phase.def.phases, [...trail, phase.id]);
+    }
+  };
+  walk(def.phases, []);
+  return found;
+}
+
+test('every agent phase in the leaf flow allows a full suite to finish inside its idle window', () => {
+  const phases = agentPhases(path.join(mvp, 'flow.json')).concat(agentPhases(path.join(mvp, 'final-cycle.json')));
+  assert.ok(phases.length >= 5, `expected leaf agent phases, found ${phases.length}`);
+  const problems = [];
+  for (const { label, phase } of phases) {
+    // An agent without an explicit idleTimeout inherits the runner default
+    // (5 min), which is below one full suite run: that is a kill waiting to happen.
+    const idle = phase.idleTimeout ?? 300_000;
+    if (idle < MIN_AGENT_IDLE_MS) problems.push(`${label}: idleTimeout ${idle} < ${MIN_AGENT_IDLE_MS}`);
+    if (!(phase.timeout > idle)) problems.push(`${label}: timeout ${phase.timeout} does not exceed idleTimeout ${idle}`);
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('the work brief does not ask the worker to run the full suite that gates owns', () => {
+  const flow = JSON.parse(fs.readFileSync(path.join(mvp, 'flow.json'), 'utf8'));
+  const phases = flow.phases;
+  const work = phases.find((phase) => phase.id === 'work');
+  const fix = phases.find((phase) => phase.id === 'fix');
+  const gates = phases.find((phase) => phase.id === 'gates');
+  assert.ok(work && fix && gates, 'work, fix and gates phases must exist');
+  for (const [name, phase] of [['work', work], ['fix', fix]]) {
+    assert.match(phase.task, /Do NOT run the full/i, `${name} brief must refuse the full suite`);
+    assert.doesNotMatch(phase.task, /run `\{args\.testCommand\}` locally/, `${name} brief still orders the full suite`);
+    assert.match(phase.task, /targeted tests/i, `${name} brief must ask for targeted tests instead`);
+  }
+  assert.equal(gates.timeout, 300000, 'gates must use the engine cap for script phases');
+  assert.ok(
+    gates.run.includes('full'),
+    'gates is the single owner of the full suite run',
+  );
+});
+
+test('script phases stay inside the engine cap and gates holds the suite lock', () => {
+  // taskflow-core rejects a script timeout above 300000 ms, so a longer suite
+  // budget cannot be bought with `timeout`: it has to be serialized instead.
+  const offenders = [];
+  for (const file of ['flow.json', 'final-cycle.json', 'loop-flow.json']) {
+    const def = JSON.parse(fs.readFileSync(path.join(mvp, file), 'utf8'));
+    const walk = (phases, trail) => {
+      for (const phase of phases || []) {
+        const label = `${file}:${[...trail, phase.id].join('.')}`;
+        if (phase.type === 'script' && phase.timeout !== undefined && (phase.timeout > 300000 || phase.timeout < 1000)) {
+          offenders.push(`${label}: timeout ${phase.timeout} outside 1000..300000`);
+        }
+        if (phase.phases) walk(phase.phases, [...trail, phase.id]);
+        if (phase.def?.phases) walk(phase.def.phases, [...trail, phase.id]);
+      }
+    };
+    walk(def.phases, []);
+  }
+  assert.deepEqual(offenders, []);
+  const gatesSource = fs.readFileSync(gatesScript, 'utf8');
+  assert.match(gatesSource, /withLock\(suiteLock, runSuite/, 'gates must run the full suite behind the suite lock');
+  assert.match(gatesSource, /TF_MVP_TEST_LOCK/, 'the suite lock path must be overridable for tests');
+  const mergeSource = fs.readFileSync(path.join(mvp, 'scripts', 'merge.mjs'), 'utf8');
+  assert.match(mergeSource, /withLock\(suiteLock/, 'the merge suite run must share the same lock');
+});
+
+test('two concurrent full suites serialize behind the machine-wide suite lock', async () => {
+  const dir = tempDir();
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(path.join(repo, '.taskflow-mvp'), { recursive: true });
+  try {
+    const git = (args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: repo }).status, 0);
+    git(['config', 'user.email', 'test@example.com']);
+    git(['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# leaf\n');
+    assert.equal(git(['add', 'README.md']).status, 0);
+    assert.equal(git(['commit', '-qm', 'base']).status, 0);
+    const base = git(['rev-parse', 'HEAD']).stdout.trim();
+    assert.match(base, /^[0-9a-f]{40}$/);
+    fs.writeFileSync(path.join(repo, '.taskflow-mvp', 'base-sha.txt'), `${base}\n`);
+
+    // The "suite" records when it started and ended, so overlap is measurable.
+    const suiteLog = path.join(dir, 'suite.log');
+    fs.writeFileSync(path.join(repo, 'suite.mjs'), [
+      "import fs from 'node:fs';",
+      'const start = Date.now();',
+      'await new Promise((resolve) => setTimeout(resolve, 1200));',
+      'fs.appendFileSync(process.env.SUITE_LOG, `${start} ${Date.now()}\\n`);',
+      '',
+    ].join('\n'));
+
+    const lock = path.join(dir, 'suite.lock');
+    const env = {
+      ...process.env,
+      TF_MVP_WORKTREE_CWD: repo,
+      TF_MVP_FILES_HINT: '',
+      TF_MVP_TEST_COMMAND: 'node suite.mjs',
+      TF_MVP_TEST_LOCK: lock,
+      TF_MVP_TEST_LOCK_WAIT_MS: '120000',
+      SUITE_LOG: suiteLog,
+    };
+    const runGates = () => new Promise((resolve) => {
+      const child = spawn(process.execPath, [gatesScript, 'full'], { cwd: repo, env });
+      let out = '';
+      child.stdout.on('data', (chunk) => { out += chunk; });
+      child.stderr.on('data', (chunk) => { out += chunk; });
+      child.on('close', (code) => resolve({ code, out }));
+    });
+    const [first, second] = await Promise.all([runGates(), runGates()]);
+    assert.equal(first.code, 0, `first gates run failed: ${first.out}`);
+    assert.equal(second.code, 0, `second gates run failed: ${second.out}`);
+
+    const windows = fs.readFileSync(suiteLog, 'utf8').trim().split('\n')
+      .map((line) => line.split(' ').map(Number))
+      .sort((a, b) => a[0] - b[0]);
+    assert.equal(windows.length, 2, `expected two suite runs, got ${windows.length}`);
+    assert.ok(windows[0][1] <= windows[1][0], `suite runs overlapped: ${JSON.stringify(windows)}`);
+    assert.ok(windows[1][1] - windows[0][0] >= 2400, 'the second suite must wait for the first');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
