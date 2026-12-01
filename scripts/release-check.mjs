@@ -146,8 +146,7 @@ function measureCopies() {
 }
 
 function syncCopies() {
-  const actions = [];
-  const g = gitState(live.install);
+  const actions = [];  const g = gitState(live.install);
   if (g.ok) {
     const branch = g.branch || "main";
     const pull = run("git", ["pull", "--ff-only", "origin", branch], { cwd: live.install, timeout: 120_000 });
@@ -158,13 +157,26 @@ function syncCopies() {
   const m = mirrorTree(pilotDir, live.managed, { filter: isAsset });
   actions.push(m.ok ? `managed assets: ${m.actions.length} change(s)` : `managed assets: ${m.error}`);
   actions.push(...m.actions.slice(0, 6).map((a) => `    ${a}`));
+  // Pi runs npm install after reconciling a git package, and the plugin cannot load
+  // "pi-taskflow/host" without the vendored dependency. Only do it when the package actually has
+  // dependencies: otherwise npm would CREATE a package-lock.json and leave the fresh clone dirty,
+  // which the post-sync measurement would rightly report as a sync that did not converge.
+  const livePkg = readJson(path.join(live.install, "package.json"));
+  if (livePkg.ok && Object.keys(livePkg.value.dependencies ?? {}).length) {
+    const install = runNpm(["install", "--no-audit", "--no-fund"], { cwd: live.install, timeout: 900_000 });
+    const lastLine = (install.stdout.trim().split("\n").filter(Boolean).at(-1) ?? "").slice(0, 100);
+    actions.push(install.code === 0
+      ? `npm install: ${lastLine || "up to date"}`
+      : `npm install FAILED: ${(install.stderr.trim() || install.stdout.trim()).split("\n").filter(Boolean)[0] ?? "see output"}`);
+    if (install.code !== 0) problemsAfterSync = true;
+  }
   const s = mirrorTree(path.join(repo, "skills", "agile-solve"), live.skill);
   actions.push(s.ok ? `skill copy: ${s.actions.length} change(s)` : `skill copy: ${s.error}`);
   actions.push(...s.actions.map((a) => `    ${a}`));
   return actions;
 }
 
-let copyProblems = [], copyLines = [];
+let copyProblems = [], copyLines = [], problemsAfterSync = false;
 if (treeClean) {
   let measured = measureCopies();
   copyLines.push(...measured.info);
@@ -174,6 +186,7 @@ if (treeClean) {
     copyLines.push("  after sync:", ...measured.info.map((l) => `    ${l}`));
   }
   copyProblems = measured.problems;
+  if (problemsAfterSync) copyProblems.push("npm install in the live install failed: the installed plugin cannot load its vendored dependencies");
 } else copyLines.push("skipped: fix layer 1 first (a dirty tree is not one definite tree to compare against)");
 R.layer(SYNC ? "4 copies: dev == live install == skill == managed (sync)" : "4 copies: dev == live install == skill == managed",
   { ok: copyProblems.length === 0, problems: copyProblems }, copyLines);
