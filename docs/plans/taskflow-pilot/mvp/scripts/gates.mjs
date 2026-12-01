@@ -32,6 +32,23 @@ if (mode === 'full') {
   let parsed;
   try { parsed = parseCommand(raw); } catch (e) { fail(e.message); }
   const { executable, args, useShell } = parsed;
+  // The unit suite deliberately excludes the integration tests (they spawn real pi processes). When a
+  // leaf EDITS one of those files, though, its own tests must run somewhere: nobody else will prove
+  // them before the merge. So the gate adds exactly the test files this leaf changed.
+  const changedTests = changeSet.scoped.filter((file) => /^tests\/.*\.test\.mjs$/.test(file));
+  const runChangedTests = (env) => {
+    if (!changedTests.length) return;
+    const runner = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...changedTests], {
+      cwd, encoding: 'utf8', windowsHide: true, env,
+    });
+    const log = `${runner.stdout || ''}${runner.stderr || ''}`;
+    fs.appendFileSync(path.join(cwd, '.taskflow-mvp', 'gates.log'), `\n=== changed tests: ${changedTests.join(' ')}\n${log}`, 'utf8');
+    if (runner.error || runner.status !== 0) {
+      const failing = log.split(/\r?\n/).filter((line) => /^not ok /.test(line)).slice(0, 10);
+      const detail = failing.length ? `\nfailing tests:\n${failing.join('\n')}` : '';
+      fail(`changed test files failed: ${changedTests.join(', ')}${detail}`);
+    }
+  };
   const runSuite = () => {
     // The suite sees an operator's environment; only the lock handshake survives (lib/suite-env.mjs).
     const env = suiteEnv(process.env);
@@ -44,6 +61,7 @@ if (mode === 'full') {
       const detail = failing.length ? `\nfailing tests:\n${failing.join('\n')}` : '';
       fail(`tests failed: ${(test.error?.message || `exit ${test.status}`).trim()}${detail}`);
     }
+    runChangedTests(env);
   };
   // Leaves run in parallel worktrees on one machine: two full suites at once
   // starve the tests that spawn real child processes (RPC, release gate) and

@@ -13,7 +13,7 @@ import {
   classifyChanges, describeChangeSetProblem, inScope, normalizePath, PIPELINE_FORBIDDEN, PIPELINE_IGNORED,
 } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/change-set.mjs';
 import { parseCommand } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/test-command.mjs';
-import { suiteEnv, strippedKeys, LOCK_KEYS, LEAF_PREFIXES } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/suite-env.mjs';
+import { suiteEnv, strippedKeys, LOCK_KEYS, LEAF_PREFIXES, RUNNER_KEYS } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/suite-env.mjs';
 import { normalizeAggregate, normalizeFix } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/cycle-contract.mjs';
 
 const RUNS = 300;
@@ -103,13 +103,13 @@ test('the suite never inherits a leaf variable, and everything else survives unc
       for (const [name, value] of Object.entries(env)) {
         if (LOCK_KEYS.test(name)) {
           assert.equal(cleaned[name], value, 'the lock handshake must survive');
-        } else if (LEAF_PREFIXES.test(name)) {
+        } else if (LEAF_PREFIXES.test(name) || RUNNER_KEYS.test(name)) {
           assert.equal(name in cleaned, false, `${name} leaked into the suite`);
         } else {
           assert.equal(cleaned[name], value, `${name} must pass through untouched`);
         }
       }
-      assert.deepEqual(strippedKeys(env).sort(), Object.keys(env).filter((name) => !LOCK_KEYS.test(name) && LEAF_PREFIXES.test(name)).sort());
+      assert.deepEqual(strippedKeys(env).sort(), Object.keys(env).filter((name) => !LOCK_KEYS.test(name) && (LEAF_PREFIXES.test(name) || RUNNER_KEYS.test(name))).sort());
       assert.deepEqual(Object.entries(env).sort(), before, 'input must not be mutated');
     },
   ), { numRuns: RUNS });

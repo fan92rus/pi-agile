@@ -11,6 +11,11 @@
 
 export const LOCK_KEYS = /^TF_MVP_TEST_LOCK(_OWNER|_WAIT_MS)?$/;
 export const LEAF_PREFIXES = /^(TF_MVP_|TASKFLOW_|PI_TASKFLOW_)/;
+// A test runner's own markers must not reach the suite either: NODE_TEST_CONTEXT makes a nested
+// `node --test` print "run() is being called recursively ... skipping running files" and exit 0, so
+// the gate would report green over tests it never ran. Measured 2026-12-01 while adding the
+// changed-test step to gates.mjs.
+export const RUNNER_KEYS = /^(NODE_TEST|NODE_V8_COVERAGE)/;
 
 /** @returns {Record<string,string>} a new env with leaf/runner variables removed and the lock kept */
 export function suiteEnv(base = process.env) {
@@ -18,6 +23,7 @@ export function suiteEnv(base = process.env) {
   for (const [key, value] of Object.entries(base)) {
     if (LOCK_KEYS.test(key)) { out[key] = value; continue; }
     if (LEAF_PREFIXES.test(key)) continue;
+    if (RUNNER_KEYS.test(key)) continue;
     out[key] = value;
   }
   return out;
@@ -25,5 +31,5 @@ export function suiteEnv(base = process.env) {
 
 /** Keys `suiteEnv` removed — used by tests and by diagnostics. */
 export function strippedKeys(base = process.env) {
-  return Object.keys(base).filter((key) => !LOCK_KEYS.test(key) && LEAF_PREFIXES.test(key));
+  return Object.keys(base).filter((key) => !LOCK_KEYS.test(key) && (LEAF_PREFIXES.test(key) || RUNNER_KEYS.test(key)));
 }
