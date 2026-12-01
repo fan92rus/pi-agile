@@ -9,12 +9,28 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { withLock } from "../docs/plans/taskflow-pilot/mvp/scripts/merge-lock.mjs";
 
 const fixture = JSON.parse(await fs.readFile(new URL("./fixtures/pi-rpc-campaign-launch.json", import.meta.url), "utf8"));
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const model = (id) => `campaign-fixture/${id}`;
 const flowName = `agile-campaign-${fixture.epic.id}`;
 const readJson = async (file) => JSON.parse(await fs.readFile(file, "utf8"));
+const suiteLock = process.env.TF_MVP_TEST_LOCK || path.join(os.tmpdir(), "pi-agile-test-suite.lock");
+
+async function withMachineSuiteLock(run) {
+  try {
+    return await withLock(suiteLock, run, {
+      waitMs: Math.min(Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS) || 30000, 30000),
+      ownerEnv: "TF_MVP_TEST_LOCK_OWNER",
+    });
+  } catch (error) {
+    if (/timed out waiting for merge lock/.test(error.message)) {
+      throw new Error(`machine busy: RPC campaign test could not acquire suite lock ${suiteLock}`, { cause: error });
+    }
+    throw error;
+  }
+}
 
 function moduleRoots() {
   const roots = [
@@ -64,7 +80,9 @@ async function stagePlugin(root, roots) {
 // deterministic fixture subprocess instead of an operator's actual tracker/database.
 // The preload also inventories all Node children so the no-orphan check covers the
 // detached runner, phase/gate scripts and model workers, not just the RPC process.
-const preloadSource = `
+const preloadSource = (agentDir) => `
+process.env.PI_CODING_AGENT_DIR = ${JSON.stringify(agentDir)};
+process.env.TASKFLOW_AGENT_DIR = ${JSON.stringify(agentDir)};
 import childProcess from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -246,7 +264,7 @@ async function recordedPids(file) {
   return [...new Set(raw.trim().split(/\s+/).filter(Boolean).map(Number))];
 }
 
-test("real Pi RPC launches, renders and stops a real detached one-leaf campaign", { timeout: 120000 }, async (t) => {
+test("real Pi RPC launches, renders and stops a real detached one-leaf campaign", { timeout: 120000 }, async (t) => withMachineSuiteLock(async () => {
   const roots = moduleRoots();
   const cli = [process.env.PI_CLI_PATH, ...roots.map((root) => path.join(root, "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js"))]
     .find((candidate) => candidate && existsSync(candidate));
@@ -288,7 +306,7 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
   await Promise.all(["executor-code", "worker", "reviewer"].map((name) => fs.writeFile(path.join(agentDir, "agents", `${name}.md`),
     `---\nname: ${name}\ndescription: Deterministic campaign test agent\n---\nUse the fixture model.\n`)));
   await Promise.all([
-    fs.writeFile(preload, preloadSource),
+    fs.writeFile(preload, preloadSource(agentDir)),
     fs.writeFile(tracker, trackerSource),
     fs.writeFile(path.join(root, "gitconfig"), ""),
     fs.writeFile(path.join(agentDir, "models.json"), JSON.stringify({ providers: {
@@ -374,4 +392,4 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
   while (Date.now() < deadline && pids.some(isAlive)) await sleep(50);
   assert.deepEqual(pids.filter(isAlive), [], "no campaign subprocess may survive stop");
   assert.deepEqual(modelErrors, []);
-});
+}));

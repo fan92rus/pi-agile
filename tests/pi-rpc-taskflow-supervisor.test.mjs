@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { withLock } from "../docs/plans/taskflow-pilot/mvp/scripts/merge-lock.mjs";
 
 /**
  * End-to-end RPC harness for the detached supervisor bridge.
@@ -23,6 +24,21 @@ const fixture = JSON.parse(await fs.readFile(fixturePath, "utf8"));
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const pluginPath = fileURLToPath(new URL("../extensions/pi-agile/index.ts", import.meta.url));
 const factoryUrl = pathToFileURL(fileURLToPath(new URL("../extensions/pi-agile/taskflow-launch.ts", import.meta.url))).href;
+const suiteLock = process.env.TF_MVP_TEST_LOCK || path.join(os.tmpdir(), "pi-agile-test-suite.lock");
+
+async function withMachineSuiteLock(run) {
+  try {
+    return await withLock(suiteLock, run, {
+      waitMs: Math.min(Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS) || 30000, 30000),
+      ownerEnv: "TF_MVP_TEST_LOCK_OWNER",
+    });
+  } catch (error) {
+    if (/timed out waiting for merge lock/.test(error.message)) {
+      throw new Error(`machine busy: RPC supervisor test could not acquire suite lock ${suiteLock}`, { cause: error });
+    }
+    throw error;
+  }
+}
 
 const existsFirst = (candidates) => candidates.find((candidate) => candidate && existsSync(candidate));
 
@@ -359,7 +375,7 @@ async function forceKill(pid) {
   } catch { /* already gone */ }
 }
 
-test("RPC supervisor bridge: child escalation, parent reply, completed finish, no sync launch or orphan", { timeout: 180000 }, async () => {
+test("RPC supervisor bridge: child escalation, parent reply, completed finish, no sync launch or orphan", { timeout: 180000 }, async () => withMachineSuiteLock(async () => {
   const cli = findCli();
   assert.ok(cli, "Pi CLI entry point must be installed for the RPC harness");
   const renderer = findPackageFile(path.join("pi-taskflow", "dist", "render.js"));
@@ -518,4 +534,4 @@ register(new URL("./hooks.mjs", import.meta.url).href);
       }
     }
   }
-});
+}));
