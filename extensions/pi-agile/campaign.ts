@@ -132,8 +132,10 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
   // Integration runs once, after every leaf merged: the RPC/live-campaign tests spawn real pi
   // processes and die inside leaf gates (measured 2026-12-01), so they belong to the finished
   // result, not to every leaf. The phase never fails the campaign; the report surfaces it.
+  // Exactly one phase may be marked final (schema rule), and that is the report: integration runs
+  // before it as an ordinary phase whose outcome the report reads from its JSON artifact.
   phases.push({
-    id: "campaign-integration", type: "script", cwd: repo, final: true, timeout: 1_500_000,
+    id: "campaign-integration", type: "script", cwd: repo, timeout: 1_500_000,
     run: ["node", slash(path.join(pilotDir, "campaign", "integration.mjs")), repo],
     dependsOn: phases.map((phase) => phase.id),
   });

@@ -13,7 +13,7 @@
 // reason to throw away completed work.
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import process from 'node:process';
@@ -22,24 +22,47 @@ import { parseCommand } from '../mvp/scripts/lib/test-command.mjs';
 import { suiteEnv } from '../mvp/scripts/lib/suite-env.mjs';
 
 const repo = process.argv[2] || process.cwd();
-const command = process.env.TF_MVP_INTEGRATION_COMMAND || 'npm run test:integration';
+const record = join(repo, '.pi', 'taskflows', 'results', 'campaign-integration.json');
 const lock = process.env.TF_MVP_TEST_LOCK || join(os.tmpdir(), 'pi-agile-test-suite.lock');
 const waitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 1_800_000);
-const ownerEnv = 'TF_MVP_TEST_LOCK_OWNER';
-const record = join(repo, '.pi', 'taskflows', 'results', 'campaign-integration.json');
 
 function write(payload) {
   mkdirSync(dirname(record), { recursive: true });
   writeFileSync(record, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
 }
 
+// The default command is opt-in. A repo (or a sandbox) without a `test:integration` script must not
+// run something that merely looks like integration: an early version spawned pi-agile's own RPC
+// suite inside a fixture campaign, which launched a nested campaign that outlived the outer stop.
+function declaresIntegrationScript(dir) {
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    return typeof pkg?.scripts?.['test:integration'] === 'string';
+  } catch {
+    return false;
+  }
+}
+
+const command = process.env.TF_MVP_INTEGRATION_COMMAND
+  || (declaresIntegrationScript(repo) ? 'npm run test:integration' : '');
+
+if (!command) {
+  write({ ok: true, skipped: true, command: null, exitCode: null, failedTests: [], tail: 'no test:integration script in this repo: nothing to run' });
+  console.log('campaign-integration: skipped (no test:integration script in this repo)');
+  process.exit(0);
+}
+
 const { executable, args, useShell } = parseCommand(command);
 
 const runSuite = () => {
-  const env = suiteEnv(process.env);
   const started = Date.now();
-  const result = spawnSync(executable, argv.slice(1), {
-    cwd: repo, encoding: 'utf8', shell: useShell, windowsHide: true, timeout: 1_500_000, env,
+  const result = spawnSync(executable, args, {
+    cwd: repo,
+    encoding: 'utf8',
+    shell: useShell,
+    windowsHide: true,
+    timeout: 1_500_000,
+    env: suiteEnv(process.env),
   });
   const output = `${result.stdout || ''}${result.stderr || ''}`;
   const failed = output.split(/\r?\n/).filter((line) => /^not ok /.test(line)).slice(0, 20);
@@ -55,13 +78,7 @@ const runSuite = () => {
   for (const line of failed) console.log(`  ${line}`);
 };
 
-if (!argv.length) {
-  write({ ok: false, command, exitCode: null, failedTests: [], tail: 'integration command is empty' });
-  console.log('campaign-integration: no command, nothing ran');
-  process.exit(0);
-}
-
-await withLock(lock, runSuite, { waitMs, ownerEnv });
+await withLock(lock, runSuite, { waitMs, ownerEnv: 'TF_MVP_TEST_LOCK_OWNER' });
 
 // Never fail the campaign: see the header.
 process.exit(0);
