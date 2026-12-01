@@ -111,6 +111,30 @@ for (const p of PACKAGES) {
   }
 }
 
+// A stale dist passes every content comparison: `--check` compares committed tarballs against a
+// fresh PACK OF THE CURRENT dist, so forgetting to rebuild would go unnoticed. taskflow-core's build
+// stamp records the commit it was built from, so compare it with the fork's HEAD.
+const stampFile = path.join(fork, "packages", "taskflow-core", "dist", "build-info.json");
+const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: fork, encoding: "utf8", timeout: 60_000 });
+if (head.status === 0) {
+  const headCommit = (head.stdout || "").trim();
+  let stamped = "";
+  try { stamped = JSON.parse(fs.readFileSync(stampFile, "utf8")).gitCommit ?? ""; } catch { /* reported below */ }
+  if (!stamped) {
+    console.error(`vendor-taskflow: ${stampFile} is missing or has no gitCommit; rebuild the fork.`);
+    process.exit(2);
+  }
+  if (stamped !== headCommit) {
+    const behind = spawnSync("git", ["log", "--oneline", `${stamped}..${headCommit}`], { cwd: fork, encoding: "utf8", timeout: 60_000 });
+    const count = (behind.stdout || "").trim().split("\n").filter(Boolean).length;
+    console.error(`vendor-taskflow: dist was built from ${stamped.slice(0, 7)} but the fork HEAD is ${headCommit.slice(0, 7)}`);
+    if (count) console.error(`  ${count} commit(s) are not in the build — rebuild before vendoring:`);
+    else console.error("  rebuild before vendoring:");
+    console.error(`  cd ${fork} && corepack pnpm --filter ${PACKAGES.join(" --filter ")} run build`);
+    process.exit(1);
+  }
+}
+
 const outDir = check
   ? fs.mkdtempSync(path.join(fs.realpathSync(process.env.TEMP ?? "/tmp"), "vendor-check-"))
   : (process.env.PI_AGILE_VENDOR_DIR ? path.resolve(process.env.PI_AGILE_VENDOR_DIR) : path.join(repo, "vendor"));

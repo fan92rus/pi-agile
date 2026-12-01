@@ -43,7 +43,9 @@ release, not a warning.
    cd D:/Documents/Repositories/pi-agile && npm run vendor && npm install
    ```
 
-   `pnpm` is not on PATH on this machine — use `corepack pnpm`.
+   `pnpm` is not on PATH on this machine — use `corepack pnpm`. `npm run vendor` refuses to package a
+   `dist` whose `build-info.json` does not match the fork's `HEAD`; it names the missing commits and
+   stops, so a forgotten rebuild cannot be vendored.
 
 2. **Version and changelog.** Bump `package.json`, add `## X.Y.Z` to `CHANGELOG.md`. Do not leave two
    `### Fixed` sections under one version (the gate catches it).

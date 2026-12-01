@@ -77,6 +77,38 @@ test("the installed pi-taskflow really exposes launch() (the failure mode was a 
     "installed pi-taskflow has no launch(); a registry 1.0.0 got in — re-run npm run vendor && npm install");
 });
 
+test("a dist that was not rebuilt is refused before anything is packed", () => {
+  // A stale dist would pass every content comparison, because --check compares committed tarballs
+  // with a fresh pack of the CURRENT dist. The build stamp is what catches a forgotten rebuild, so
+  // this guard runs before packing and needs no pnpm: a synthetic fork with a wrong stamp is enough.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fork-stale-"));
+  try {
+    const git = (...a) => spawnSync("git", a, { cwd: scratch, encoding: "utf8" });
+    git("init", "--quiet", "--initial-branch=main");
+    git("config", "user.email", "t@t"); git("config", "user.name", "t");
+    for (const p of PKGS) {
+      const dist = path.join(scratch, "packages", p, "dist");
+      fs.mkdirSync(dist, { recursive: true });
+      fs.writeFileSync(path.join(dist, "index.js"), "// built\n");
+      fs.writeFileSync(path.join(scratch, "packages", p, "package.json"), JSON.stringify({ name: p, version: "1.0.0" }));
+    }
+    // stamp says a commit that is NOT the HEAD of this synthetic fork
+    fs.writeFileSync(path.join(scratch, "packages", "taskflow-core", "dist", "build-info.json"),
+      JSON.stringify({ gitCommit: "0000000000000000000000000000000000000000", buildTime: 1 }));
+    fs.writeFileSync(path.join(scratch, "README.md"), "x\n");
+    git("add", "."); git("commit", "--quiet", "-m", "fake fork");
+
+    const r = spawnSync(process.execPath, [script], {
+      encoding: "utf8", timeout: 120_000, env: { ...process.env, PI_TASKFLOW_FORK: scratch, PI_AGILE_VENDOR_DIR: path.join(scratch, "out") },
+    });
+    const text = r.stdout + r.stderr;
+    assert.notEqual(r.status, 0, "a dist built from an older commit must be refused");
+    assert.match(text, /dist was built from 0000000|not in the build/i, text.slice(0, 400));
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test("--check fails loudly when vendor/ is stale, and passes on the committed tarballs", () => {
   // A stale vendor/ is silent version skew: the committed tarball would ship old code. The check
   // never writes the repo — the fresh build goes to a temp dir, the comparison target is
