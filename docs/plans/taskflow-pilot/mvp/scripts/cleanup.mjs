@@ -22,9 +22,29 @@ try {
   if (!fs.readFileSync(copied).equals(fs.readFileSync(result))) throw new Error('result artifact copy verification failed');
 
   if (fs.existsSync(worktree)) {
+    // preflight links the base repo's node_modules into the worktree (a worktree has none of its
+    // own). A recursive delete on a directory link can follow it into the TARGET, and
+    // `git worktree remove --force` is such a delete: measured 2026-12-01, removing two campaign
+    // worktrees emptied the base repo's node_modules. Unlink the link first — that is just the
+    // link, never the target — and verify the base tree still has its dependencies.
+    const linkedDeps = path.join(worktree, 'node_modules');
+    try {
+      if (fs.lstatSync(linkedDeps).isSymbolicLink()) {
+        fs.unlinkSync(linkedDeps);
+        console.log('CLEANUP: unlinked the worktree node_modules link before removal');
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw new Error(`could not unlink the worktree node_modules link: ${error.message}`);
+    }
+    const baseDeps = path.join(repo, 'node_modules');
+    const baseDepsBefore = fs.existsSync(baseDeps) ? fs.readdirSync(baseDeps).length : 0;
     const removed = run(repo, ['worktree', 'remove', '--force', worktree]);
     if (removed.error || removed.status !== 0) {
       throw new Error((removed.stderr || removed.error?.message || `git worktree remove exited ${removed.status}`).trim());
+    }
+    const baseDepsAfter = fs.existsSync(baseDeps) ? fs.readdirSync(baseDeps).length : 0;
+    if (baseDepsBefore > 0 && baseDepsAfter === 0) {
+      throw new Error('worktree removal emptied the base repo node_modules: dependencies were linked, not copied');
     }
   }
   const pruned = run(repo, ['worktree', 'prune']);
