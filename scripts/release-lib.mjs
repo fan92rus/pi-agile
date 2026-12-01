@@ -226,17 +226,25 @@ export function makeReporter(stream = process.stdout) {
   return {
     layer(name, verdict, lines = []) {
       const ok = verdict.ok === true && (verdict.problems ?? []).length === 0;
-      results.push({ name, ok, problems: verdict.problems ?? [] });
-      stream.write(`\n[${ok ? " OK " : "FAIL"}] ${name}\n`);
+      // A layer that did not run must never look green: `skipped` prints its own marker and is
+      // counted separately. Printing "OK" for an unchecked layer is a false green, and this gate
+      // exists because false greens shipped bugs before.
+      const skipped = ok && verdict.skipped === true;
+      results.push({ name, ok, skipped, problems: verdict.problems ?? [] });
+      stream.write(`\n[${skipped ? "SKIP" : ok ? " OK " : "FAIL"}] ${name}\n`);
       for (const line of lines) stream.write(`${line}\n`);
       for (const problem of (verdict.problems ?? []).slice(0, 40)) stream.write(`    - ${problem}\n`);
       if ((verdict.problems ?? []).length > 40) stream.write(`    ... and ${verdict.problems.length - 40} more\n`);
       return verdict;
     },
     get ok() { return results.every((r) => r.ok); },
+    get skipped() { return results.filter((r) => r.skipped); },
     summary() {
       const failed = results.filter((r) => !r.ok).map((r) => r.name);
-      stream.write(`\n${this.ok ? "RELEASE CHECK PASSED" : "RELEASE CHECK FAILED"}: ${results.length - failed.length}/${results.length} layers ok\n`);
+      const skipped = results.filter((r) => r.skipped).map((r) => r.name);
+      const checked = results.length - skipped.length;
+      stream.write(`\n${this.ok ? "RELEASE CHECK PASSED" : "RELEASE CHECK FAILED"}: ${checked - failed.length}/${checked} layers ok`);
+      stream.write(skipped.length ? `, ${skipped.length} skipped (not checked): ${skipped.join(", ")}\n` : "\n");
       if (failed.length) stream.write(`failed: ${failed.join(", ")}\n`);
       return failed;
     },

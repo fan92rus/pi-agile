@@ -101,6 +101,7 @@ Rules that keep the machine honest:
 - **Never hand-edit derived copies** (`~/.pi/agent/git/...`, `~/.agents/skills/agile-solve`,
   `.pi/taskflows/tf`). Fix the source, then `-Sync`.
 - **Never add `npm:pi-taskflow` back** to Pi's `settings.json`: the registry `1.0.0` has no
-  `launch()`, and a second taskflow package makes Pi reject one of two at random.
+  `launch()`, and a second taskflow package only adds a `Tool "taskflow" conflicts with …`
+  diagnostic — which definition then wins follows load order, not your intent.
 - **Push the fork to `fork`**, never to `origin` (that is upstream `heggria/taskflow`).
 - Commit `vendor/*.tgz` (~1.1 MB): a fresh clone must install without the fork being present.

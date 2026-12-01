@@ -61,8 +61,9 @@ version can shadow it. The trade-off, stated plainly: this path exists on **this
 another machine (or a solve container) set the same local source to that machine's fork path, or
 publish the fork packages under a scope and switch the source to `npm:@scope/pi-taskflow`.
 
-Do **not** add `npm:pi-taskflow` back alongside it: Pi refuses to load two packages that register the
-same tools (`Tool "taskflow" conflicts with …`), and which one wins is not predictable.
+Do **not** add `npm:pi-taskflow` back alongside it: two sources that register the same tools make Pi
+report a `Tool "taskflow" conflicts with …` diagnostic, and which definition wins follows package
+load order rather than anything you control. One source, and it is the fork.
 
 ## Why pi-agile vendors the fork instead of depending on the registry
 

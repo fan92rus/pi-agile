@@ -99,8 +99,10 @@ function runGate(root, live, ...args) {
   if (r.error) return { code: r.status, out: `GATE DID NOT START: ${r.error.message}`, layer: () => ({ ok: false, title: "gate did not start" }) };
   const out = r.stdout + r.stderr;
   const layer = (prefix) => {
-    const m = new RegExp(`\\[( OK |FAIL)\\] (${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\\n]*)`).exec(out);
-    return m ? { ok: m[1] === " OK ", title: m[2] } : { ok: false, title: `(layer "${prefix}" not reported)` };
+    const m = new RegExp(`\\[( OK |FAIL|SKIP)\\] (${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\\n]*)`).exec(out);
+    return m
+      ? { ok: m[1] === " OK ", skipped: m[1] === "SKIP", title: m[2] }
+      : { ok: false, skipped: false, title: `(layer "${prefix}" not reported)` };
   };
   return { code: r.status, out, layer };
 }
@@ -113,11 +115,18 @@ test("green path: a committed, pushed, in-sync repo passes every layer and exits
     const { repo } = makeRepo(root);
     const live = makeLive(root, repo);
     const r = runGate(root, live);
-    for (const n of ["0 ", "1 ", "2 ", "3 ", "4 ", "5 ", "6 ", "7 "]) {
+    for (const n of ["0 ", "1 ", "2 ", "4 ", "5 ", "7 "]) {
       assert.equal(r.layer(n).ok, true, `layer ${n} red:\n${r.out}`);
     }
+    // --skip-tests: layers 3 and 6 did not run, so they must be reported as skipped, never as ok.
+    for (const n of ["3 ", "6 "]) {
+      const l = r.layer(n);
+      assert.equal(l.skipped, true, `layer ${n} must be SKIP under --skip-tests:\n${r.out}`);
+      assert.equal(l.ok, false, `layer ${n} must not read as ok:`);
+    }
     assert.equal(r.code, 0, r.out);
-    assert.match(r.out, /RELEASE CHECK PASSED: 8\/8/);
+    assert.match(r.out, /RELEASE CHECK PASSED: 6\/6 layers ok, 2 skipped \(not checked\)/);
+    assert.doesNotMatch(r.out, /\[ OK \] (3 tests|6 live)/, "a skipped layer must never print OK");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -131,6 +140,10 @@ test("layer 1: uncommitted work is red, lists the files, and blocks the copy com
     assert.equal(r.layer("1 ").ok, false);
     assert.match(r.out, /uncommitted: M extensions\/pi-agile\/index\.ts/);
     assert.match(r.out, /skipped: fix layer 1 first/, "a dirty tree is not one definite tree to compare");
+    // An unchecked layer must not read as checked: [SKIP], and it is not counted among the ok layers.
+    assert.match(r.out, /\[SKIP\] 4 copies/, "layer 4 must print SKIP, not OK, when it did not run");
+    assert.doesNotMatch(r.out, /\[ OK \] 4 copies/);
+    assert.match(r.out, /skipped \(not checked\)/);
     assert.equal(r.code, 1);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

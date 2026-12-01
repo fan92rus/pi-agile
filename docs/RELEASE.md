@@ -30,8 +30,10 @@ empty — which silently turned a failed gate into `exit 0`.
 | 7 | integrity | version ↔ CHANGELOG, no duplicate sections, bd export committed, `vendor/` fresh |
 
 Layer 4 is skipped while layer 1 is red: a dirty tree is not one definite tree to compare against.
-Layer 7's `vendor/` check re-packs the fork and compares sha256 — a stale vendored Taskflow is a red
-release, not a warning.
+A skipped layer prints `[SKIP]` and is counted apart from the green ones — an unchecked layer never
+reads as checked. Layer 7's `vendor/` check compares per-file content digests (with `package.json`
+compared as key-sorted JSON, because pnpm's `workspace:*` rewrite varies key order), re-packing the
+fork; a stale vendored Taskflow is a red release, not a warning.
 
 ## Before a release
 
@@ -72,8 +74,9 @@ release, not a warning.
    ```
 
    `-Sync` fast-forwards the live clone, mirrors the skill copy and the managed assets, then
-   re-measures. A sync that does not converge is a failed sync (exit 1). It refuses to force a clone
-   that has local commits — your work in the install is never destroyed.
+   re-measures. A sync that does not converge is a failed sync (exit 1). It uses
+   `git pull --ff-only`: a diverged clone is refused — your work in the install is never destroyed —
+   and a clone that is merely ahead fails the post-sync comparison instead of being reset.
 
 ## When a layer is red
 

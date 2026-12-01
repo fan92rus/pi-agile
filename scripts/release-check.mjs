@@ -95,7 +95,7 @@ statics.ok = statics.problems.length === 0;
 R.layer("2 static: syntax, JSON, relative imports", statics, statics.ok ? [`${sourceFiles.length} source files, ${flowJson.length} flow JSON, ${imports.checked} relative imports resolve`] : []);
 
 // --- 3 tests --------------------------------------------------------------------------------------------------------
-if (SKIP_TESTS) R.layer("3 tests: npm test (skipped)", { ok: true }, ["skipped by --skip-tests"]);
+if (SKIP_TESTS) R.layer("3 tests: npm test", { ok: true, skipped: true }, ["skipped by --skip-tests"]);
 else {
   const t = runNpm(["test"], { cwd: repo, timeout: 600_000 });
   const failed = Number((/^# fail (\d+)/m.exec(t.stdout) ?? [])[1] ?? NaN);
@@ -176,7 +176,7 @@ function syncCopies() {
   return actions;
 }
 
-let copyProblems = [], copyLines = [], problemsAfterSync = false;
+let copyProblems = [], copyLines = [], problemsAfterSync = false, copiesSkipped = false;
 if (treeClean) {
   let measured = measureCopies();
   copyLines.push(...measured.info);
@@ -187,9 +187,12 @@ if (treeClean) {
   }
   copyProblems = measured.problems;
   if (problemsAfterSync) copyProblems.push("npm install in the live install failed: the installed plugin cannot load its vendored dependencies");
-} else copyLines.push("skipped: fix layer 1 first (a dirty tree is not one definite tree to compare against)");
+} else {
+  copyLines.push("skipped: fix layer 1 first (a dirty tree is not one definite tree to compare against)");
+  copiesSkipped = true;
+}
 R.layer(SYNC ? "4 copies: dev == live install == skill == managed (sync)" : "4 copies: dev == live install == skill == managed",
-  { ok: copyProblems.length === 0, problems: copyProblems }, copyLines);
+  { ok: copyProblems.length === 0, problems: copyProblems, skipped: copiesSkipped }, copyLines);
 
 // --- 5 package ------------------------------------------------------------------------------------------------------
 // A file can exist in the repo, be imported, and still not ship: `files` in package.json forgot
@@ -215,7 +218,7 @@ R.layer("5 package: everything the plugin imports ships", pack.ok && packProblem
 // The campaign RPC test stages a COPY of the repo and proves the dev tree works. It does not prove
 // the INSTALLED plugin works (2026-12-01: the live install was 261 commits behind while every test
 // was green). PI_AGILE_PLUGIN_ROOT makes the test load the plugin from the live install instead.
-if (SKIP_TESTS) R.layer("6 live: campaign launched from the installed plugin (skipped)", { ok: true }, ["skipped by --skip-tests"]);
+if (SKIP_TESTS) R.layer("6 live: campaign launched from the installed plugin", { ok: true, skipped: true }, ["skipped by --skip-tests"]);
 else if (!fs.existsSync(path.join(live.install, "extensions", "pi-agile", "index.ts"))) {
   R.layer("6 live: campaign launched from the installed plugin", { ok: false, problems: [`live plugin missing: ${path.join(live.install, "extensions", "pi-agile", "index.ts")}`] });
 } else {
