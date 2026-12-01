@@ -17,7 +17,13 @@ if (diff.error || diff.status !== 0) fail(`git diff failed: ${diff.stderr || dif
 const files = diff.stdout.split(/\r?\n/).filter(Boolean).map(s => s.replaceAll('\\', '/'));
 const hints = (process.env.TF_MVP_FILES_HINT || '').split(',').map(s => s.trim().replaceAll('\\', '/')).filter(Boolean);
 for (const file of files) {
-  if (file.startsWith('.beads/') || file.startsWith('.taskflow-mvp/')) fail(`forbidden changed file: ${file}`);
+  // `.beads/` is rewritten by bd on every invocation, including plain reads (it re-exports
+  // issues.jsonl). The plan phase legitimately reads bd, so its side effect is not leaf work:
+  // measured 2026-12-01, a leaf died with "forbidden changed file: .beads/issues.jsonl" merely
+  // because the planner ran bd. What must not happen is a leaf COMMITTING metadata, and merge.mjs
+  // still commits only the filesHint allowlist.
+  if (file.startsWith('.beads/')) continue;
+  if (file.startsWith('.taskflow-mvp/')) fail(`forbidden changed file: ${file}`);
   if (!hints.some(h => file === h || file.startsWith(`${h.replace(/\/$/, '')}/`))) fail(`file outside filesHint: ${file}`);
 }
 const commits = git(['rev-list', '--count', `${base}..HEAD`]);

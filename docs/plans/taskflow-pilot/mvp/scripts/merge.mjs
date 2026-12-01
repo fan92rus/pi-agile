@@ -36,7 +36,12 @@ try {
   if (!repo || !worktree || !branch) throw new Error('TF_MVP_REPO, TF_MVP_WORKTREE_CWD, and TF_MVP_BRANCH are required');
   const baseSha = readFileSync(join(worktree, '.taskflow-mvp', 'base-sha.txt'), 'utf8').trim();
   if (!baseSha) throw new Error('saved base SHA is empty');
-  const tracked = run(['diff', '--name-only', baseSha, '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
+  const trackedRaw = run(['diff', '--name-only', baseSha, '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
+  // bd re-exports .beads/issues.jsonl on every invocation, including the plan phase's reads. That
+  // is pipeline side effect, not leaf work: restore it so it never blocks a commit or a rebase
+  // (measured 2026-12-01: a leaf died at gates on "forbidden changed file: .beads/issues.jsonl").
+  const tracked = trackedRaw.filter((file) => !file.replaceAll('\\', '/').startsWith('.beads/'));
+  if (trackedRaw.length !== tracked.length) runAllow(['checkout', '--', '.beads/'], worktree);
   const untracked = run(['ls-files', '--others', '--exclude-standard', '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
   const hints = (process.env.TF_MVP_FILES_HINT || '').split(',').map((file) => file.trim().replaceAll('\\', '/')).filter(Boolean);
   if (!hints.length) throw new Error('TF_MVP_FILES_HINT is empty');
