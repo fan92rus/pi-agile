@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -28,20 +28,34 @@ function moduleRoots() {
   return [...new Set(roots.filter(Boolean))];
 }
 
+// The plugin and the leaf scripts it imports are copied from ONE source root, so the test never
+// runs a hybrid (live plugin + dev scripts). Default: the dev repo. The release gate sets
+// PI_AGILE_PLUGIN_ROOT to prove the INSTALLED plugin instead (tests/release-check.mjs layer 6).
+const pluginSourceRoot = process.env.PI_AGILE_PLUGIN_ROOT?.trim() || repoRoot;
+
 async function stagePlugin(root, roots) {
+  // A package can export "./host" and still be unusable: the detached runner is spawned as plain
+  // `node dist/runner.js`, so its peer imports of the Pi host packages must resolve by ordinary Node
+  // resolution from the package's own location. A copy without its peers passes the exports check
+  // and fails at launch (seen: pi-agile/node_modules/pi-taskflow before it was vendored properly).
+  // Running the module is the check: its imports are static, so exit 0 means the graph loaded.
+  // `pkgDir` is the pi-taskflow package directory itself (validHosts holds package dirs).
+  const usable = (pkgDir) => spawnSync(process.execPath, [path.join(pkgDir, "dist", "runner.js")], {
+    encoding: "utf8", timeout: 60_000,
+  }).status === 0;
   const validHosts = (await Promise.all(roots.map(async (dir) => {
     const pkg = path.join(dir, "pi-taskflow");
     const host = await readJson(path.join(pkg, "package.json")).catch(() => null);
     return host?.exports?.["./host"] && pkg;
   }))).filter(Boolean);
-  const hostPackage = validHosts[0];
-  assert.ok(hostPackage, "install the Taskflow fork with the pi-taskflow/host export");
+  const hostPackage = validHosts.find(usable);
+  assert.ok(hostPackage, `no usable pi-taskflow: need a package whose dist/runner.js loads with its peers. Checked: ${validHosts.join(", ") || "none found"}`);
   const modules = path.join(root, "node_modules");
   await fs.mkdir(modules, { recursive: true });
   // Resolve the actual package export through ordinary Node resolution; no host loader/shim.
   await fs.symlink(path.resolve(hostPackage), path.join(modules, "pi-taskflow"), "junction");
   for (const relative of ["extensions/pi-agile", "docs/plans/taskflow-pilot", "package.json"]) {
-    await fs.cp(path.join(repoRoot, relative), path.join(root, relative), { recursive: true });
+    await fs.cp(path.join(pluginSourceRoot, relative), path.join(root, relative), { recursive: true });
   }
   return path.join(root, "extensions", "pi-agile", "index.ts");
 }
@@ -313,9 +327,11 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
     },
   }), modelErrors);
   const launch = await rpc.tool("agile_run", {
-    action: "start", epic: fixture.epic.id, testCommand: fixture.repo.testCommand, maxParallel: 1,
+    epic: fixture.epic.id, testCommand: fixture.repo.testCommand, maxParallel: 1,
     workModels: [model("work")], reviewModels: [model("review")],
   });
+  assert.equal(launch.action, "start", "omitting action defaults to start (agile_run launches, it does not only plan)");
+  assert.equal(launch.leafIds.length, 1);
   const { runId, state } = launch;
   assert.deepEqual(launch.leafIds, [fixture.leaf.id]);
   assert.equal(state.flowName, flowName);
