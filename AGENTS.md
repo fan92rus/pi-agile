@@ -90,18 +90,33 @@ This project ships with a **Taskflow fork** (`D:\Documents\Repositories\taskflow
 `vendor/`. Details: `docs/WORKSPACE.md` (who owns which copy) and `docs/RELEASE.md` (the protocol).
 
 ```powershell
-.\release.ps1              # check only: tree, static, tests, copies, package, live RPC, integrity
-.\release.ps1 -Sync        # repair the live Pi install + skill copy + managed assets, then re-check
-npm run vendor             # re-pack the fork into vendor/ (REQUIRED after any fork change)
+.\release.ps1                    # check only: tree, static, tests, copies, package, live RPC, integrity
+.\release.ps1 -Sync              # repair the live Pi install + skill copy + managed assets, then re-check
+.\release.ps1 -Release 0.2.11    # strict check of a release at that version (never with -SkipTests)
+npm run vendor                   # re-pack the fork into vendor/ (REQUIRED after any fork change)
+npm test                         # the suite alone; --test-concurrency=4 is deliberate, see below
 ```
 
 Rules that keep the machine honest:
 
-- **Change the fork → rebuild → `npm run vendor` → `npm install`.** A stale `vendor/` is a red gate.
+- **Change the fork → rebuild → `npm run vendor` → `npm install`.** A stale `vendor/` is a red gate,
+  and `npm run vendor` itself refuses a fork whose `dist` was not rebuilt.
 - **Never hand-edit derived copies** (`~/.pi/agent/git/...`, `~/.agents/skills/agile-solve`,
   `.pi/taskflows/tf`). Fix the source, then `-Sync`.
 - **Never add `npm:pi-taskflow` back** to Pi's `settings.json`: the registry `1.0.0` has no
   `launch()`, and a second taskflow package only adds a `Tool "taskflow" conflicts with …`
   diagnostic — which definition then wins follows load order, not your intent.
 - **Push the fork to `fork`**, never to `origin` (that is upstream `heggria/taskflow`).
-- Commit `vendor/*.tgz` (~1.1 MB): a fresh clone must install without the fork being present.
+- Commit `vendor/*.tgz` (~1.2 MB): a fresh clone must install without the fork being present.
+
+Rules for anyone changing the gate itself (`scripts/release-lib.mjs`, `scripts/release-check.mjs`):
+
+- **A layer that did not run must print `[SKIP]`, never `[ OK ]`** — and the summary counts it apart.
+  A gate that greens an unchecked layer is worse than no gate; this was a real reviewer blocker.
+- **Prove a gate change by mutation, not by a green suite.** Break the check in a throwaway copy and
+  require a named test to go red. This is not ceremony: removing the skill-copy comparison once left
+  the whole suite green, because the test's assertion also matched a different drift in the fixture.
+- **Layer 4 compares by content, never by mtime**, and tolerates EOL-only differences; `package.json`
+  is compared as key-sorted JSON because `pnpm` rewrites `workspace:*` with varying key order.
+- `npm test` runs with `--test-concurrency=4` on purpose: the RPC suites spawn real `pi` processes and
+  starve each other at the default one-per-CPU concurrency, failing intermittently.

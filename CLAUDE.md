@@ -50,20 +50,46 @@ bd close <id>         # Complete work
 <!-- END BEADS INTEGRATION -->
 
 
+## Where the instructions live
+
+`AGENTS.md` is the authoritative file for this repository (workflow, review rules, the release
+protocol, the two-repository contract). This file only repeats what an agent needs before reading it.
+Details: `docs/WORKSPACE.md` (who owns which copy) and `docs/RELEASE.md` (the release protocol).
+
 ## Build & Test
 
-_Add your build and test commands here_
-
 ```bash
-# Example:
-# npm install
-# npm test
+npm install      # installs the vendored Taskflow tarballs committed in vendor/
+npm test         # the full suite; --test-concurrency=4 is deliberate (RPC tests spawn real pi)
+npm run vendor   # re-pack the Taskflow fork into vendor/ (after ANY change to the fork)
 ```
+
+```powershell
+.\release.ps1                 # check only: tree, static, tests, copies, package, live RPC, integrity
+.\release.ps1 -Sync           # repair the live Pi install + skill copy + managed assets, then re-check
+.\release.ps1 -Release 0.2.11 # strict check of a release at that version (never with -SkipTests)
+```
+
+Never `npm install pi-taskflow` from the registry: published `1.0.0` has no `launch()`. The only
+supported `pi-taskflow` is the committed tarball in `vendor/`.
 
 ## Architecture Overview
 
-_Add a brief overview of your project architecture_
+- `extensions/pi-agile/` — the Pi extension. `index.ts` registers the `agile_run` tool, `campaign.ts`
+  and `launch.ts` build the campaign definition, `taskflow-launch.ts` loads `pi-taskflow/host` and
+  calls `launch()`.
+- `workflows/` — the campaign engine (agile loop, merge, report check, analysis).
+- `vendor/` — committed tarballs of the Taskflow fork (pinned by build stamp, refreshed by
+  `npm run vendor`).
+- `docs/plans/taskflow-pilot/` — the campaign plan and the Flow definition used at launch.
+- `scripts/release-check.mjs` (+ `release-lib.mjs`) — the release gate; `release.ps1` is a thin
+  Windows wrapper that returns its exit code.
 
 ## Conventions & Patterns
 
-_Add your project-specific conventions here_
+- Edit existing files with the edit tool — never `node -e`, `sed` or heredoc patchers (they have
+  silently mangled Windows paths and CRLF here).
+- Conventional Commits, staged file by file; never `git add -A` in a shared tree.
+- Every command that can take longer than a few seconds gets an explicit timeout; long runs write to
+  a log file under `D:/tmp` and the exit code is read without a pipe.
+
