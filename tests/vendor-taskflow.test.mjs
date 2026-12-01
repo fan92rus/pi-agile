@@ -133,3 +133,28 @@ test("--check fails loudly when vendor/ is stale, and passes on the committed ta
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test("a scratch vendor run leaves the dev install alone", () => {
+  // Measured 2026-12-01: writing tarballs into PI_AGILE_VENDOR_DIR also refreshed the DEV tree's
+  // installed copies, so every run of this file's write-mode case deleted node_modules/pi-taskflow
+  // (and taskflow-core, taskflow-mcp-core) plus their lock entries — the dev repo silently lost
+  // its vendored dependency and every later `import "pi-taskflow/host"` failed.
+  const lockPath = path.join(repoRoot, "package-lock.json");
+  const lockBefore = fs.readFileSync(lockPath, "utf8");
+  const installed = path.join(repoRoot, "node_modules", "pi-taskflow");
+  const hadInstall = fs.existsSync(installed);
+
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vendor-scratch-"));
+  try {
+    const run = spawnSync(process.execPath, [script], {
+      encoding: "utf8", timeout: 600_000, env: { ...process.env, PI_AGILE_VENDOR_DIR: scratch },
+    });
+    const text = run.stdout + run.stderr;
+    assert.equal(run.status, 0, `write mode into a scratch dir must succeed:\n${text.slice(0, 600)}`);
+    assert.doesNotMatch(text, /refreshed: dropped/, "a scratch run must not touch the dev install");
+    assert.equal(fs.readFileSync(lockPath, "utf8"), lockBefore, "package-lock.json must be untouched");
+    assert.equal(fs.existsSync(installed), hadInstall, "node_modules/pi-taskflow must survive a scratch run");
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
