@@ -227,6 +227,23 @@ test("layer 7: a duplicated changelog section is red, and --release with an unbu
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test("the skill copy is compared on its own: editing only ~/.agents/skills/agile-solve is red", () => {
+  // Without this case the skill comparison is untested: in the combined-drift test above the
+  // assertion also matches the INSTALL clone's skills difference, so removing the skill check there
+  // left the suite green (found by mutation testing). Here nothing else drifts.
+  const root = T();
+  try {
+    const { repo } = makeRepo(root);
+    const live = makeLive(root, repo);
+    put(live.skill, "SKILL.md", "---\nname: agile-solve\n---\nhand-edited\n");
+    const r = runGate(root, live);
+    assert.equal(r.layer("1 ").ok, true, "precondition: the repo itself is clean");
+    assert.equal(r.layer("4 ").ok, false, `layer 4 must fail when only the skill copy was edited:\n${r.out}`);
+    assert.match(r.out, /skill ~\/\.agents\/skills\/agile-solve: DRIFT/, "the skill copy must be named as a target");
+    assert.equal(r.code, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("--sync converges a stale clone, an edited skill copy and stale managed assets; a second run is clean", () => {
   const root = T();
   try {
