@@ -26,6 +26,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+import { dropVendoredFromInstall } from "./release-lib.mjs";
 
 /** Recursively sort object keys so semantically equal JSON compares equal byte for byte. */
 function canonicalJson(value) {
@@ -228,4 +229,10 @@ if (problems.length) {
 }
 console.log("\nvendor-taskflow OK: vendor/ is ready; package.json depends on it and bundles pi-taskflow.");
 
-console.log("\nnext: npm install   (then node --test tests/pi-rpc-campaign-launch.test.mjs)");
+// A tarball keeps version 1.0.0 while its content changes, and npm resolves a file: dependency
+// from the lock's integrity: without this the next `npm install` says "up to date" and keeps the
+// OLD engine, in the dev tree and in the live install alike.
+const dropped = dropVendoredFromInstall(repo);
+if (dropped.length) console.log(`refreshed: dropped ${dropped.join(", ")} so npm re-resolves the new tarballs`);
+
+console.log("\nnext: npm install   (it rewrites package-lock.json — commit it; then node --test tests/pi-rpc-campaign-launch.test.mjs)");

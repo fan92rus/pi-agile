@@ -10,8 +10,8 @@ import os from "node:os";
 import path from "node:path";
 
 import {
-  checkChangelog, checkImports, compareTrees, describeTree, gitState, listFiles, makeReporter,
-  mirrorTree, readJson, run, runNpm,
+  checkChangelog, checkImports, compareTrees, describeTree, dropVendoredFromInstall, gitState, listFiles,
+  makeReporter, mirrorTree, readJson, run, runNpm, VENDORED_PACKAGES,
 } from "../scripts/release-lib.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "release-lib-"));
@@ -199,4 +199,41 @@ test("describeTree: lists each kind of drift and truncates long lists", () => {
   assert.ok(lines.some((l) => l.includes("extra in target:   e1")));
   assert.ok(lines.some((l) => l.includes("differs:           d1")));
   assert.equal(describeTree("copy", { ...v, ok: true, missing: [], extra: [], different: [] })[0], "copy: OK (1 files)");
+});
+
+test("dropVendoredFromInstall: a re-vendored tarball keeps version 1.0.0, so the lock entry must go", () => {
+  // Measured 2026-12-01: after re-packing taskflow-core with new code, `npm install` (and even
+  // --force) reported "up to date" and left the OLD engine installed, because the lock still
+  // recorded the old integrity. Dropping the entry plus the installed dir is what re-resolves it.
+  const root = tmp();
+  try {
+    const lock = {
+      name: "pi-agile",
+      packages: {
+        "": { name: "pi-agile", dependencies: { "pi-taskflow": "file:vendor/pi-taskflow-1.0.0.tgz" } },
+        "node_modules/pi-taskflow": { version: "1.0.0", integrity: "sha512-old" },
+        "node_modules/taskflow-core": { version: "1.0.0", integrity: "sha512-old" },
+        "node_modules/taskflow-mcp-core": { version: "1.0.0", integrity: "sha512-old" },
+        "node_modules/left-pad": { version: "1.3.0", integrity: "sha512-keep" },
+      },
+    };
+    fs.writeFileSync(path.join(root, "package-lock.json"), JSON.stringify(lock, null, 2));
+    for (const name of VENDORED_PACKAGES) fs.mkdirSync(path.join(root, "node_modules", name), { recursive: true });
+    fs.mkdirSync(path.join(root, "node_modules", "left-pad"), { recursive: true });
+
+    const dropped = dropVendoredFromInstall(root);
+    assert.deepEqual(dropped, ["package-lock.json entries", "node_modules/pi-taskflow", "node_modules/taskflow-core", "node_modules/taskflow-mcp-core"]);
+
+    const after = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
+    for (const name of VENDORED_PACKAGES) {
+      assert.equal(after.packages[`node_modules/${name}`], undefined, `${name} must be re-resolved`);
+      assert.equal(fs.existsSync(path.join(root, "node_modules", name)), false, `${name} dir must be gone`);
+    }
+    assert.equal(after.packages["node_modules/left-pad"].integrity, "sha512-keep", "unrelated packages are untouched");
+    assert.deepEqual(after.packages[""], lock.packages[""], "the root entry is untouched");
+
+    assert.deepEqual(dropVendoredFromInstall(root), [], "a second call has nothing left to drop");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

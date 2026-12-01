@@ -198,7 +198,7 @@
         "TF_MVP_TEST_COMMAND={args.testCommand}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
-      "timeout": 300000,
+      "timeout": 1500000,
       "dependsOn": [
         "work"
       ]
@@ -581,7 +581,7 @@
         "TF_MVP_MERGE_LOCK={args.mergeLock}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-repo",
-      "timeout": 300000,
+      "timeout": 1500000,
       "idempotent": false,
       "dependsOn": [
         "merge-gate"

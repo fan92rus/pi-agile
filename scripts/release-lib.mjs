@@ -136,6 +136,46 @@ export function runNpm(args, { cwd, env, timeout = 600_000 } = {}) {
   return run(process.execPath, [cli, ...args], { cwd, env, timeout });
 }
 
+/** The taskflow packages pi-agile vendors as tarballs (package.json dependencies). */
+export const VENDORED_PACKAGES = ["pi-taskflow", "taskflow-core", "taskflow-mcp-core"];
+
+/**
+ * Drop the installed copy and the lock entry of every vendored package, so npm re-resolves it
+ * from the tarball instead of trusting the lock's recorded integrity.
+ *
+ * Why (measured 2026-12-01): a re-vendored tarball keeps version 1.0.0 while its content
+ * changes, so `npm install` reports "up to date" and leaves the OLD bytes in place — the dev
+ * tree and the live install then silently run a stale engine. `npm install --force` does not
+ * help; only removing the lock entry does. Returns the list of what was removed.
+ */
+export function dropVendoredFromInstall(repoDir) {
+  const dropped = [];
+  const lockPath = path.join(repoDir, "package-lock.json");
+  if (fs.existsSync(lockPath)) {
+    const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    let changed = false;
+    for (const name of VENDORED_PACKAGES) {
+      const key = `node_modules/${name}`;
+      if (lock.packages?.[key]) {
+        delete lock.packages[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      fs.writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+      dropped.push("package-lock.json entries");
+    }
+  }
+  for (const name of VENDORED_PACKAGES) {
+    const dir = path.join(repoDir, "node_modules", name);
+    if (fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      dropped.push(`node_modules/${name}`);
+    }
+  }
+  return dropped;
+}
+
 /** Git state of a repo: { ok, head, branch, dirty[], ahead, behind, error }. */
 export function gitState(repo) {
   const rev = run("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, timeout: 30_000 });

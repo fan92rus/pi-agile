@@ -59,7 +59,7 @@ test('the work brief does not ask the worker to run the full suite that gates ow
     assert.doesNotMatch(phase.task, /run `\{args\.testCommand\}` locally/, `${name} brief still orders the full suite`);
     assert.match(phase.task, /targeted tests/i, `${name} brief must ask for targeted tests instead`);
   }
-  assert.equal(gates.timeout, 300000, 'gates must use the engine cap for script phases');
+  assert.equal(gates.timeout, 1_500_000, 'gates must outlive a contended full suite');
   assert.ok(
     gates.run.includes('full'),
     'gates is the single owner of the full suite run',
@@ -67,16 +67,18 @@ test('the work brief does not ask the worker to run the full suite that gates ow
 });
 
 test('script phases stay inside the engine cap and gates holds the suite lock', () => {
-  // taskflow-core rejects a script timeout above 300000 ms, so a longer suite
-  // budget cannot be bought with `timeout`: it has to be serialized instead.
+  // taskflow-core validates a script timeout against MAX_SCRIPT_TIMEOUT_MS
+  // (1800000). Staying inside the cap keeps a campaign from failing to START
+  // with 'Invalid taskflow'; the lock is what keeps the suite honest.
+  const ENGINE_SCRIPT_CAP_MS = 1_800_000;
   const offenders = [];
   for (const file of ['flow.json', 'final-cycle.json', 'loop-flow.json']) {
     const def = JSON.parse(fs.readFileSync(path.join(mvp, file), 'utf8'));
     const walk = (phases, trail) => {
       for (const phase of phases || []) {
         const label = `${file}:${[...trail, phase.id].join('.')}`;
-        if (phase.type === 'script' && phase.timeout !== undefined && (phase.timeout > 300000 || phase.timeout < 1000)) {
-          offenders.push(`${label}: timeout ${phase.timeout} outside 1000..300000`);
+        if (phase.type === 'script' && phase.timeout !== undefined && (phase.timeout > ENGINE_SCRIPT_CAP_MS || phase.timeout < 1000)) {
+          offenders.push(`${label}: timeout ${phase.timeout} outside 1000..${ENGINE_SCRIPT_CAP_MS}`);
         }
         if (phase.phases) walk(phase.phases, [...trail, phase.id]);
         if (phase.def?.phases) walk(phase.def.phases, [...trail, phase.id]);
