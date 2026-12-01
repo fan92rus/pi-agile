@@ -45,12 +45,13 @@ test("plan keeps the dry-run snapshot and paths without touching the host", asyn
   assert.equal(Object.hasOwn(plan, "call"), false);
   assert.deepEqual(launches, []);
   assert.deepEqual(roots, []);
-  assert.deepEqual(await runLaunch(base, opts), plan, "omitting action remains a dry run");
+  assert.deepEqual(await runLaunch({ ...base, action: "plan" }, opts), plan, "plan stays an explicit read-only snapshot");
 });
 
 test("start launches a detached in-memory campaign and its runId is usable by the controls", async () => {
   const { launches, roots, opts, state, host } = fixture();
-  const result = await runLaunch({ ...base, action: "start", cwd: "campaign-repo", maxParallel: 2 }, opts);
+  const result = await runLaunch({ ...base, cwd: "campaign-repo", maxParallel: 2 }, opts);
+  assert.equal(result.action, "start", "omitting action defaults to start");
   assert.equal(roots.length, 1);
   assert.equal(roots[0], resolve(opts.cwd, "campaign-repo"));
   assert.equal(launches.length, 1);

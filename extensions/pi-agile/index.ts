@@ -30,9 +30,9 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "agile_run",
     label: "agile_run",
-    description: "Plan a bd epic campaign (default, read-only) or start it as a detached Taskflow run and return its runId and state.",
+    description: "Start a bd epic campaign as a detached Taskflow run and return its runId and state. Pass action:\"plan\" for a read-only dry-run snapshot.",
     parameters: Type.Object({
-      action: Type.Optional(Type.Union([Type.Literal("plan"), Type.Literal("start")])),
+      action: Type.Optional(Type.Union([Type.Literal("start"), Type.Literal("plan")], { description: "start (default) launches the campaign; plan is a read-only dry-run snapshot" })),
       attachUi: Type.Optional(Type.Boolean({ description: "Attach progress to the current UI on start (default true)" })),
       epic: Type.String({ description: "bd epic id whose open leaves form the campaign" }),
       testCommand: Type.String({ description: "Host gate command (the full suite) the campaign must keep green" }),

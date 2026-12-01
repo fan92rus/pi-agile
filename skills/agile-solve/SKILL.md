@@ -24,8 +24,9 @@ when_not_to_use: >-
 
    При необходимости передай `cwd` другого репозитория, `workModels` и
    `reviewModels` (для запуска берётся первая review-модель). `maxParallel`:
-   1–4, по умолчанию 3. Без `action: "start"` инструмент только строит
-   read-only план. `start` строит Taskflow DAG в памяти и передаёт доверенный
+   1–4, по умолчанию 3. По умолчанию `agile_run` ЗАПУСКАЕТ кампанию (detached
+   Taskflow-ран, вернёт `runId`); `action: "plan"` — явный read-only снимок
+   без запуска. Тексты листьев передаются полностью, без обрезок (pi-agile-ocd). `start` строит Taskflow DAG в памяти и передаёт доверенный
    inline def в `host.launch` с `ownership: "detached"`. Не запускай CLI
    генераторы, не ищи saved-flow JSON и не вызывай `taskflow run` по имени.
 3. Сохрани `runId`, проверь `leafIds` и `notes`; используй

@@ -158,7 +158,7 @@ T("agile_run: leaf without a Файлы: line -> empty files_hint and a warning;
   assert.match(plan.warnings[0], /Файлы:/);
 });
 
-T("agile_run: Метод измерения: line -> measure (whole line, capped); absent -> measure stays '' (leaf unchanged)", async () => {
+T("agile_run: Метод измерения: line -> measure (whole line, uncapped); absent -> measure stays '' (leaf unchanged)", async () => {
   const data = fixtureData();
   // L4: the line rides after Acceptance: (inside the acceptance text) and holds dots/thresholds -
   // no sentence-end cut. L2: no such line -> measure stays '' and nothing else moves.
@@ -172,29 +172,22 @@ T("agile_run: Метод измерения: line -> measure (whole line, capped
   assert.ok(byId.L4.acceptance.includes("Метод измерения:"), "acceptance text is untouched by the measure extraction");
   assert.equal(byId.L2.measure, "");
   assert.equal(byId.L2.acceptance, "gate green");
-  assert.equal(byId.L1.measure, longMeasure.slice(0, 200));
-  assert.deepEqual(plan.warnings.filter((w) => /measure/.test(w)), [
-    `L1: measure is 250 chars, truncated to 200`,
-  ]);
+  assert.equal(byId.L1.measure, longMeasure, "measure passes through uncapped (pi-agile-ocd)");
+  assert.deepEqual(plan.warnings.filter((w) => /measure/.test(w)), []);
 });
 
-T("agile_run: rationale/acceptance over the limit -> warning with leaf id and length (no silent cut)", async () => {
+T("agile_run: rationale/acceptance pass through uncapped (pi-agile-ocd: no silent cut)", async () => {
   const data = fixtureData();
-  const longDesc = "Файлы: extensions/pi-agile/launch.ts. review: lite\nAcceptance: " + "a".repeat(350);
+  const longDesc = "Файлы: extensions/pi-agile/launch.ts. review: lite\nAcceptance: " + "a".repeat(350) + " and every clause survives";
   data.issues.L1 = issue("L1", "open", longDesc);
-  data.issues.L2 = issue("L2", "open", "d".repeat(300), ["L1"]); // exactly at the limit: no warning
-  data.issues.L4 = issue("L4", "open", "c".repeat(310), ["L3"]); // rationale only, no acceptance marker
+  data.issues.L4 = issue("L4", "open", "c".repeat(310) + " tail", ["L3"]); // rationale only, no acceptance marker
   const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) });
 
-  assert.deepEqual(plan.warnings.filter((w) => /truncated/.test(w)), [
-    `L1: rationale is ${longDesc.length} chars, truncated to 300`,
-    "L1: acceptance is 350 chars, truncated to 300",
-    "L4: rationale is 310 chars, truncated to 300",
-  ]);
+  assert.deepEqual(plan.warnings.filter((w) => /truncated/.test(w)), []);
   const byId = (id) => plan.args.bdTasks.find((t) => t.id === id);
-  assert.equal(byId("L1").rationale.length, 300);
-  assert.equal(byId("L1").acceptance.length, 300);
-  assert.equal(byId("L2").rationale.length, 300);
+  assert.equal(byId("L1").rationale, longDesc);
+  assert.ok(byId("L1").acceptance.endsWith("every clause survives"), "multi-part acceptance is complete");
+  assert.equal(byId("L4").rationale, "c".repeat(310) + " tail");
 });
 
 T("agile_run: workModels overlapping reviewModels -> error string", async () => {

@@ -9,8 +9,10 @@ agile_run({ action: "start", epic: "pi-agile-xxx", testCommand: "npm test", maxP
 
 `cwd` по умолчанию — каталог сессии. `maxParallel` принимает 1–4 (по умолчанию 3),
 `workModels` задаёт ротацию моделей воркеров, из `reviewModels` для запуска
-берётся первая модель. `action: "plan"` (также режим по умолчанию) не запускает
-кампанию; это отдельный read-only снимок.
+берётся первая модель. По умолчанию `agile_run` ЗАПУСКАЕТ кампанию (action:
+"start"); `action: "plan"` — явный read-only снимок без запуска. Тексты листьев
+(rationale, Acceptance:, Метод измерения:) передаются полностью, без срезов —
+прецедент pi-agile-ocd.
 
 1. `buildCampaignDef` выбирает открытые прямые листья эпика по непустым полям
    `Files:` или `Файлы:` и `Acceptance:`, учитывает зависимости `blocks` между

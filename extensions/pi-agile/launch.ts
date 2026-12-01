@@ -66,10 +66,10 @@ export interface LaunchOptions {
   run?: BdRunner;
 }
 
-const RATIONALE_MAX = 300;
-const ACCEPTANCE_MAX = 300;
+// No caps on rationale/acceptance/measure: the leaf text is trusted bd data and workers
+// read it verbatim (прецедент pi-agile-ocd: a 300-char cap silently dropped multi-part
+// acceptance items and cut rationales mid-sentence). Only files_hint stays bounded.
 const FILES_HINT_MAX = 200;
-const MEASURE_MAX = 200;
 const FILES_LINE_RE = /^[ \t]*Файлы[ \t]*:(.*)$/m;
 const MEASURE_LINE_RE = /^[ \t]*Метод измерения[ \t]*:(.*)$/m;
 const ACCEPTANCE_RE = /acceptance\s*:/i;
@@ -119,23 +119,14 @@ function toEngineLeaf(issue: BdIssue, closedIds: Set<string>, warnings: string[]
   const acc = ACCEPTANCE_RE.exec(desc);
   const tier = REVIEW_RE.exec(desc);
   const accText = acc ? desc.slice(acc.index + acc[0].length).trim() : "";
-  if (desc.length > RATIONALE_MAX) {
-    warnings.push(`${issue.id}: rationale is ${desc.length} chars, truncated to ${RATIONALE_MAX}`);
-  }
-  if (accText.length > ACCEPTANCE_MAX) {
-    warnings.push(`${issue.id}: acceptance is ${accText.length} chars, truncated to ${ACCEPTANCE_MAX}`);
-  }
   const measure = measureHint(desc);
-  if (measure.length > MEASURE_MAX) {
-    warnings.push(`${issue.id}: measure is ${measure.length} chars, truncated to ${MEASURE_MAX}`);
-  }
   return {
     id: issue.id,
     title: issue.title,
-    rationale: desc.slice(0, RATIONALE_MAX),
-    acceptance: accText.slice(0, ACCEPTANCE_MAX),
+    rationale: desc,
+    acceptance: accText,
     files_hint: filesHint(desc),
-    measure: measure.slice(0, MEASURE_MAX),
+    measure,
     deps: issue.dependencies
       .filter((d) => d.dependency_type === "blocks" && !closedIds.has(d.id))
       .map((d) => d.id),
@@ -216,7 +207,7 @@ export async function runLaunch(
   input: LaunchInput,
   opts: LaunchOptions & { ui?: TaskflowUi; getHost: (cwd: string) => TaskflowHost | Promise<TaskflowHost> },
 ) {
-  const action = input.action ?? "plan";
+  const action = input.action ?? "start";
   if (action === "plan") {
     const { call: _legacyCall, ...plan } = await planLaunch(input, opts);
     return { action: "plan" as const, ...plan };
