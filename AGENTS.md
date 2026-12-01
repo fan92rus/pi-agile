@@ -82,3 +82,25 @@ bd close <id>         # Complete work
 - NEVER say "ready to push when you are" - YOU must push
 - If push fails, resolve and retry until it succeeds
 <!-- END BEADS INTEGRATION -->
+
+## Release and the two repositories
+
+This project ships with a **Taskflow fork** (`D:\Documents\Repositories\taskflow`). pi-agile imports
+`pi-taskflow/host` from its own `node_modules`, which is filled from committed tarballs in
+`vendor/`. Details: `docs/WORKSPACE.md` (who owns which copy) and `docs/RELEASE.md` (the protocol).
+
+```powershell
+.\release.ps1              # check only: tree, static, tests, copies, package, live RPC, integrity
+.\release.ps1 -Sync        # repair the live Pi install + skill copy + managed assets, then re-check
+npm run vendor             # re-pack the fork into vendor/ (REQUIRED after any fork change)
+```
+
+Rules that keep the machine honest:
+
+- **Change the fork → rebuild → `npm run vendor` → `npm install`.** A stale `vendor/` is a red gate.
+- **Never hand-edit derived copies** (`~/.pi/agent/git/...`, `~/.agents/skills/agile-solve`,
+  `.pi/taskflows/tf`). Fix the source, then `-Sync`.
+- **Never add `npm:pi-taskflow` back** to Pi's `settings.json`: the registry `1.0.0` has no
+  `launch()`, and a second taskflow package makes Pi reject one of two at random.
+- **Push the fork to `fork`**, never to `origin` (that is upstream `heggria/taskflow`).
+- Commit `vendor/*.tgz` (~1.1 MB): a fresh clone must install without the fork being present.
