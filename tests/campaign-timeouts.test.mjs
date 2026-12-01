@@ -90,8 +90,12 @@ test('script phases stay inside the engine cap and gates holds the suite lock', 
   const gatesSource = fs.readFileSync(gatesScript, 'utf8');
   assert.match(gatesSource, /withLock\(suiteLock, runSuite/, 'gates must run the full suite behind the suite lock');
   assert.match(gatesSource, /TF_MVP_TEST_LOCK/, 'the suite lock path must be overridable for tests');
+  // A suite may contain a test that launches a campaign whose leaf runs gates again; that nested
+  // run must recognise its ancestor's lock instead of waiting 30 minutes for it (ic2, 2026-12-01).
+  assert.match(gatesSource, /ownerEnv: SUITE_LOCK_OWNER_ENV/, 'gates must publish its lock token for nested runs');
   const mergeSource = fs.readFileSync(path.join(mvp, 'scripts', 'merge.mjs'), 'utf8');
   assert.match(mergeSource, /withLock\(suiteLock/, 'the merge suite run must share the same lock');
+  assert.match(mergeSource, /ownerEnv: 'TF_MVP_TEST_LOCK_OWNER'/, 'the merge suite run must recognise a nested run too');
 });
 
 test('two concurrent full suites serialize behind the machine-wide suite lock', async () => {

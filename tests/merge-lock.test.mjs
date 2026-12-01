@@ -126,3 +126,40 @@ test('concurrent stale eviction lets one waiter acquire at a time', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a nested run inside the holder does not wait for the lock its ancestor holds', async () => {
+  // Real failure (ic2 campaign, 2026-12-01): the gates phase holds the machine-wide suite lock,
+  // the suite contains a test that launches a campaign, and that campaign's leaf runs gates again.
+  // The nested gates then waited for the lock its own ancestor held — the full 30-minute budget —
+  // and the campaign stalled with four "no output" leaf deaths. The holder now publishes its
+  // token; a descendant carrying the same token proceeds instead of queueing behind itself.
+  const dir = tempDir();
+  const lock = path.join(dir, 'suite.lock');
+  const env = 'TF_MVP_TEST_LOCK_OWNER';
+  let nestedRan = false;
+  await withLock(lock, async () => {
+    assert.ok(process.env[env], 'the holder publishes its token before running');
+    await withLock(lock, async () => { nestedRan = true; }, { ownerEnv: env, waitMs: 200 });
+  }, { ownerEnv: env });
+  assert.equal(nestedRan, true, 'the nested run must not deadlock on its ancestor');
+  assert.equal(process.env[env], undefined, 'the token is cleared when the lock is released');
+  assert.equal(fs.existsSync(lock), false, 'the lock is released');
+});
+
+test('a stranger carrying a different token still waits (re-entrancy is not a bypass)', async () => {
+  const dir = tempDir();
+  const lock = path.join(dir, 'suite.lock');
+  const env = 'TF_MVP_TEST_LOCK_OWNER';
+  const previous = process.env[env];
+  try {
+    await assert.rejects(
+      withLock(lock, async () => {
+        process.env[env] = 'not-the-holder-token';
+        await withLock(lock, async () => {}, { ownerEnv: env, waitMs: 300 });
+      }, { ownerEnv: env }),
+      /timed out waiting for merge lock/,
+    );
+  } finally {
+    if (previous === undefined) delete process.env[env]; else process.env[env] = previous;
+  }
+});

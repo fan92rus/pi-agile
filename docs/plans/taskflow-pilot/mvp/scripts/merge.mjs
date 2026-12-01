@@ -69,7 +69,7 @@ try {
   // compete with a leaf's gate run for the same CPU/memory.
   const suiteLock = process.env.TF_MVP_TEST_LOCK || join(os.tmpdir(), 'pi-agile-test-suite.lock');
   const suiteWaitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 1800000);
-  await withLock(suiteLock, () => test(command, worktree), { waitMs: suiteWaitMs });
+  await withLock(suiteLock, () => test(command, worktree), { waitMs: suiteWaitMs, ownerEnv: 'TF_MVP_TEST_LOCK_OWNER' });
   const merged = runAllow(['merge', '--no-edit', '--no-ff', branch], repo);
   if (merged.status !== 0) {
     const conflicts = runAllow(['diff', '--name-only', '--diff-filter=U'], repo).stdout.split(/\r?\n/).filter(Boolean);

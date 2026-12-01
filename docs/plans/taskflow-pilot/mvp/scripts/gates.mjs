@@ -41,7 +41,10 @@ if (mode === 'full') {
   // turn a green leaf red for no reason. One suite at a time, machine-wide.
   const suiteLock = process.env.TF_MVP_TEST_LOCK || path.join(os.tmpdir(), 'pi-agile-test-suite.lock');
   const waitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 1800000);
+  // A suite can contain a test that launches a campaign whose leaf runs gates again: that nested
+  // run must recognise the lock its ancestor holds instead of waiting for it (ic2, 2026-12-01).
+  const SUITE_LOCK_OWNER_ENV = 'TF_MVP_TEST_LOCK_OWNER';
   if (fs.existsSync(suiteLock)) console.log(`GATES: another full suite holds ${suiteLock}; waiting up to ${Math.round(waitMs / 1000)}s`);
-  await withLock(suiteLock, runSuite, { waitMs });
+  await withLock(suiteLock, runSuite, { waitMs, ownerEnv: SUITE_LOCK_OWNER_ENV });
 }
 console.log('GATES OK');

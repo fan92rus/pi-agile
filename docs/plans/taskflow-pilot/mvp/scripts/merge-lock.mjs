@@ -48,6 +48,25 @@ function ownerAlive(dir) {
   }
 }
 
+/**
+ * Re-entrancy guard. A lock holder can start a nested run that asks for the same lock: the ic2
+ * campaign's `gates` phase holds the suite lock, and inside that suite a test launches a campaign
+ * whose leaf runs `gates` again (2026-12-01 — it waited the full 30-minute budget and stalled the
+ * campaign). The holder publishes its token in the env var named by `ownerEnv`; a descendant that
+ * sees the same token in the current owner file is already inside the critical section and must
+ * proceed instead of waiting for itself.
+ */
+function inheritedOwner(dir, ownerEnv) {
+  const token = ownerEnv ? process.env[ownerEnv] : '';
+  if (!token) return '';
+  try {
+    const owner = JSON.parse(fs.readFileSync(path.join(dir, OWNER_FILE), 'utf8'));
+    return owner?.token === token ? token : '';
+  } catch {
+    return '';
+  }
+}
+
 export function releaseLock(lockPath, token) {
   const dir = path.resolve(String(lockPath));
   try {
@@ -70,6 +89,8 @@ export async function withLock(lockPath, fn, options = {}) {
   if (!lockPath) return fn();
   const dir = path.resolve(String(lockPath));
   const waitMs = options.waitMs ?? WAIT_MS;
+  const ownerEnv = options.ownerEnv;
+  if (inheritedOwner(dir, ownerEnv)) return fn();
   const staleMs = options.staleMs ?? STALE_MS;
   const graceMs = options.graceMs ?? GRACE_MS;
   fs.mkdirSync(path.dirname(dir), { recursive: true });
@@ -80,6 +101,9 @@ export async function withLock(lockPath, fn, options = {}) {
       fs.mkdirSync(dir);
       token = randomUUID();
       fs.writeFileSync(path.join(dir, OWNER_FILE), `${JSON.stringify({ pid: process.pid, createdAt: Date.now(), token })}\n`, 'utf8');
+      // Publish the token before running fn, so children spawned inside the critical
+      // section inherit it and their nested runs recognise the lock as their own.
+      if (ownerEnv) process.env[ownerEnv] = token;
       break;
     } catch (error) {
       if (error?.code !== 'EEXIST') throw error;
@@ -114,6 +138,7 @@ export async function withLock(lockPath, fn, options = {}) {
     if (released) return;
     released = true;
     releaseLock(dir, token);
+    if (ownerEnv && process.env[ownerEnv] === token) delete process.env[ownerEnv];
   };
   // Scripts in this pilot call process.exit directly; an exit handler is the
   // only way to release the lock on both success and failure paths.
