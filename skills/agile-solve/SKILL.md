@@ -30,8 +30,14 @@ when_not_to_use: >-
    генераторы, не ищи saved-flow JSON и не вызывай `taskflow run` по имени.
 3. Сохрани `runId`, проверь `leafIds` и `notes`; используй
    `agile_status({ runId })` для прогресса и `agile_taskflow` с `runId` для
-   `wait` (при необходимости с `timeoutMs`) или `stop`. Если worker запрашивает
-   `contact_supervisor`, ответь из запускающей сессии — worker продолжит тот же ход.
+   `stop` (аварийно) или `attach`. НЕ ЗАПУСКАЙ `agile_taskflow action="wait"` для
+   detached-кампаний: пока сессия висит в wait-вызове, `contact_supervisor` asks
+   воркеров не доставляются (idle-wake отложен) и воркеров убивает idle-watchdog
+   через 240s — прецедент tf-host-launch-mx3i5sg3-951e92. Правильный контракт:
+   `start` → вернуть управление; терминальное событие кампании разбудит сессию
+   само (sendUserMessage wakeup), а asks воркеров придут через intercom idle-wake.
+   Если worker запрашивает `contact_supervisor`, ответь из запускающей сессии —
+   worker продолжит тот же ход.
 4. Проверь `.pi/taskflows/results/campaign-<name>.json`: нужен `status: "merged"`,
    у каждого листа `merged: true`, `bdClosed: true`, пустой `blockers` и нет
    `needsAttention`. `completed` в `.pi/taskflows/runs/<name>/` показывает
