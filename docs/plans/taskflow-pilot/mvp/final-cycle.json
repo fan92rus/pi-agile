@@ -77,7 +77,7 @@
       "tools": ["read", "grep", "find", "ls", "edit", "write", "bash"],
       "session": { "id": "{args.sessionId}", "cleanup": "keep" },
       "dependsOn": ["cycle-aggregate"],
-      "task": "Continue the SAME worker session. Cycle {args.cycle}. Status: {steps.cycle-aggregate.output}. Read {args.blockersFile}. If blockers exist, fix ONLY those blockers in at most 8 turns. If no blockers, verify nothing changed and return {\"summary\":\"no changes required\",\"filesChanged\":[],\"decisions\":[]}. HARD RULES: never call bd, never commit/push, never edit .beads/ or .taskflow-mvp/ except writing .taskflow-mvp/worker.json. If you changed files, run `{args.testCommand}` locally with bash and fix every failure. If blocked by a decision, call contact_supervisor with reason need_decision. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
+      "task": "Continue the SAME worker session. Cycle {args.cycle}. Status: {steps.cycle-aggregate.output}. Read {args.blockersFile}. If blockers exist, fix ONLY those blockers in at most 8 turns. If no blockers, verify nothing changed and return {\"summary\":\"no changes required\",\"filesChanged\":[],\"decisions\":[]}. HARD RULES: never call bd, never commit/push, never edit .beads/ or .taskflow-mvp/ except writing .taskflow-mvp/worker.json. If you changed files, run `{args.testCommand}` locally with bash and fix every failure. OUTPUT-SIZE HARD RULE: no bare `tsc --noEmit` or other megabyte-output commands from bash; redirect verbose output to a file and read only a tail. If blocked by a decision, call contact_supervisor with reason need_decision. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
     },
     {
       "id": "recheck",
