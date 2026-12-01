@@ -127,6 +127,18 @@ test('builds trusted inline leaf and repair defs from plugin assets without writ
   assert.doesNotMatch(argDefaults, /D:\/Documents\/Repositories\/pi-agile|D:\/tmp\/tf-leaf-mvp-/);
 });
 
+test('bdBin opt-in reaches every leaf def args and stays off by default', async (t) => {
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-bdbin-campaign-'));
+  t.after(() => fs.rm(repo, { recursive: true, force: true }));
+  const rows = [row('T-a'), row('T-b')];
+  const off = await fixture(rows, {}, repo).build({ tasks: ['T-a', 'T-b'] });
+  for (const leaf of leaves(off.def)) assert.equal(leaf.def.args.bdBin.default, 'bd');
+  const bdBin = 'C:/tools/bd.exe --db D:/x/.beads/x.db';
+  const on = await fixture(rows, {}, repo).build({ tasks: ['T-a', 'T-b'], bdBin });
+  const leafArgs = leaves(on.def).map((leaf) => leaf.def.args.bdBin.default);
+  assert.deepEqual(leafArgs, [bdBin, bdBin]);
+});
+
 test('runtime packet phase materializes the snapshotted criteria only when executed', async (t) => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-campaign-packet-'));
   t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));

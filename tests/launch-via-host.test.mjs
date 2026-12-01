@@ -66,12 +66,22 @@ test("start launches a detached in-memory campaign and its runId is usable by th
     assert.equal(phase.defTrusted, true);
     assert.ok(phase.def.phases.length);
   }
+  assert.equal(a.def.args.bdBin.default, "bd", "bdBin defaults to plain bd without an override");
   assert.deepEqual(b.dependsOn, ["leaf-A"]);
   assert.deepEqual(result.leafIds, ["A", "B"]);
   assert.equal(result.runId, state.runId);
   assert.deepEqual(JSON.parse(JSON.stringify(result)).state, state);
   const manage = taskflowLaunchTool({}, { cwd: result.cwd, ui: opts.ui }, () => host);
   assert.deepEqual(await manage({ action: "status", runId: result.runId }), { ok: true, result: state });
+});
+
+test("start forwards bdBin to every leaf def for repos without their own beads database", async () => {
+  const { launches, opts } = fixture();
+  const bdBin = "C:/tools/bd.exe --db D:/x/.beads/x.db";
+  await runLaunch({ ...base, action: "start", bdBin }, opts);
+  const [a, b] = launches[0].define.phases;
+  assert.equal(a.def.args.bdBin.default, bdBin);
+  assert.equal(b.def.args.bdBin.default, bdBin);
 });
 
 test("start with no leaves returns an actionable error before looking up the host", async () => {
