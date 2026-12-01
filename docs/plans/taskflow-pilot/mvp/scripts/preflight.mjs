@@ -1,10 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+export function checkFilesHint(filesValue, hintValue) {
+  if (hintValue === undefined) return { added: [], removed: [], skipped: true, message: 'PREFLIGHT: drift check skipped (TF_MVP_FILES_HINT not set)' };
+  const normalize = (entry) => String(entry).trim().replaceAll('\\', '/');
+  const bdFiles = (Array.isArray(filesValue) ? filesValue : String(filesValue || '').split(/[;,\n]/)).map(normalize).filter(Boolean);
+  const hints = String(hintValue).split(',').map(normalize).filter(Boolean);
+  const inHint = (file) => hints.some((hint) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`));
+  const added = bdFiles.filter((file) => !inHint(file));
+  const removed = hints.filter((hint) => !bdFiles.some((file) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`)));
+  return { added, removed, skipped: false };
+}
 
 const fail = (message) => { console.error(message); process.exit(1); };
 const bdCmd = (process.env.TF_MVP_BD_BIN || 'bd').match(/\S+/g) || ['bd'];
 const { TF_MVP_REPO: repo, TF_MVP_WORKTREE_CWD: worktree, TF_MVP_BRANCH: branch, TF_MVP_TASK_ID: taskId, TF_MVP_ACCEPTANCE_FILE: acceptance, TF_MVP_CRITERIA_FILE: criteria } = process.env;
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+
+function main() {
 if (![repo, worktree, branch, taskId, acceptance, criteria].every(Boolean)) fail('Missing required TF_MVP_* environment variable');
 const run = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
 const clean = run(repo, ['status', '--porcelain']);
@@ -13,6 +28,13 @@ for (const [label, file] of [['taskId', taskId], ['acceptanceFile', acceptance],
   if (label === 'taskId') {
     const result = spawnSync(bdCmd[0], [...bdCmd.slice(1), 'show', file, '--json'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
     if (result.error || result.status !== 0) fail(`Task does not exist: ${file}`);
+    let task;
+    try { task = JSON.parse(result.stdout); } catch { fail('Could not parse bd task JSON'); }
+    const filesValue = task.Files ?? task.files ?? task.issue?.Files ?? task.issue?.files ?? '';
+    const drift = checkFilesHint(filesValue, process.env.TF_MVP_FILES_HINT);
+    if (drift.skipped) console.log(drift.message);
+    if (drift.added.length) fail(`filesHint drift: bd added ${drift.added.join(', ')}; regenerate the campaign`);
+    if (drift.removed.length) console.warn(`filesHint drift: bd removed ${drift.removed.join(', ')}; continuing with narrower scope`);
   } else if (!fs.existsSync(file)) fail(`${label} does not exist: ${file}`);
 }
 const resolvedRepo = run(repo, ['rev-parse', '--show-toplevel']);
@@ -63,3 +85,4 @@ const metadata = path.join(worktree, '.taskflow-mvp');
 fs.mkdirSync(metadata, { recursive: true });
 fs.writeFileSync(path.join(metadata, 'base-sha.txt'), `${sha.stdout.trim()}\n`, 'utf8');
 console.log('PREFLIGHT OK');
+}
