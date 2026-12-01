@@ -13,13 +13,13 @@
 // reason to throw away completed work.
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import process from 'node:process';
-import { withLock } from '../../mvp/scripts/merge-lock.mjs';
-import { parseCommand } from '../../mvp/scripts/lib/test-command.mjs';
-import { suiteEnv } from '../../mvp/scripts/lib/suite-env.mjs';
+import { withLock } from '../mvp/scripts/merge-lock.mjs';
+import { parseCommand } from '../mvp/scripts/lib/test-command.mjs';
+import { suiteEnv } from '../mvp/scripts/lib/suite-env.mjs';
 
 const repo = process.argv[2] || process.cwd();
 const command = process.env.TF_MVP_INTEGRATION_COMMAND || 'npm run test:integration';
