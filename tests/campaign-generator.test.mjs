@@ -31,13 +31,17 @@ test('deduplicates explicit tasks and wires the report to the unique inline leaf
   const { build, repo } = fixture(t);
   const { def, leafIds } = await build({ tasks: ['T-A', 'T-A'] });
   assert.deepEqual(leafIds, ['T-A']);
-  const [leaf, report] = def.phases;
+  const [leaf, integration, report] = def.phases;
   assert.equal(leaf.type, 'flow');
   assert.equal(leaf.defTrusted, true);
   assert.equal(leaf.use, undefined);
   assert.equal(leaf.def.args.taskId.default, 'T-A');
+  // Integration runs after the leaves merged and before the report, which surfaces its outcome.
+  assert.equal(integration.id, 'campaign-integration');
+  assert.deepEqual(integration.dependsOn, [leaf.id]);
+  assert.ok(integration.run.some((part) => String(part).endsWith('campaign/integration.mjs')));
   assert.equal(report.id, 'campaign-report');
-  assert.deepEqual(report.dependsOn, [leaf.id]);
+  assert.deepEqual(report.dependsOn, [leaf.id, integration.id]);
   assert.deepEqual(report.run.slice(3, 5), ['T-A', def.name]);
   assert.deepEqual(fs.readdirSync(repo), []);
 });

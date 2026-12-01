@@ -106,7 +106,7 @@ test('builds trusted inline leaf and repair defs from plugin assets without writ
         assert.equal(phase.use, undefined);
         assert.equal(typeof phase.def, 'object');
         inspect(phase.def);
-      } else if (phase.type === 'script' && !['campaign-report', 'prepare-packet'].includes(phase.id)) {
+      } else if (phase.type === 'script' && !['campaign-report', 'campaign-integration', 'prepare-packet'].includes(phase.id)) {
         assert.equal(path.normalize(phase.run[1]), runner);
         assert.ok(path.isAbsolute(phase.cwd));
       }
@@ -115,7 +115,10 @@ test('builds trusted inline leaf and repair defs from plugin assets without writ
   inspect(def);
   const reportPhase = def.phases.find((phase) => phase.id === 'campaign-report');
   assert.equal(path.normalize(reportPhase.run[1]), report);
-  assert.deepEqual(reportPhase.dependsOn, [a.id, b.id]);
+  const integrationPhase = def.phases.find((phase) => phase.id === 'campaign-integration');
+  assert.ok(integrationPhase, 'integration is its own phase, not a side effect of the report');
+  assert.deepEqual(integrationPhase.dependsOn, [a.id, b.id]);
+  assert.deepEqual(reportPhase.dependsOn, [a.id, b.id, integrationPhase.id]);
   const finalCycles = a.def.phases.find((phase) => phase.id === 'final-cycles');
   assert.equal(finalCycles.def.phases[0].repeat.max, 3);
   // No hardcoded repo roots in ARGUMENT DEFAULTS (script paths legitimately derive

@@ -129,6 +129,14 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
     }, model, reviewerModel);
     return { id: phaseId(leaf.id), type: "flow", def, defTrusted: true, output: "json", dependsOn: blockers.get(leaf.id)!.map(phaseId) };
   });
+  // Integration runs once, after every leaf merged: the RPC/live-campaign tests spawn real pi
+  // processes and die inside leaf gates (measured 2026-12-01), so they belong to the finished
+  // result, not to every leaf. The phase never fails the campaign; the report surfaces it.
+  phases.push({
+    id: "campaign-integration", type: "script", cwd: repo, final: true, timeout: 1_500_000,
+    run: ["node", slash(path.join(pilotDir, "campaign", "integration.mjs")), repo],
+    dependsOn: phases.map((phase) => phase.id),
+  });
   phases.push({
     id: "campaign-report", type: "script", cwd: repo, final: true, timeout: 60000,
     run: ["node", slash(path.join(pilotDir, "campaign", "report.mjs")), repo, leafIds.join(","), name, repo],

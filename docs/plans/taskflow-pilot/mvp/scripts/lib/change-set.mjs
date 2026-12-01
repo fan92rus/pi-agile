@@ -1,0 +1,60 @@
+// Which changed files may a leaf carry?
+//
+// gates.mjs (before review) and merge.mjs (before commit) both answer this question, and they used
+// to answer it with two hand-written loops that drifted: gates ignored `.beads/` after the planner
+// ran `bd`, merge did not, so the same leaf could pass the gate and die at the merge. One pure
+// function now answers for both, and property tests state the rule instead of examples.
+//
+// The rule:
+//   * `.beads/`      — pipeline side effect (bd re-exports issues.jsonl on every invocation): ignore
+//   * `.taskflow-mvp/` — the leaf's own bookkeeping: never part of a change set
+//   * anything else  — must be inside the leaf's Files hint
+
+export const PIPELINE_IGNORED = ['.beads/'];
+export const PIPELINE_FORBIDDEN = ['.taskflow-mvp/'];
+
+export function normalizePath(file) {
+  return String(file).replaceAll('\\', '/').replace(/^\.\//, '');
+}
+
+export function inScope(file, hints) {
+  const target = normalizePath(file);
+  return hints.some((hint) => {
+    const clean = normalizePath(hint).replace(/\/$/, '');
+    if (!clean) return false;
+    return target === clean || target.startsWith(`${clean}/`);
+  });
+}
+
+/**
+ * @param {{changed: string[], hints: string[], ignored?: string[], forbidden?: string[]}} input
+ * @returns {{scoped: string[], ignored: string[], forbidden: string[], outOfScope: string[]}}
+ *   Every input path appears in exactly one bucket.
+ */
+export function classifyChanges({ changed, hints, ignored = PIPELINE_IGNORED, forbidden = PIPELINE_FORBIDDEN }) {
+  const buckets = { scoped: [], ignored: [], forbidden: [], outOfScope: [] };
+  const seen = new Set();
+  const cleanHints = (hints || []).map(normalizePath).filter(Boolean);
+  for (const raw of changed || []) {
+    const file = normalizePath(raw);
+    if (!file || seen.has(file)) continue;
+    seen.add(file);
+    if (ignored.some((prefix) => file === prefix || file.startsWith(prefix))) {
+      buckets.ignored.push(file);
+    } else if (forbidden.some((prefix) => file === prefix || file.startsWith(prefix))) {
+      buckets.forbidden.push(file);
+    } else if (cleanHints.length && inScope(file, cleanHints)) {
+      buckets.scoped.push(file);
+    } else {
+      buckets.outOfScope.push(file);
+    }
+  }
+  return buckets;
+}
+
+/** A single message for both scripts, so a leaf sees the same words at gate time and merge time. */
+export function describeChangeSetProblem(buckets) {
+  if (buckets.forbidden.length) return `forbidden changed file: ${buckets.forbidden.join(', ')}`;
+  if (buckets.outOfScope.length) return `file outside filesHint: ${buckets.outOfScope.join(', ')}`;
+  return null;
+}

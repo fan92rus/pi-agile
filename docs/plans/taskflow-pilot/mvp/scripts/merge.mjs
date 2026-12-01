@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { hasConflictMarkers, resolveUnionConflicts } from './merge-resolution.mjs';
 import { withLock } from './merge-lock.mjs';
+import { classifyChanges, describeChangeSetProblem } from './lib/change-set.mjs';
+import { parseCommand } from './lib/test-command.mjs';
+import { suiteEnv } from './lib/suite-env.mjs';
 
 function run(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
@@ -18,15 +21,23 @@ function runAllow(args, cwd) {
   return r;
 }
 function test(command, cwd) {
-  const parts = command.match(/(?:"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*'|\S+)/g) || [];
-  const args = parts.slice(1).map(part => part.replace(/^(?:"([\\s\\S]*)"|'([\\s\\S]*)')$/, '$1$2'));
-  if (!parts.length) throw new Error('testCommand is empty');
-  const executable = parts[0].replace(/^(?:"([\\s\\S]*)"|'([\\s\\S]*)')$/, '$1$2');
-  const spawnExecutable = process.platform === 'win32' && executable === 'npm' ? 'npm.cmd' : executable;
-  const useShell = process.platform === 'win32' && spawnExecutable.endsWith('.cmd');
-  const r = spawnSync(spawnExecutable, args, { cwd, encoding: 'utf8', shell: useShell, windowsHide: true });
+  const { executable, args, useShell } = parseCommand(command);
+  // Same environment rule as gates (lib/suite-env.mjs): the suite sees an operator's environment.
+  const env = suiteEnv(process.env);
+  const r = spawnSync(executable, args, { cwd, encoding: 'utf8', shell: useShell, windowsHide: true, env });
+  // A merge-gate failure used to leave no trace: the worktree was removed and the only evidence
+  // was "testCommand failed (1)" plus the first lines of the log. Keep the whole thing.
+  const log = `${r.stdout || ''}${r.stderr || ''}`;
+  try {
+    mkdirSync(join(cwd, '.taskflow-mvp'), { recursive: true });
+    writeFileSync(join(cwd, '.taskflow-mvp', 'merge-test.log'), log, 'utf8');
+  } catch { /* diagnostics must never mask the real failure */ }
   if (r.error) throw r.error;
-  if (r.status !== 0) throw new Error(`testCommand failed (${r.status}): ${(r.stderr || r.stdout || '').trim()}`);
+  if (r.status !== 0) {
+    const failed = log.split(/\r?\n/).filter(line => /^not ok /.test(line)).slice(0, 10);
+    const detail = failed.length ? `\nfailing tests:\n${failed.join('\n')}` : '';
+    throw new Error(`testCommand failed (${r.status})${detail}\nlog: .taskflow-mvp/merge-test.log`);
+  }
 }
 try {
   const repo = process.env.TF_MVP_REPO;
@@ -45,12 +56,15 @@ try {
   const untracked = run(['ls-files', '--others', '--exclude-standard', '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
   const hints = (process.env.TF_MVP_FILES_HINT || '').split(',').map((file) => file.trim().replaceAll('\\', '/')).filter(Boolean);
   if (!hints.length) throw new Error('TF_MVP_FILES_HINT is empty');
-  const inScope = (file) => hints.some((hint) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`));
-  const outside = tracked.filter((file) => !inScope(file));
-  if (outside.length) throw new Error(`tracked files outside filesHint: ${outside.join(', ')}`);
-  const changed = [...new Set([...tracked, ...untracked.filter(inScope)])];
-  const forbidden = changed.filter(file => file.startsWith('.beads/') || file.startsWith('.taskflow-mvp/'));
-  if (forbidden.length) throw new Error(`forbidden files in merge commit: ${forbidden.join(', ')}`);
+  // Same rule the gate enforced before review (lib/change-set.mjs), so a leaf cannot pass the gate
+  // and then die at the merge over the same file set.
+  const trackedSet = classifyChanges({ changed: tracked, hints });
+  const trackedProblem = describeChangeSetProblem(trackedSet);
+  if (trackedProblem) throw new Error(`tracked ${trackedProblem}`);
+  const untrackedSet = classifyChanges({ changed: untracked, hints });
+  // Untracked leaf bookkeeping (`.taskflow-mvp/*`) is normal — it is simply never added. Only what
+  // the merge would actually commit has to obey the rule.
+  const changed = [...new Set([...trackedSet.scoped, ...untrackedSet.scoped])];
   if (changed.length) {
     run(['add', '--', ...changed], worktree);
     run(['commit', '-m', `taskflow MVP: ${process.env.TF_MVP_TASK_ID || 'leaf'}`], worktree);

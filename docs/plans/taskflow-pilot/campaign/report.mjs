@@ -88,7 +88,12 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
       tokens: leafTokens,
     });
   }
-  const summary = { status: failed ? 'failed' : 'merged', tasks: rows, tokens };
+  // Integration ran after every leaf merged (see campaign/integration.mjs): it never fails the
+  // campaign, but a green summary over a red integration suite would be a lie by omission.
+  const integrationFile = path.join(resultsDir, 'campaign-integration.json');
+  let integration = null;
+  try { integration = JSON.parse(fs.readFileSync(integrationFile, 'utf8')); } catch { integration = null; }
+  const summary = { status: failed ? 'failed' : 'merged', tasks: rows, tokens, integration };
   const output = JSON.stringify(summary, null, 2);
   if (campaignName) {
     fs.mkdirSync(resultsDir, { recursive: true });

@@ -1,0 +1,27 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "_comment": [
+    "Mutation testing for the pipeline's pure logic (docs/plans/taskflow-pilot/mvp/scripts/lib).",
+    "These modules carry the rules that already failed in production once: which files a leaf may",
+    "change, how a test command is split, what environment the suite sees, and the cycle JSON",
+    "contract. Property tests state the rule; mutation testing proves the properties can actually",
+    "fail. The command runner reuses the PBT suite, so a surviving mutant means a property is",
+    "vacuous rather than that the code is safe."
+  ],
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "node --test tests/mvp-lib.pbt.test.mjs"
+  },
+  "mutate": [
+    "docs/plans/taskflow-pilot/mvp/scripts/lib/*.mjs"
+  ],
+  "thresholds": {
+    "high": 95,
+    "low": 85,
+    "break": 80
+  },
+  "timeoutMS": 120000,
+  "concurrency": 2,
+  "reporters": ["clear-text", "progress"],
+  "ignorePatterns": [".pi", "node_modules", "vendor", "dist"]
+}

@@ -1,0 +1,232 @@
+// Property-based tests for the pipeline's pure logic.
+//
+// Each of these modules replaced a copy of a rule that had already drifted between scripts (gates vs
+// merge vs integration) or crashed a leaf in production. Examples would pin today's bug; properties
+// pin the rule: a change set is a partition, a parsed command never loses a token, the suite env
+// never leaks a leaf's variables, and the cycle contract is total — it either explains a rejection or
+// returns a value the next phase can read.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fc from 'fast-check';
+import {
+  classifyChanges, describeChangeSetProblem, inScope, normalizePath, PIPELINE_FORBIDDEN, PIPELINE_IGNORED,
+} from '../docs/plans/taskflow-pilot/mvp/scripts/lib/change-set.mjs';
+import { parseCommand } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/test-command.mjs';
+import { suiteEnv, strippedKeys, LOCK_KEYS, LEAF_PREFIXES } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/suite-env.mjs';
+import { normalizeAggregate, normalizeFix } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/cycle-contract.mjs';
+
+const RUNS = 300;
+const segment = fc.stringMatching(/^[A-Za-z0-9._-]{1,12}$/);
+const relativePath = fc.array(segment, { minLength: 1, maxLength: 4 }).map((parts) => parts.join('/'));
+const hint = fc.oneof(relativePath, relativePath.map((path) => `${path}/`));
+
+test('a change set is a partition: every path lands in exactly one bucket', () => {
+  fc.assert(fc.property(
+    fc.array(fc.oneof(relativePath, fc.constantFrom('.beads/issues.jsonl', '.taskflow-mvp/gates.log')), { maxLength: 20 }),
+    fc.array(hint, { maxLength: 4 }),
+    (changed, hints) => {
+      const buckets = classifyChanges({ changed, hints });
+      const all = [...buckets.scoped, ...buckets.ignored, ...buckets.forbidden, ...buckets.outOfScope];
+      const normalized = [...new Set(changed.map(normalizePath).filter(Boolean))];
+      assert.deepEqual([...all].sort(), normalized.sort(), 'partition must cover every unique input exactly once');
+    },
+  ), { numRuns: RUNS });
+});
+
+test('scoped files are always inside the hint, and the verdict matches the buckets', () => {
+  fc.assert(fc.property(
+    fc.array(relativePath, { maxLength: 12 }),
+    fc.array(hint, { maxLength: 4 }),
+    (changed, hints) => {
+      const buckets = classifyChanges({ changed, hints });
+      for (const file of buckets.scoped) {
+        assert.ok(inScope(file, hints), `${file} is scoped but not inside any hint`);
+      }
+      const problem = describeChangeSetProblem(buckets);
+      const clean = buckets.forbidden.length === 0 && buckets.outOfScope.length === 0;
+      assert.equal(problem === null, clean, 'a clean change set must have no problem message');
+    },
+  ), { numRuns: RUNS });
+});
+
+test('pipeline metadata is bucketed by role, whatever the hint says', () => {
+  fc.assert(fc.property(
+    fc.constantFrom(...PIPELINE_IGNORED),
+    fc.constantFrom(...PIPELINE_FORBIDDEN),
+    fc.array(hint, { maxLength: 3 }),
+    (ignoredPrefix, forbiddenPrefix, hints) => {
+      const buckets = classifyChanges({
+        changed: [`${ignoredPrefix}issues.jsonl`, `${forbiddenPrefix}gates.log`, 'src/a.mjs'],
+        hints: [...hints, 'src/a.mjs', ignoredPrefix, forbiddenPrefix],
+      });
+      assert.deepEqual(buckets.ignored, [`${ignoredPrefix}issues.jsonl`], 'bd side effect is ignored, never fatal');
+      assert.deepEqual(buckets.forbidden, [`${forbiddenPrefix}gates.log`], 'leaf bookkeeping never becomes a change');
+      assert.deepEqual(buckets.scoped, ['src/a.mjs']);
+      assert.deepEqual(buckets.outOfScope, []);
+      assert.match(describeChangeSetProblem(buckets) ?? '', /forbidden changed file/);
+    },
+  ), { numRuns: RUNS });
+});
+
+test('a parsed command round-trips tokens and never drops one', () => {
+  const token = fc.stringMatching(/^[A-Za-z0-9:._/=-]{1,10}$/);
+  fc.assert(fc.property(fc.array(token, { minLength: 1, maxLength: 6 }), (tokens) => {
+    const parsed = parseCommand(tokens.join(' '));
+    assert.deepEqual(parsed.args, tokens.slice(1));
+    assert.equal(parsed.args.length + 1, tokens.length);
+  }), { numRuns: RUNS });
+});
+
+test('quoting is preserved and broken quoting is reported, not swallowed', () => {
+  fc.assert(fc.property(fc.string({ maxLength: 20 }), (raw) => {
+    const inner = raw.replaceAll('"', '');
+    const parsed = parseCommand(`node "a b${inner}" x`);
+    assert.equal(parsed.args.length, 2);
+    assert.equal(parsed.args[0], `a b${inner}`, 'a quoted token keeps its characters verbatim');
+  }), { numRuns: RUNS });
+  // Windows paths are why backslash is not an escape character.
+  assert.deepEqual(parseCommand('node "C:\\a b\\test.mjs"').args, ['C:\\a b\\test.mjs']);
+  for (const broken of ['node "unclosed', "node 'unclosed", '   ', '']) {
+    assert.throws(() => parseCommand(broken), /quote|empty/, `"${broken}" must be rejected with a reason`);
+  }
+});
+
+test('the suite never inherits a leaf variable, and everything else survives unchanged', () => {
+  const key = fc.stringMatching(/^[A-Z_]{1,8}$/);
+  fc.assert(fc.property(
+    fc.dictionary(key, fc.string({ maxLength: 8 }), { maxKeys: 12 }),
+    (generated) => {
+      const env = { ...generated };
+      const before = Object.entries(env).sort();
+      const cleaned = suiteEnv(env);
+      for (const [name, value] of Object.entries(env)) {
+        if (LOCK_KEYS.test(name)) {
+          assert.equal(cleaned[name], value, 'the lock handshake must survive');
+        } else if (LEAF_PREFIXES.test(name)) {
+          assert.equal(name in cleaned, false, `${name} leaked into the suite`);
+        } else {
+          assert.equal(cleaned[name], value, `${name} must pass through untouched`);
+        }
+      }
+      assert.deepEqual(strippedKeys(env).sort(), Object.keys(env).filter((name) => !LOCK_KEYS.test(name) && LEAF_PREFIXES.test(name)).sort());
+      assert.deepEqual(Object.entries(env).sort(), before, 'input must not be mutated');
+    },
+  ), { numRuns: RUNS });
+});
+
+test('the cycle contract is total: an accepted aggregate is usable, anything else explains itself', () => {
+  fc.assert(fc.property(fc.json({ maxDepth: 3 }), (text) => {
+    let value;
+    try { value = JSON.parse(text); } catch { value = text; }
+    let result;
+    try {
+      result = normalizeAggregate(value);
+    } catch (error) {
+      assert.ok(error instanceof Error);
+      assert.ok(error.message.length > 0, 'a rejection must say what is wrong');
+      return;
+    }
+    assert.ok(Number.isInteger(result.cycle) && result.cycle >= 1);
+    assert.equal(typeof result.done, 'boolean');
+    assert.ok(Array.isArray(result.blockers));
+    assert.ok(result.blockers.every((entry) => typeof entry === 'string'));
+  }), { numRuns: RUNS });
+});
+
+test('a missing fix report is legal; a malformed one is not', () => {
+  fc.assert(fc.property(fc.json({ maxDepth: 2 }), (text) => {
+    let value;
+    try { value = JSON.parse(text); } catch { value = text; }
+    let result;
+    try {
+      result = normalizeFix(value);
+    } catch (error) {
+      assert.ok(error.message.length > 0);
+      return;
+    }
+    assert.equal(typeof result.summary, 'string');
+    assert.ok(Array.isArray(result.filesChanged));
+  }), { numRuns: RUNS });
+  assert.deepEqual(normalizeFix(null), { summary: '', filesChanged: [] });
+});
+
+// The blocks below exist because mutation testing scored the properties above at 51%: the rules
+// were stated loosely enough that mutants survived. Each case names the mutation it kills.
+
+test('every rejection has a specific reason (kills message and branch mutants)', () => {
+  const cases = [
+    ['not json', 'cycle-aggregate is not valid JSON'],
+    ['[]', 'cycle-aggregate did not return a JSON object'],
+    ['null', 'cycle-aggregate did not return a JSON object'],
+    ['{"done":true}', 'invalid cycle number'],
+    ['{"cycle":0,"done":true}', 'invalid cycle number'],
+    ['{"cycle":1.5,"done":true}', 'invalid cycle number'],
+    ['{"cycle":"1","done":"yes"}', 'no boolean done status'],
+    ['{"cycle":1,"done":true,"blockers":"nope"}', 'non-array blockers'],
+  ];
+  for (const [input, expected] of cases) {
+    assert.throws(() => normalizeAggregate(input), (error) => error.message.includes(expected), `${input} must be rejected with "${expected}"`);
+  }
+  assert.throws(() => normalizeFix('{oops'), /not valid JSON/);
+  assert.throws(() => normalizeFix('[1,2]'), /not a JSON object/);
+});
+
+test('an accepted aggregate keeps every field the next phase reads', () => {
+  const normalized = normalizeAggregate({
+    cycle: 2, done: false, blockers: [1, 'b'], needsAttention: 'triage', reviewedDir: 'd', blockersFile: 'f',
+  });
+  assert.deepEqual(normalized, {
+    cycle: 2, done: false, blockers: ['1', 'b'], needsAttention: 'triage', reviewedDir: 'd', blockersFile: 'f',
+  });
+  const sparse = normalizeAggregate({ cycle: 1, done: true });
+  assert.deepEqual(sparse, { cycle: 1, done: true, blockers: [], needsAttention: null, reviewedDir: null, blockersFile: null });
+  // A JSON string and the parsed object must be interchangeable.
+  assert.deepEqual(normalizeAggregate(JSON.stringify({ cycle: 3, done: true })), normalizeAggregate({ cycle: 3, done: true }));
+  assert.deepEqual(normalizeFix({ summary: 's', filesChanged: [1, 'b'] }), { summary: 's', filesChanged: ['1', 'b'] });
+  assert.deepEqual(normalizeFix({}), { summary: '', filesChanged: [] });
+});
+
+test('change-set normalises paths and de-duplicates (kills normalisation mutants)', () => {
+  assert.equal(normalizePath('src\\a.mjs'), 'src/a.mjs');
+  assert.equal(normalizePath('./src/a.mjs'), 'src/a.mjs');
+  const buckets = classifyChanges({ changed: ['src/a.mjs', 'src\\a.mjs', '.\\src/a.mjs'], hints: ['src'] });
+  assert.deepEqual(buckets.scoped, ['src/a.mjs']);
+  assert.deepEqual(classifyChanges({ changed: ['a.mjs'], hints: [] }), { scoped: [], ignored: [], forbidden: [], outOfScope: ['a.mjs'] });
+  assert.deepEqual(classifyChanges({ changed: [], hints: ['src'] }).scoped, []);
+  assert.ok(inScope('src/a.mjs', ['src']));
+  assert.ok(inScope('src/a.mjs', ['src/']));
+  assert.equal(inScope('srcx/a.mjs', ['src']), false, 'a prefix is not a directory');
+  assert.equal(inScope('a.mjs', ['']), false, 'an empty hint matches nothing');
+  assert.match(describeChangeSetProblem({ forbidden: [], outOfScope: ['x'], scoped: [], ignored: [] }), /file outside filesHint: x/);
+});
+
+test('the command parser reports the resolved executable and shell need', () => {
+  const node = parseCommand('node --test "a b"');
+  assert.equal(node.executable, 'node');
+  assert.equal(node.useShell, false);
+  const npm = parseCommand('npm run test:unit');
+  assert.equal(npm.executable, process.platform === 'win32' ? 'npm.cmd' : 'npm');
+  assert.equal(npm.useShell, process.platform === 'win32');
+  assert.deepEqual(npm.args, ['run', 'test:unit']);
+  const cjs = parseCommand('gate.cmd --x');
+  assert.equal(cjs.useShell, process.platform === 'win32');
+  assert.deepEqual(parseCommand('  node   a  ').args, ['a'], 'repeated whitespace never yields empty tokens');
+  assert.throws(() => parseCommand(undefined), /empty/);
+});
+
+test('suite-env keeps the lock family and strips the leaf family', () => {
+  const base = {
+    PATH: '/bin', TF_MVP_TASK_ID: 'x', TF_MVP_TEST_COMMAND: 'npm test',
+    TF_MVP_TEST_LOCK: '/l', TF_MVP_TEST_LOCK_OWNER: 't', TF_MVP_TEST_LOCK_WAIT_MS: '5',
+    TASKFLOW_DETACHED_RUNNER: '1', PI_TASKFLOW_PI_ENTRY: '/cli.js', PI_MODEL: 'm', HOME: '/h',
+  };
+  assert.deepEqual(suiteEnv(base), {
+    PATH: '/bin', TF_MVP_TEST_LOCK: '/l', TF_MVP_TEST_LOCK_OWNER: 't', TF_MVP_TEST_LOCK_WAIT_MS: '5', PI_MODEL: 'm', HOME: '/h',
+  });
+  assert.deepEqual(strippedKeys(base).sort(), ['PI_TASKFLOW_PI_ENTRY', 'TASKFLOW_DETACHED_RUNNER', 'TF_MVP_TASK_ID', 'TF_MVP_TEST_COMMAND']);
+  // Similar-looking names are not the lock family.
+  assert.equal('TF_MVP_TEST_LOCKED' in suiteEnv({ TF_MVP_TEST_LOCKED: '1' }), false);
+  assert.equal(suiteEnv({ XTASKFLOW_Y: '1' }).XTASKFLOW_Y, '1', 'the prefix is anchored');
+  assert.deepEqual(suiteEnv({}), {});
+});

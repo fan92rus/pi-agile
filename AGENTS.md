@@ -94,8 +94,45 @@ This project ships with a **Taskflow fork** (`D:\Documents\Repositories\taskflow
 .\release.ps1 -Sync              # repair the live Pi install + skill copy + managed assets, then re-check
 .\release.ps1 -Release 0.2.11    # strict check of a release at that version (never with -SkipTests)
 npm run vendor                   # re-pack the fork into vendor/ (REQUIRED after any fork change)
-npm test                         # the suite alone; --test-concurrency=4 is deliberate, see below
+npm test                         # the whole suite; --test-concurrency=4 is deliberate, see below
+npm run test:unit                # everything except tests/pi-rpc-* — the leaf and merge gate
+npm run test:integration         # the RPC/live-campaign tests, serial, once at the end
+npm run mutation                 # Stryker on mvp/scripts/lib (break threshold 80)
 ```
+
+### Campaign pipeline: what each layer proves
+
+The leaf pipeline is only as trustworthy as its failure signal, so the layers are split by what they
+can prove reliably rather than by what sounds thorough:
+
+| Layer | Runs | Proves |
+|---|---|---|
+| leaf `gates` | `npm run test:unit` | the change itself, on the leaf's own tree |
+| `merge` | `npm run test:unit` again | the same on the merged tree, before the commit lands |
+| `campaign-integration` | `npm run test:integration` | the merged result against real `pi` processes; never fails the campaign |
+| `release.ps1` layer 3 | `npm test` | everything, on the operator's machine |
+
+`tests/pi-rpc-*` spawn real `pi` processes and live campaigns. Measured 2026-12-01: inside a leaf gate
+they failed with a model fallback (`No API key found for openai-codex`) and with a nested fixture
+leaf reporting `status: missing`, while each test passes standalone — three leaves and one merge gate
+died on that, which teaches the operator to ignore red. They belong to integration, not to every leaf.
+
+The leaf and merge gates also run the suite with an operator's environment: `TF_MVP_*`,
+`TASKFLOW_*` and `PI_TASKFLOW_*` are stripped (`mvp/scripts/lib/suite-env.mjs`), keeping only the
+suite-lock handshake, because a suite that spawns its own campaign must not inherit its parent's
+identity. `tests/gates-env.test.mjs` pins that; mutation-proof in a throwaway copy.
+
+Rules for the pipeline's own logic (`mvp/scripts/lib/*`):
+
+- **One rule, one module.** `change-set.mjs` answers "which files may this leaf change" for both the
+gate and the merge; `test-command.mjs` is the only command parser; `cycle-contract.mjs` owns the
+cycle JSON. They were four hand-copied regexes and loops that had already drifted apart.
+- **Property tests state the rule** (`tests/mvp-lib.pbt.test.mjs`, fast-check): a change set is a
+partition, a parsed command never loses a token, the suite env never leaks a leaf's variables, the
+cycle contract is total. Examples pin today's bug; properties pin the rule.
+- **`npm run mutation` must stay green.** Stryker scored the first version of those properties at
+**51%**; the weak spots were the failure messages and the boundary conditions. Tightening them took it
+to **91%**, and the score is a gate (break 80) so a new vacuous property is visible immediately.
 
 Rules that keep the machine honest:
 

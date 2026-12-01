@@ -1,0 +1,54 @@
+// One parser for a test command string.
+//
+// Three copies existed (gates.mjs, merge.mjs, campaign/integration.mjs) with three different regexes
+// and different handling of quotes, so `npm run "test:unit"` could be split three ways and only one
+// of them was right. The pipeline stores commands as strings in bd/config, so the parser is the
+// boundary: it must be total, explain itself, and never silently drop a token.
+
+/**
+ * @param {string} command
+ * @returns {{executable: string, args: string[], useShell: boolean}}
+ */
+export function parseCommand(command) {
+  const text = String(command ?? '').trim();
+  if (!text) throw new Error('testCommand is empty');
+  const tokens = [];
+  let current = '';
+  let quote = null;
+  let started = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index];
+    if (quote) {
+      // Backslash is NOT an escape: on Windows a quoted test command routinely carries paths like
+      // "C:\\a\\b\\test.mjs", and eating the separator would silently point the suite at another file.
+      if (ch === quote) {
+        quote = null;
+        continue;
+      }
+      current += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      started = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (started) {
+        tokens.push(current);
+        current = '';
+        started = false;
+      }
+      continue;
+    }
+    current += ch;
+    started = true;
+  }
+  if (quote) throw new Error(`testCommand has an unterminated ${quote} quote`);
+  if (started) tokens.push(current);
+  if (!tokens.length) throw new Error('testCommand is empty');
+  const [executable, ...args] = tokens;
+  // On Windows npm is a .cmd shim: Node cannot spawn it without a shell.
+  const resolved = process.platform === 'win32' && /^npm(\.cmd)?$/i.test(executable) ? 'npm.cmd' : executable;
+  return { executable: resolved, args, useShell: process.platform === 'win32' && resolved.toLowerCase().endsWith('.cmd') };
+}
