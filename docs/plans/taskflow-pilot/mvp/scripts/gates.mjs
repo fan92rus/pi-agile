@@ -36,7 +36,21 @@ if (mode === 'full') {
   const executable = process.platform === 'win32' && argv[0] === 'npm' ? 'npm.cmd' : argv[0];
   const useShell = process.platform === 'win32' && executable.endsWith('.cmd');
   const runSuite = () => {
-    const test = spawnSync(executable, argv.slice(1), { cwd, encoding: 'utf8', shell: useShell, windowsHide: true });
+    // The suite must see an operator's environment, not a leaf's. A leaf carries TF_MVP_* (its own
+    // phase contract) and the taskflow runner's PI_TASKFLOW_*/TASKFLOW_* pins, and tests that spawn
+    // their own campaign inherit them: measured 2026-12-01, the RPC campaign tests failed inside a
+    // leaf gate with "No API key found for openai-codex" (a model fallback) and with the nested
+    // fixture leaf reporting status "missing", while the same tests pass standalone. A gate that
+    // tests a polluted environment measures the pipeline, not the code.
+    const suiteEnv = { ...process.env };
+    // Keep the suite-lock handshake: withLock publishes its owner token so a suite that launches a
+    // campaign cannot queue behind its own ancestor. Everything else about the leaf is stripped.
+    const keep = /^TF_MVP_TEST_LOCK(_OWNER|_WAIT_MS)?$/;
+    for (const key of Object.keys(suiteEnv)) {
+      if (keep.test(key)) continue;
+      if (/^(TF_MVP_|TASKFLOW_|PI_TASKFLOW_)/.test(key)) delete suiteEnv[key];
+    }
+    const test = spawnSync(executable, argv.slice(1), { cwd, encoding: 'utf8', shell: useShell, windowsHide: true, env: suiteEnv });
     const log = `${test.stdout || ''}${test.stderr || ''}`;
     fs.mkdirSync(path.join(cwd, '.taskflow-mvp'), { recursive: true });
     fs.writeFileSync(path.join(cwd, '.taskflow-mvp', 'gates.log'), log, 'utf8');

@@ -148,20 +148,24 @@ for (const p of PACKAGES) {
   // Packing is repeated on failure because pnpm's store is shared: when the release gate runs the
   // test suite in parallel with other subprocess-heavy tests, a pack can lose that race and fail
   // for reasons that have nothing to do with the sources. A persistent failure still fails loudly.
+  // Measured 2026-12-01: with the parallel suite and a campaign running, three attempts were not
+  // enough — the store contention outlived 2s+4s of backoff. Six attempts with growing pauses cost
+  // a green run nothing and let a busy machine finish.
+  const attempts = 6;
   let lastError = "";
   let ok = false;
-  for (let attempt = 1; attempt <= 3 && !ok; attempt += 1) {
+  for (let attempt = 1; attempt <= attempts && !ok; attempt += 1) {
     const r = spawnSync("corepack", ["pnpm", "pack", "--pack-destination", outDir], {
       cwd: path.join(fork, "packages", p), encoding: "utf8", timeout: 300_000, shell: process.platform === "win32",
     });
     ok = r.status === 0;
     if (!ok) {
       lastError = (r.stderr || r.stdout || "").trim().split("\n").slice(-4).join("\n");
-      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 2_000 * attempt));
+      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, 3_000 * attempt));
     }
   }
   if (!ok) {
-    console.error(`vendor-taskflow: pack ${p} failed after 3 attempts:\n${lastError}`);
+    console.error(`vendor-taskflow: pack ${p} failed after ${attempts} attempts:\n${lastError}`);
     process.exit(1);
   }
 }
