@@ -16,6 +16,8 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
   concurrency?: number;
   worktreeRoot?: string;
   mergeLock?: string;
+  /** bd command line for leaf phases (TF_MVP_BD_BIN); multi-token, e.g. "bd --db <path>" for campaigns whose repo has no .beads database. */
+  bdBin?: string;
 };
 
 const pilotDir = fileURLToPath(new URL("../../docs/plans/taskflow-pilot/", import.meta.url));
@@ -119,6 +121,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
     const sessionId = `tf-leaf-mvp-${leaf.id}`;
     const def = buildLeaf(leaf, templates, {
       repo, mergeLock, taskId: leaf.id, filesHint: leaf.filesHint,
+      ...(input.bdBin?.trim() ? { bdBin: input.bdBin.trim() } : {}),
       worktreeCwd: slash(path.join(root, leaf.id)), branch: `tf-campaign/${leaf.id}`,
       acceptanceFile: `${packetDir}/acceptance.md`, criteriaFile: `${packetDir}/criteria.md`,
       testCommand: input.testCommand, sessionId: `${sessionId}-worker`, plannerSessionId: `${sessionId}-planner`,

@@ -35,6 +35,8 @@ export interface LaunchInput {
   workModels?: string[];
   reviewModels?: string[];
   bundleScript?: string;
+  /** bd command line forwarded to leaf phases (e.g. "bd --db <path>" when the campaign repo has no .beads database). */
+  bdBin?: string;
 }
 
 /** Leaf in the engine's bdTasks shape (normalizeLeaf fields). */
@@ -234,6 +236,7 @@ export async function runLaunch(
   }
   const { def, leafIds, notes } = await buildCampaignDef({
     epic, repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel, concurrency: input.maxParallel,
+    ...(input.bdBin?.trim() ? { bdBin: input.bdBin.trim() } : {}),
   }, { run: opts.run });
   const { runId, state } = await launchTaskflow(await opts.getHost(cwd), {
     define: def, ownership: "detached", attachUi: input.attachUi === false ? undefined : opts.ui,

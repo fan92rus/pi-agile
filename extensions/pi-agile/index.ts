@@ -43,6 +43,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       mergeApproval: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("confirm")], { description: "Dry-run snapshot only: who authorizes merges (default auto)" })),
       workModels: Type.Optional(Type.Array(Type.String(), { description: "Rotation of work models" })),
       reviewModels: Type.Optional(Type.Array(Type.String(), { description: "Review models; start uses only the first" })),
+      bdBin: Type.Optional(Type.String({ description: "bd command line for leaf phases (e.g. 'bd --db <path>' when the campaign repo has no .beads database)" })),
       bundleScript: Type.Optional(Type.String({ description: "Dry-run snapshot only: STEP 0 context bundle script" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
