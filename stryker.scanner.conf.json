@@ -1,0 +1,36 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "_comment": "Narrow mutation profile for import-specifiers decision logic. Excludes character tables and character predicates, whose large mutant volume is not useful signal.",
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "node --test tests/import-specifiers.test.mjs"
+  },
+  "mutate": [
+    "docs/plans/taskflow-pilot/mvp/scripts/lib/import-specifiers.mjs:80-97",
+    "docs/plans/taskflow-pilot/mvp/scripts/lib/import-specifiers.mjs:138-150",
+    "docs/plans/taskflow-pilot/mvp/scripts/lib/import-specifiers.mjs:167-182"
+  ],
+  "mutator": {
+    "excludedMutations": [
+      "StringLiteral",
+      "ArrayDeclaration",
+      "Regex",
+      "MethodExpression",
+      "BlockStatement",
+      "ObjectLiteral",
+      "ArrowFunction",
+      "OptionalChaining",
+      "ArithmeticOperator",
+      "AssignmentOperator",
+      "UpdateOperator"
+    ]
+  },
+  "thresholds": {
+    "high": 80,
+    "low": 60,
+    "break": 0
+  },
+  "timeoutMS": 120000,
+  "concurrency": 2,
+  "reporters": ["clear-text"]
+}

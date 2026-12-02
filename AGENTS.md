@@ -135,6 +135,12 @@ cycle contract is total. Examples pin today's bug; properties pin the rule.
 **51%**; the weak spots were the failure messages and the boundary conditions. Tightening them took it
 to **91%**, and the score is a gate (break 80) so a new vacuous property is visible immediately.
 
+`npm run mutation:scanner` scopes Stryker to the tokenizer's regex-context and delimiter-decision
+ranges in `import-specifiers.mjs`, excluding character scanning, string/template parsing, and
+unrelated token construction. Those areas generated hundreds of low-signal mutants and made an
+unscoped run take more than 25 minutes. The focused run scored **53.40%** (55 killed, 48 survived,
+0 timeouts) in **18 seconds**; use this score as evidence for those decision ranges only.
+
 Rules that keep the machine honest:
 
 - **Change the fork → rebuild → `npm run vendor` → `npm install`.** A stale `vendor/` is a red gate,
