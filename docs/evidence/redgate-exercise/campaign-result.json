@@ -1,0 +1,32 @@
+{
+  "status": "merged",
+  "tasks": [
+    {
+      "taskId": "pi-agile-8ef.1",
+      "phaseId": "leaf-pi-agile-8ef.1",
+      "status": "merged",
+      "commit": "406e6fa490ccb5f783c617963c0b5f00af49b759",
+      "merged": true,
+      "bdClosed": true,
+      "needsAttention": null,
+      "blockers": [],
+      "planning": null,
+      "tokens": {
+        "fresh": 95268,
+        "cacheRead": 161536
+      }
+    }
+  ],
+  "tokens": {
+    "fresh": 95268,
+    "cacheRead": 161536
+  },
+  "integration": {
+    "ok": true,
+    "command": "npm run test:integration",
+    "exitCode": 0,
+    "durationMs": 80092,
+    "failedTests": [],
+    "tail": "\n> pi-agile@0.2.10 test:integration\n> node --test --test-concurrency=1 \"tests/pi-rpc-*.test.mjs\"\n\nTAP version 13\n# Subtest: real Pi RPC launches, renders and stops a real detached one-leaf campaign\nok 1 - real Pi RPC launches, renders and stops a real detached one-leaf campaign\n  ---\n  duration_ms: 39930.8873\n  type: 'test'\n  ...\n# Subtest: RPC launch through the real agile plugin shows canonical widget, one result and no orphan\nok 2 - RPC launch through the real agile plugin shows canonical widget, one result and no orphan\n  ---\n  duration_ms: 17616.9113\n  type: 'test'\n  ...\n# Subtest: RPC supervisor bridge: child escalation, parent reply, completed finish, no sync launch or orphan\nok 3 - RPC supervisor bridge: child escalation, parent reply, completed finish, no sync launch or orphan\n  ---\n  duration_ms: 11617.317\n  type: 'test'\n  ...\n1..3\n# tests 3\n# suites 0\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 79422.3678\n"
+  }
+}

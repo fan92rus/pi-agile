@@ -67,3 +67,12 @@ $env:PI_TASKFLOW_PI_ENTRY = "$env:APPDATA\npm\node_modules\@earendil-works\pi-co
 merged with `bdClosed: true`. It also carries the `campaign-integration` outcome — the RPC/live suite
 run once on the merged result. A green `merged` summary over a red integration suite is a lie by
 omission, which is why it is a field, not a footnote.
+
+### Live automatic gates-repair exercise (2026-12-02)
+
+- **Run:** `agile-campaign-pi-agile--mx68wgoj-478200`. Its run record is preserved in this diff at `docs/evidence/redgate-exercise/run-mx68wgoj.json` (copied from the host repository run artifact). The earlier attempt `mx68v3h0-40051e` stopped at preflight with `Base repo must be clean` after an owner `bd` edit left `.beads` dirty; the owner resolved that condition before relaunch.
+- **RED:** seed commit `b1dfc03` introduced `tests/redgate-exercise.test.mjs` with the deliberately failing assertion `2 + 2 === 5`. The preserved run record names that test file.
+- **REPAIR + GREEN RETRY:** the automatic `gates-repair` → `gates-retry` phases ran. Merge commit `406e6fa490ccb5f783c617963c0b5f00af49b759` (`Merge branch 'tf-campaign/pi-agile-8ef.1'`) changes that same test file to repair the assertion. The pipeline merges only after a green retry gate.
+- **MERGED RESULT:** `docs/evidence/redgate-exercise/leaf-result.json` reports `{"status":"merged","merged":true,"bdClosed":true,"commit":"406e6fa490ccb5f783c617963c0b5f00af49b759"}`. `docs/evidence/redgate-exercise/campaign-result.json` reports `{"status":"merged"}` and integration `{"ok":true,"exitCode":0,"failedTests":[]}` (3/3 tests passed). Both are exact copies of the corresponding host-repository result artifacts.
+- **Evidence limitation:** leaf worktree cleanup removed raw pre- and post-repair `.taskflow-mvp/gates.log` snapshots; they are not claimed here. The run record, preserved result artifacts, seed and merge commits, and merge-after-green pipeline ordering provide the available checkable evidence.
+- **Quoted planner instructions:** `run-mx68wgoj.json` preserves the campaign engine's original planner task text, including quoted `bd ready`, `bd create`, `bd label add`, and `bd dep add` strings. They are recorded orchestration text, not commands invoked by this leaf; the evidence file is an exact copy of the host artifact and was not edited. This worker made no `bd` calls or `.beads/` changes.

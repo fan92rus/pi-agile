@@ -1,0 +1,12 @@
+{
+  "taskId": "pi-agile-8ef.1",
+  "status": "merged",
+  "commit": "406e6fa490ccb5f783c617963c0b5f00af49b759",
+  "merged": true,
+  "bdClosed": true,
+  "blockers": [],
+  "planning": null,
+  "needsAttention": null,
+  "freshTokens": 95268,
+  "cacheReadTokens": 161536
+}
