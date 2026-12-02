@@ -66,6 +66,7 @@ export interface LaunchPlan {
 export interface LaunchOptions {
   cwd: string;
   run?: BdRunner;
+  modelProbe?: ModelListProbe;
 }
 
 // No caps on rationale/acceptance/measure: the leaf text is trusted bd data and workers
@@ -244,7 +245,10 @@ export async function runLaunch(
     epic, repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel, concurrency: input.maxParallel,
     ...(input.bdBin?.trim() ? { bdBin: input.bdBin.trim() } : {}),
   }, { run: opts.run });
-  const { runId, state } = await launchTaskflow(await opts.getHost(cwd), {
+  const host = await opts.getHost(cwd);
+  const live = (host.listRuns?.() ?? host.list?.() ?? []).find((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && path.resolve(run.cwd) === cwd);
+  if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${cwd}`);
+  const { runId, state } = await launchTaskflow(host, {
     define: def, ownership: "detached", attachUi: input.attachUi === false ? undefined : opts.ui,
   });
   return { action: "start" as const, cwd, runId, ...launchProgress(state, leafIds), leafIds, notes };
