@@ -48,8 +48,39 @@ test("delegates attach, status, wait and stop with a positional run id and UI", 
     { method: "status", args: ["run-7"] }, // attach validates the run before passing it to the view
     { method: "attach", args: ["run-7", "fake-ui"] },
     { method: "status", args: ["run-7"] },
+    { method: "status", args: ["run-7"] },
     { method: "wait", args: ["run-7"] },
     { method: "stop", args: ["run-7"] },
+  ]);
+});
+
+test("wait on a detached run warns without blocking on host.wait", async () => {
+  const fx = fixture();
+  fx.host.status = (runId) => {
+    fx.calls.push({ method: "status", args: [runId] });
+    return { runId, status: "running", detached: true };
+  };
+  assert.deepEqual(await fx.run({ action: "wait", runId: "run-7" }), {
+    ok: true,
+    result: {
+      severity: "warning",
+      runId: "run-7",
+      state: { runId: "run-7", status: "running", detached: true },
+      message: "wait on a detached run starves contact_supervisor asks (idle-watchdog kills workers). Use terminal wakeup / agile_status polling between turns instead; stop is available for emergencies.",
+    },
+  });
+  assert.deepEqual(fx.calls, [{ method: "status", args: ["run-7"] }]);
+});
+
+test("wait on a session-owned run retains the existing host wait behavior", async () => {
+  const fx = fixture();
+  assert.deepEqual(await fx.run({ action: "wait", runId: "run-7" }), {
+    ok: true,
+    result: { runId: "run-7", status: "completed" },
+  });
+  assert.deepEqual(fx.calls, [
+    { method: "status", args: ["run-7"] },
+    { method: "wait", args: ["run-7"] },
   ]);
 });
 
@@ -57,7 +88,10 @@ test("wait with a deadline checks status without treating timeoutMs as the host 
   const fx = fixture();
   const input = { action: "wait", runId: "run-7", timeoutMs: 0 };
   assert.deepEqual(await fx.run(input), { ok: false, error: { message: "timed out waiting for run run-7 after 0 ms" } });
-  assert.deepEqual(fx.calls, [{ method: "status", args: ["run-7"] }]);
+  assert.deepEqual(fx.calls, [
+    { method: "status", args: ["run-7"] },
+    { method: "status", args: ["run-7"] },
+  ]);
   fx.host.status = () => ({ status: "completed" });
   assert.deepEqual(await fx.run(input), { ok: true, result: { status: "completed" } });
 });

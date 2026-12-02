@@ -100,6 +100,20 @@ export function taskflowLaunchTool(
         await host.attach(runId, ctx.ui);
         return { ok: true as const, result: { runId, attached: true } };
       }
+      if (action === "wait") {
+        const state = host.status(runId);
+        if (state?.detached) {
+          return {
+            ok: true as const,
+            result: {
+              severity: "warning" as const,
+              runId,
+              state,
+              message: "wait on a detached run starves contact_supervisor asks (idle-watchdog kills workers). Use terminal wakeup / agile_status polling between turns instead; stop is available for emergencies.",
+            },
+          };
+        }
+      }
       const result = action === "status" ? await host.status(runId)
         : action === "wait" ? await waitForRun(host, runId, input.timeoutMs)
         : await host.stop(runId);

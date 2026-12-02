@@ -56,7 +56,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "agile_taskflow",
     label: "agile_taskflow",
-    description: "Launch a saved Taskflow flow or attach, check status, wait or stop a Taskflow run by runId.",
+    description: "Launch a saved Taskflow flow or attach, check status, wait or stop a Taskflow run by runId. wait works for session-owned runs; detached runs return a warning instead of blocking because this starves contact_supervisor asks.",
     parameters: Type.Object({
       flow: Type.Optional(Type.String({ description: "Saved flow name (required for start)" })),
       cwd: Type.Optional(Type.String({ description: "Run repository root (defaults to campaign launch cwd or session cwd)" })),
