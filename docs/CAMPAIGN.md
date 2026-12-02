@@ -76,3 +76,16 @@ omission, which is why it is a field, not a footnote.
 - **MERGED RESULT:** `docs/evidence/redgate-exercise/leaf-result.json` reports `{"status":"merged","merged":true,"bdClosed":true,"commit":"406e6fa490ccb5f783c617963c0b5f00af49b759"}`. `docs/evidence/redgate-exercise/campaign-result.json` reports `{"status":"merged"}` and integration `{"ok":true,"exitCode":0,"failedTests":[]}` (3/3 tests passed). Both are exact copies of the corresponding host-repository result artifacts.
 - **Evidence limitation:** leaf worktree cleanup removed raw pre- and post-repair `.taskflow-mvp/gates.log` snapshots; they are not claimed here. The run record, preserved result artifacts, seed and merge commits, and merge-after-green pipeline ordering provide the available checkable evidence.
 - **Quoted planner instructions:** `run-mx68wgoj.json` preserves the campaign engine's original planner task text, including quoted `bd ready`, `bd create`, `bd label add`, and `bd dep add` strings. They are recorded orchestration text, not commands invoked by this leaf; the evidence file is an exact copy of the host artifact and was not edited. This worker made no `bd` calls or `.beads/` changes.
+
+### Detached Taskflow wake reservation (owner follow-up)
+
+A terminal detached-view notice can collide in Pi's async prompt-preflight gap with a wake from another extension, losing one notice (`Agent is already processing a prompt` was observed once). The fork-side fix is **deferred**: the fork is a separate repository and is not present in this pi-agile leaf worktree. Do not edit the external fork from a campaign leaf. The fork change, rebuilt package, vendor artifacts, and version bump must move together; a partial pi-agile dependency bump would reference tarballs that do not exist, while running `npm install` during a campaign would replace shared `node_modules` beneath other leaves' merge gates.
+
+Run the complete sequence outside any live campaign:
+
+1. In the fork working tree (`D:\\Documents\\Repositories\\taskflow`; see [WORKSPACE.md](WORKSPACE.md)), edit `packages/pi-taskflow/src/detached-view.ts` so terminal notification consults the shared `Symbol.for("pi.idle-wake.v1")` reservation (the `{ sessionId, sentAt }` shape and 10-second expiry used by `extensions/pi-agile/leaf-wake.ts`). When idle and free, reserve before `sendUserMessage`; if busy or already reserved, preserve the machine-visible terminal result and use `sendMessage(..., { triggerTurn: false })` rather than starting a competing turn. Release/clear the reservation on `agent_start`, idempotently.
+2. In the fork, run `corepack pnpm --filter taskflow-core --filter taskflow-mcp-core --filter pi-taskflow run build`, then the fork's `pnpm test` gates. Push the fork commit to remote `fork` (never `origin`).
+3. In pi-agile, run `npm run vendor`, then `npm install` to refresh the tarballs and install. Bump the fork and pi-agile versions together and add the matching `CHANGELOG.md` entry, following [RELEASE.md](RELEASE.md).
+4. Run `./release.ps1 -Sync` and verify it succeeds. Keep this entire vendor/install/sync operation outside live campaigns.
+
+This leaf documents the operator recipe only. The fork implementation, build, vendor refresh, install/sync, and atomic version bump remain deferred to the owner-run follow-up; no package or vendor files were changed here.
