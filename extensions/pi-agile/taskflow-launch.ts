@@ -18,6 +18,8 @@ interface LaunchRequest {
 // registerWaitListener: leaf-failure wakeups (leaf-wake.ts) subscribe to the host's wait events;
 // present in current builds, omitted by older ones only together with emitWaitEvent itself.
 export type TaskflowHost = Pick<HostControls, "attach" | "status" | "stop" | "wait" | "registerWaitListener"> & {
+  list?: () => ReturnType<HostControls["list"]>;
+  listRuns?: () => ReturnType<HostControls["list"]>;
   launch?: (request: LaunchRequest) => Promise<{ runId: string; state: NonNullable<ReturnType<HostControls["status"]>> }>;
 };
 
@@ -90,7 +92,12 @@ export function taskflowLaunchTool(
       if (action === "start") {
         const flow = input.flow?.trim();
         if (!flow) throw new Error("start requires flow");
-        return { ok: true as const, result: await launchTaskflow(await getHost(), {
+        const host = await getHost();
+        if (flow.startsWith("agile-campaign-")) {
+          const live = (host.listRuns?.() ?? host.list?.() ?? []).find((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && resolve(run.cwd) === resolve(ctx.cwd));
+          if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${resolve(ctx.cwd)}`);
+        }
+        return { ok: true as const, result: await launchTaskflow(host, {
           flow, args: input.args, ownership: input.ownership, attachUi: ctx.ui,
         }) };
       }
