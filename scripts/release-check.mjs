@@ -9,7 +9,7 @@
 // Layers (each reports independently; one red layer never hides another):
 //   1 tree        the dev repo is committed and matches origin
 //   2 static      syntax, JSON and every relative import of the plugin resolves
-//   3 tests       npm test (the full suite, the campaign gate)
+//   3 tests       npm run test:serial (the full suite, one worker, deterministic)
 //   4 copies      dev repo == live Pi install == skill copy == managed .pi/taskflows/tf
 //   5 package     everything the plugin imports is inside `npm pack` (ships after install)
 //   6 live        a real RPC campaign launched from the LIVE install, not from a staging copy
@@ -95,13 +95,17 @@ statics.ok = statics.problems.length === 0;
 R.layer("2 static: syntax, JSON, relative imports", statics, statics.ok ? [`${sourceFiles.length} source files, ${flowJson.length} flow JSON, ${imports.checked} relative imports resolve`] : []);
 
 // --- 3 tests --------------------------------------------------------------------------------------------------------
-if (SKIP_TESTS) R.layer("3 tests: npm test", { ok: true, skipped: true }, ["skipped by --skip-tests"]);
+// Serial on purpose. The suite spawns real `pi` processes and live campaigns; at --test-concurrency=4 they starve
+// each other and one of them fails intermittently (measured twice: the RPC campaign launch and the supervisor
+// bridge, each green standalone). A release gate that reds for scheduling reasons teaches the operator to ignore
+// it, and both failures were unreproducible in isolation. ~250 s serial is the honest price.
+if (SKIP_TESTS) R.layer("3 tests: npm run test:serial", { ok: true, skipped: true }, ["skipped by --skip-tests"]);
 else {
-  const t = runNpm(["test"], { cwd: repo, timeout: 600_000 });
+  const t = runNpm(["run", "test:serial"], { cwd: repo, timeout: 900_000 });
   const failed = Number((/^# fail (\d+)/m.exec(t.stdout) ?? [])[1] ?? NaN);
   const passed = Number((/^# pass (\d+)/m.exec(t.stdout) ?? [])[1] ?? NaN);
   const problems = [t.notFound ? t.stderr : `exit ${t.code}${t.timedOut ? " (timeout)" : ""}; pass=${Number.isNaN(passed) ? "?" : passed} fail=${Number.isNaN(failed) ? "?" : failed}`];
-  R.layer("3 tests: npm test", t.code === 0 && failed === 0 ? { ok: true } : { ok: false, problems: [
+  R.layer("3 tests: npm run test:serial", t.code === 0 && failed === 0 ? { ok: true } : { ok: false, problems: [
     ...problems, ...t.stdout.split("\n").filter((l) => /^not ok /.test(l)).slice(0, 20),
   ] }, [`pass ${passed}, fail ${failed}`]);
 }

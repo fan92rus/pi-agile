@@ -95,6 +95,7 @@ This project ships with a **Taskflow fork** (`D:\Documents\Repositories\taskflow
 .\release.ps1 -Release 0.2.11    # strict check of a release at that version (never with -SkipTests)
 npm run vendor                   # re-pack the fork into vendor/ (REQUIRED after any fork change)
 npm test                         # the whole suite; --test-concurrency=4 is deliberate, see below
+npm run test:serial              # the same suite, one worker — what the release gate runs
 npm run test:unit                # everything except tests/pi-rpc-* — the leaf and merge gate
 npm run test:integration         # the RPC/live-campaign tests, serial, once at the end
 npm run mutation                 # Stryker on mvp/scripts/lib (break threshold 80)
@@ -110,7 +111,7 @@ can prove reliably rather than by what sounds thorough:
 | leaf `gates` | `npm run test:unit` | the change itself, on the leaf's own tree |
 | `merge` | `npm run test:unit` again | the same on the merged tree, before the commit lands |
 | `campaign-integration` | `npm run test:integration` | the merged result against real `pi` processes; never fails the campaign |
-| `release.ps1` layer 3 | `npm test` | everything, on the operator's machine |
+| `release.ps1` layer 3 | `npm run test:serial` | everything, on the operator's machine |
 
 `tests/pi-rpc-*` spawn real `pi` processes and live campaigns. Measured 2026-12-01: inside a leaf gate
 they failed with a model fallback (`No API key found for openai-codex`) and with a nested fixture
@@ -156,4 +157,7 @@ Rules for anyone changing the gate itself (`scripts/release-lib.mjs`, `scripts/r
 - **Layer 4 compares by content, never by mtime**, and tolerates EOL-only differences; `package.json`
   is compared as key-sorted JSON because `pnpm` rewrites `workspace:*` with varying key order.
 - `npm test` runs with `--test-concurrency=4` on purpose: the RPC suites spawn real `pi` processes and
-  starve each other at the default one-per-CPU concurrency, failing intermittently.
+  starve each other at the default one-per-CPU concurrency, failing intermittently. **The release gate
+  layer 3 therefore runs `npm run test:serial`**: at concurrency 4 the same suites still collided under a
+  full-suite load (RPC campaign launch once, the supervisor bridge once — each green standalone), and a
+  gate that reds for scheduling reasons trains the operator to ignore it.
