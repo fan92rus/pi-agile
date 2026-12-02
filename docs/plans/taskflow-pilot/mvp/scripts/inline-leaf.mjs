@@ -18,7 +18,12 @@ function field(description, markers) {
   }));
   if (start < 0) return '';
   const end = Math.min(description.length, ...fields.map((marker) => description.indexOf(marker, start)).filter((index) => index >= 0));
-  return description.slice(start, end).trim();
+  // bd descriptions written through JSON tooling may carry literal "\n" two-char sequences instead of
+  // real newlines (issue text was escaped at creation time). Unescape so field boundaries and the
+  // filesHint CSV never carry the literal backslash-n: trim() does not remove it, and gates then
+  // reports the leaf's own hint files as out-of-scope (seen live: three runs of pi-agile-vc3 failed
+  // with "file outside filesHint: docs/CAMPAIGN.md\n").
+  return description.slice(start, end).replace(/\\n/g, '\n').trim();
 }
 
 /** @param {string} description */

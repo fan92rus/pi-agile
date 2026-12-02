@@ -163,3 +163,18 @@ test('runtime packet phase materializes the snapshotted criteria only when execu
   assert.match(await fs.readFile(path.join(tmpDir, 'acceptanceFile.md'), 'utf8'), /preserve \{args.example\} and "quotes"/);
   assert.match(await fs.readFile(path.join(tmpDir, 'criteriaFile.md'), 'utf8'), /a\.ts,b\.ts/);
 });
+
+test('literal backslash-n in bd descriptions does not leak into filesHint', async () => {
+  // Real defect (pi-agile-vc3 runs mx66j3qn/mx66mrdx/mx67akjt): an issue description created with
+  // escaped newlines made codeFields yield filesHint "docs/CAMPAIGN.md\\n"; trim() keeps the literal
+  // two-char sequence, gates compared the changed file against the suffixed hint and failed the
+  // leaf's own field as "file outside filesHint". The field parser must unescape literal \n.
+  const description = 'The gates path needs evidence.\\n\\nФайлы: docs/CAMPAIGN.md\\nFiles: docs/CAMPAIGN.md\\nAcceptance: one run is recorded where a gate goes red and the leaf merges.';
+  const fx = fixture([row('T-a', { description })]);
+  const { def } = await fx.build({ tasks: ['T-a'] });
+  const leaf = leaves(def)[0].def;
+  assert.equal(leaf.args.filesHint.default, 'docs/CAMPAIGN.md');
+  const packet = JSON.parse(Buffer.from(leaf.phases.find((item) => item.id === 'prepare-packet').input, 'base64').toString('utf8'));
+  assert.match(packet.acceptance, /- Acceptance: one run is recorded where a gate goes red/);
+  assert.match(packet.criteria, /Diff stays within: docs\/CAMPAIGN\.md\./);
+});

@@ -19,6 +19,9 @@ function runGates(cwd, mode, testCommand = failingCommand) {
     env: {
       ...process.env,
       TF_MVP_WORKTREE_CWD: cwd,
+      // gates.mjs (like diff/merge/snapshot) refuses an empty hint: the leaf must always declare its
+      // field, so a missing hint is a harness bug, never a pass-through.
+      TF_MVP_FILES_HINT: 'gate-fixture.mjs',
       TF_MVP_TEST_COMMAND: testCommand,
       TF_MVP_TEST_LOCK: path.join(cwd, 'suite.lock'),
       TF_MVP_TEST_LOCK_WAIT_MS: '1000',

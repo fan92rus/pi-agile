@@ -128,7 +128,7 @@ test('two concurrent full suites serialize behind the machine-wide suite lock', 
     const env = {
       ...process.env,
       TF_MVP_WORKTREE_CWD: repo,
-      TF_MVP_FILES_HINT: '',
+      TF_MVP_FILES_HINT: 'suite.mjs',
       TF_MVP_TEST_COMMAND: 'node suite.mjs',
       TF_MVP_TEST_LOCK: lock,
       TF_MVP_TEST_LOCK_WAIT_MS: '120000',
