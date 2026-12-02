@@ -136,7 +136,7 @@ export const loadTemplates = () => Promise.all([
  */
 export async function buildQueuedLeafDef(issue, {
   values, workerModel = 'openai-codex/gpt-6-luna', reviewerModel = 'openai-codex/gpt-5.6-luna',
-  maxCycles = 3, reuseReviewerSession = false,
+  maxCycles = 10, reuseReviewerSession = false,
 }) {
   if (!safeId.test(issue.id)) throw new Error(`unsafe bd id: ${issue.id}`);
   if (!Number.isInteger(maxCycles) || maxCycles < 1 || maxCycles > 20) {

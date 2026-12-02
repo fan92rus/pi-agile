@@ -124,7 +124,7 @@ test('builds trusted inline leaf and repair defs from plugin assets without writ
   assert.equal(reportPhase.join, 'any');
   assert.deepEqual(reportPhase.dependsOn, [a.id, b.id, integrationPhase.id, guardPhase.id]);
   const finalCycles = a.def.phases.find((phase) => phase.id === 'final-cycles');
-  assert.equal(finalCycles.def.phases[0].repeat.max, 3);
+  assert.equal(finalCycles.def.phases[0].repeat.max, 10);
   // No hardcoded repo roots in ARGUMENT DEFAULTS (script paths legitimately derive
   // from the plugin location and are asserted equal to runner/report above).
   const argDefaults = JSON.stringify([

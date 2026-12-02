@@ -8,7 +8,7 @@
     "reviewedDir": { "type": "string", "default": ".taskflow-mvp/snapshots/cycle-0" },
     "blockersFile": { "type": "string", "default": ".taskflow-mvp/blockers-cycle-1.json" },
     "fixSummary": { "type": "string", "default": "" },
-    "maxCycles": { "type": "string", "default": "3" },
+    "maxCycles": { "type": "string", "default": "10" },
     "sessionId": { "type": "string", "default": "tf-leaf-mvp-worker" },
     "reviewerCorrectnessSessionId": { "type": "string", "default": "tf-leaf-mvp-reviewer-correctness" },
     "reviewerGuardrailsSessionId": { "type": "string", "default": "tf-leaf-mvp-reviewer-guardrails" },

@@ -55,7 +55,7 @@
     },
     "maxCycles": {
       "type": "string",
-      "default": "3"
+      "default": "10"
     },
     "forceEscalation": {
       "type": "string",

@@ -129,7 +129,7 @@ try {
       queueParent: config.queueParent || '', queuePath: slash(config.queuePath), roundDigest: config.roundDigest || '',
     },
     reviewerModel: config.reviewerModel,
-    maxCycles: Number(config.maxCycles ?? 3),
+    maxCycles: Number(config.maxCycles ?? 10),
     reuseReviewerSession: String(config.reuseReviewerSession) === 'true',
   });
 } catch (error) {
