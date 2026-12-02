@@ -65,11 +65,13 @@ test("start launches a detached in-memory campaign and its runId is usable by th
   assert.equal(request.ownership, "detached");
   assert.equal(request.attachUi, opts.ui);
   assert.equal(request.define.concurrency, 2);
-  const [a, b, integration, report] = request.define.phases;
-  assert.deepEqual([a.id, b.id, integration.id, report.id], ["leaf-A", "leaf-B", "campaign-integration", "campaign-report"]);
+  const [a, b, integration, guard, report] = request.define.phases;
+  assert.deepEqual([a.id, b.id, integration.id, guard.id, report.id], ["leaf-A", "leaf-B", "campaign-integration", "campaign-guard", "campaign-report"]);
   assert.equal(integration.type, "script", "integration runs once after the leaves merged");
   assert.deepEqual(integration.dependsOn, [a.id, b.id]);
-  assert.deepEqual(report.dependsOn, [a.id, b.id, integration.id]);
+  assert.equal(integration.join, "any", "one failed leaf must not hide the merged tree's integration result");
+  assert.equal(report.join, "any", "the summary is written even when every leaf failed");
+  assert.deepEqual(report.dependsOn, [a.id, b.id, integration.id, guard.id]);
   for (const phase of [a, b]) {
     assert.equal(phase.type, "flow");
     assert.equal(phase.defTrusted, true);

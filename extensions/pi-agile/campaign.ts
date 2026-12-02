@@ -137,12 +137,22 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
   phases.push({
     id: "campaign-integration", type: "script", cwd: repo, timeout: 1_500_000,
     run: ["node", slash(path.join(pilotDir, "campaign", "integration.mjs")), repo],
+    // `join: any` — run whenever at least one leaf merged. A campaign where one leaf failed is exactly
+    // when the merged result most needs testing, and a skipped integration proves nothing.
+    join: "any",
     dependsOn: phases.map((phase) => phase.id),
+  });
+  // Always-satisfiable dependency so the summary is written even when every leaf failed: a failed
+  // campaign with no report leaves the operator with nothing but a notification.
+  phases.push({
+    id: "campaign-guard", type: "script", cwd: repo, timeout: 60000,
+    run: ["node", "-e", "process.stdout.write('campaign-guard ok')"],
   });
   phases.push({
     id: "campaign-report", type: "script", cwd: repo, final: true, timeout: 60000,
     run: ["node", slash(path.join(pilotDir, "campaign", "report.mjs")), repo, leafIds.join(","), name, repo],
-    dependsOn: phases.map((phase) => phase.id),
+    join: "any",
+    dependsOn: [...new Set([...phases.map((phase) => phase.id), "campaign-guard"])],
   });
   return { def: { name, concurrency, phases }, leafIds, notes };
 }

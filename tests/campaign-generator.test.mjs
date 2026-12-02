@@ -31,7 +31,7 @@ test('deduplicates explicit tasks and wires the report to the unique inline leaf
   const { build, repo } = fixture(t);
   const { def, leafIds } = await build({ tasks: ['T-A', 'T-A'] });
   assert.deepEqual(leafIds, ['T-A']);
-  const [leaf, integration, report] = def.phases;
+  const [leaf, integration, guard, report] = def.phases;
   assert.equal(leaf.type, 'flow');
   assert.equal(leaf.defTrusted, true);
   assert.equal(leaf.use, undefined);
@@ -39,9 +39,15 @@ test('deduplicates explicit tasks and wires the report to the unique inline leaf
   // Integration runs after the leaves merged and before the report, which surfaces its outcome.
   assert.equal(integration.id, 'campaign-integration');
   assert.deepEqual(integration.dependsOn, [leaf.id]);
+  assert.equal(integration.join, 'any', 'a campaign with one failed leaf still tests the merged tree');
   assert.ok(integration.run.some((part) => String(part).endsWith('campaign/integration.mjs')));
+  // The summary must exist even when every leaf failed: a failed campaign with no report leaves the
+  // operator with nothing but a notification.
+  assert.equal(guard.id, 'campaign-guard');
+  assert.deepEqual(guard.dependsOn, undefined);
   assert.equal(report.id, 'campaign-report');
-  assert.deepEqual(report.dependsOn, [leaf.id, integration.id]);
+  assert.equal(report.join, 'any');
+  assert.deepEqual(report.dependsOn, [leaf.id, integration.id, guard.id]);
   assert.deepEqual(report.run.slice(3, 5), ['T-A', def.name]);
   assert.deepEqual(fs.readdirSync(repo), []);
 });

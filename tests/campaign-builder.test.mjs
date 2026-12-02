@@ -106,7 +106,7 @@ test('builds trusted inline leaf and repair defs from plugin assets without writ
         assert.equal(phase.use, undefined);
         assert.equal(typeof phase.def, 'object');
         inspect(phase.def);
-      } else if (phase.type === 'script' && !['campaign-report', 'campaign-integration', 'prepare-packet'].includes(phase.id)) {
+      } else if (phase.type === 'script' && !['campaign-report', 'campaign-integration', 'campaign-guard', 'prepare-packet'].includes(phase.id)) {
         assert.equal(path.normalize(phase.run[1]), runner);
         assert.ok(path.isAbsolute(phase.cwd));
       }
@@ -118,7 +118,11 @@ test('builds trusted inline leaf and repair defs from plugin assets without writ
   const integrationPhase = def.phases.find((phase) => phase.id === 'campaign-integration');
   assert.ok(integrationPhase, 'integration is its own phase, not a side effect of the report');
   assert.deepEqual(integrationPhase.dependsOn, [a.id, b.id]);
-  assert.deepEqual(reportPhase.dependsOn, [a.id, b.id, integrationPhase.id]);
+  assert.equal(integrationPhase.join, 'any', 'a failed leaf must not hide the integration result');
+  const guardPhase = def.phases.find((phase) => phase.id === 'campaign-guard');
+  assert.ok(guardPhase, 'the summary needs a dependency that always holds');
+  assert.equal(reportPhase.join, 'any');
+  assert.deepEqual(reportPhase.dependsOn, [a.id, b.id, integrationPhase.id, guardPhase.id]);
   const finalCycles = a.def.phases.find((phase) => phase.id === 'final-cycles');
   assert.equal(finalCycles.def.phases[0].repeat.max, 3);
   // No hardcoded repo roots in ARGUMENT DEFAULTS (script paths legitimately derive
