@@ -60,7 +60,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
     throw new Error("concurrency must be an integer from 1 to 4");
   }
   const workModels = input.workModels?.length ? input.workModels : ["openai-codex/gpt-6-luna"];
-  const reviewerModel = input.reviewerModel ?? "zcode/glm-5.3-flash";
+  const reviewerModel = input.reviewerModel ?? "openai-codex/gpt-5.6-luna";
   if ([...workModels, reviewerModel].some((model) => !/^\S+$/.test(model))) {
     throw new Error("workModels and reviewerModel must contain non-empty model ids without whitespace");
   }

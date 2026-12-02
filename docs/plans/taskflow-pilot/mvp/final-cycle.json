@@ -70,7 +70,7 @@
       "id": "final-fix",
       "type": "agent",
       "agent": "executor-code",
-      "model": "openai-codex/gpt-6.2-sol",
+      "model": "openai-codex/gpt-6-luna",
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 3600000,
       "idleTimeout": 1500000,

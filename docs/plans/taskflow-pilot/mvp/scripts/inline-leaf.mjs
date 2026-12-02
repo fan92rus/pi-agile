@@ -130,7 +130,7 @@ export const loadTemplates = () => Promise.all([
  * @param {{values: Record<string, string>, workerModel?: string, reviewerModel?: string, maxCycles?: number, reuseReviewerSession?: boolean}} options
  */
 export async function buildQueuedLeafDef(issue, {
-  values, workerModel = 'openai-codex/gpt-6-luna', reviewerModel = 'opencode-go/hy4-flash-free',
+  values, workerModel = 'openai-codex/gpt-6-luna', reviewerModel = 'openai-codex/gpt-5.6-luna',
   maxCycles = 3, reuseReviewerSession = false,
 }) {
   if (!safeId.test(issue.id)) throw new Error(`unsafe bd id: ${issue.id}`);

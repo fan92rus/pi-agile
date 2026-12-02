@@ -20,8 +20,10 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    { "workModels": ["openai-codex/gpt-6-luna"], "reviewModels": ["openai-codex/gpt-5.6-luna"] }
    ```
 
-   Measured 2026-12-01: `zcode/glm-5.3-flash` resolved from the CLI but failed inside spawned
-   children with `Model ... not found`, so the reviewer must be a different, verified id — and it
+   Defaults now match this shape: work `openai-codex/gpt-6-luna`, review `openai-codex/gpt-5.6-luna`.
+   Measured 2026-12-01/02: `zcode/glm-5.3-flash` resolved from the CLI but failed inside spawned
+   children with `Model ... not found` (the zcode provider registers through an extension, absent in
+   leaf spawns under `--no-extensions`), so the reviewer must be a different, verified id — and it
    must differ from the work model.
 4. **A clean base repo.** `bd` rewrites `.beads/issues.jsonl` on *every* command, including reads, so
    a stray `bd` write mid-campaign fails other leaves' preflight with `Base repo must be clean`.
