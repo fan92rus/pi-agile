@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { delimiter, extname, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { hasConflictMarkers, resolveUnionConflicts } from './merge-resolution.mjs';
 import { withLock } from './merge-lock.mjs';
@@ -162,6 +162,43 @@ try {
   const sha = run(['rev-parse', 'HEAD'], repo);
   mkdirSync(join(worktree, '.taskflow-mvp'), { recursive: true });
   writeFileSync(join(worktree, '.taskflow-mvp', 'merge-commit.txt'), `${sha}\n`, 'utf8');
+  let campaignId;
+  try { campaignId = JSON.parse(readFileSync(join(worktree, '.taskflow-mvp', 'task.json'), 'utf8')).parent; }
+  catch { campaignId = undefined; }
+  // Refresh surviving campaign worktrees after the base advances. Preserve their live,
+  // uncommitted edits while replacing the old base with the newly merged main.
+  // Only the campaign supervisor can authoritatively identify live sibling workers.
+  // Never infer liveness from task packets or Git dirt: stale worktrees can contain either.
+  const activeWorktrees = new Set((process.env.TF_MVP_ACTIVE_WORKTREES || '').split(delimiter)
+    .filter(Boolean).map((path) => resolve(path)));
+  const worktrees = run(['worktree', 'list', '--porcelain'], repo);
+  for (const entry of worktrees.split(/\n\n/)) {
+    const pathLine = entry.split('\n').find((line) => line.startsWith('worktree '));
+    const branchLine = entry.split('\n').find((line) => line.startsWith('branch refs/heads/tf-campaign/'));
+    if (!pathLine || !branchLine) continue;
+    const sibling = pathLine.slice('worktree '.length);
+    const siblingBranch = branchLine.slice('branch refs/heads/'.length);
+    if (resolve(sibling) === resolve(worktree) || !activeWorktrees.has(resolve(sibling))) continue;
+    let siblingTask;
+    try { siblingTask = JSON.parse(readFileSync(join(sibling, '.taskflow-mvp', 'task.json'), 'utf8')); }
+    catch { continue; }
+    if (!campaignId || siblingTask.parent !== campaignId) continue;
+    const status = runAllow(['status', '--porcelain'], sibling);
+    if (status.status !== 0) throw new Error(`active sibling worktree is unavailable: ${sibling}`);
+    const dirty = status.stdout.trim().length > 0;
+    if (dirty) {
+      const stashed = runAllow(['stash', 'push', '--include-untracked', '-m', `taskflow sibling rebase ${sha}`], sibling);
+      if (stashed.status !== 0) throw new Error(`cannot stash surviving sibling ${siblingBranch}: ${(stashed.stderr || stashed.stdout).trim()}`);
+    }
+    const checkout = runAllow(['checkout', '-B', siblingBranch, baseBranch], sibling);
+    if (checkout.status !== 0) throw new Error(`cannot reset surviving sibling ${siblingBranch}: ${(checkout.stderr || checkout.stdout).trim()}`);
+    if (dirty) {
+      const pop = runAllow(['stash', 'pop'], sibling);
+      if (pop.status !== 0) throw new Error(`campaign bug: stash pop conflicted while rebasing sibling ${siblingBranch}; resolve its worktree manually`);
+    }
+    mkdirSync(join(sibling, '.taskflow-mvp'), { recursive: true });
+    writeFileSync(join(sibling, '.taskflow-mvp', 'base-sha.txt'), `${sha}\n`, 'utf8');
+  }
   process.env.TF_MVP_COMMIT = sha;
   console.log(`MERGE OK ${sha}`);
 } catch (e) { console.error(`MERGE FAIL: ${e.message}`); process.exit(1); }
