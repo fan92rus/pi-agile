@@ -65,6 +65,20 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
     } catch (e) {
       console.warn(`pi-agile: taskflow asset install skipped: ${e instanceof Error ? e.message : String(e)}`);
     }
+    void (async () => {
+      try {
+        const cwd = resolve(ctx.cwd);
+        const host = await getTaskflowHost(pi, cwd);
+        const runs = host.listRuns?.() ?? host.list?.() ?? [];
+        const active = runs.filter((run) => run.status === "running"
+          && run.flowName.startsWith("agile-campaign-")
+          && resolve(run.cwd) === cwd);
+        for (const run of active) campaignCwds.set(run.runId, cwd);
+        if (active.length > 0) await bindFailureWatcher(cwd);
+      } catch (e) {
+        console.warn(`pi-agile: leaf-failure watcher restore skipped: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    })();
   });
 
   pi.registerTool({
