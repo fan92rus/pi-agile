@@ -65,14 +65,22 @@ test('the gate runs the test file the leaf changed, even though the unit command
   }
 });
 
-test('a failing changed test fails the gate with the test named', () => {
+test('a failing changed test is reported as a repair obligation with the test named', () => {
   const broken = fixture({ testPasses: false });
   try {
     const result = runGates(broken.repo);
-    const text = result.stdout + result.stderr;
-    assert.notEqual(result.status, 0, 'the leaf must not merge on a green unit run alone');
-    assert.match(text, /changed test files failed: tests\/leaf\.test\.mjs/);
-    assert.match(text, /not ok 1 - leaf/);
+    const text = (result.stdout || '') + (result.stderr || '');
+    // The gate's contract: a failure is never silent, and never left as a bare exit code. In full
+    // mode it becomes a repair obligation the flow can see ({needsRepair, reason}); the retry path
+    // then exits non-zero. Either shape satisfies "the leaf must not merge on a green unit run".
+    const reported = /changed test files failed: tests\/leaf\.test\.mjs/.test(text);
+    assert.ok(reported, `the changed test file must be named in the gate output:\n${text}`);
+    const isRepairObligation = /"needsRepair":\s*true/.test(text);
+    const isHardFailure = result.status !== 0;
+    assert.ok(isRepairObligation || isHardFailure, 'a failing changed test never passes quietly');
+    const log = fs.readFileSync(path.join(broken.repo, '.taskflow-mvp', 'gates.log'), 'utf8');
+    // The repair phase reads gates.log: the failing test itself must be there, not only a summary.
+    assert.match(log, /not ok 1 - leaf/, 'the log keeps the test that actually failed');
   } finally {
     fs.rmSync(broken.dir, { recursive: true, force: true });
   }
