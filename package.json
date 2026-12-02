@@ -59,7 +59,8 @@
     "test:serial": "node --test --test-concurrency=1 \"tests/*.test.mjs\"",
     "test:unit": "node --test --test-concurrency=4 \"tests/!(pi-rpc-*).test.mjs\"",
     "test:integration": "node --test --test-concurrency=1 \"tests/pi-rpc-*.test.mjs\"",
-    "mutation": "stryker run"
+    "mutation": "stryker run",
+    "mutation:scanner": "stryker run stryker.scanner.conf.json"
   },
   "devDependencies": {
     "@stryker-mutator/core": "^10.1.1",
