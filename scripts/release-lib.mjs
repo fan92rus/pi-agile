@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { relativeImportSpecifiers } from "../docs/plans/taskflow-pilot/mvp/scripts/lib/import-specifiers.mjs";
 
 export const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
@@ -214,14 +215,6 @@ export function checkChangelog(text, version) {
   return { ok: problems.length === 0, problems, versions };
 }
 
-/** Parse .mjs/.cjs import specifiers (static + dynamic string literals). */
-export function importSpecifiers(code) {
-  const out = [];
-  const re = /(?:import|export)\s+(?:[^"'`;]*?\sfrom\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)|require\(\s*["']([^"']+)["']\s*\)/g;
-  for (const m of code.matchAll(re)) out.push(m[1] ?? m[2] ?? m[3]);
-  return out;
-}
-
 /**
  * Every relative import in the given files must resolve to an existing file, and that file must
  * be part of the shipped package (when `shipped` is given). This is the "untracked-loss" guard
@@ -233,7 +226,7 @@ export function checkImports(files, { shipped } = {}) {
   const extensions = ["", ".js", ".mjs", ".cjs", ".ts", ".json", "/index.js", "/index.ts"];
   for (const file of files) {
     const code = fs.readFileSync(file, "utf8");
-    for (const spec of importSpecifiers(code)) {
+    for (const spec of relativeImportSpecifiers(code)) {
       if (!spec.startsWith(".")) continue;
       checked++;
       const base = path.resolve(path.dirname(file), spec);
