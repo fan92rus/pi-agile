@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { readEpic, runBd, type BdIssue, type BdRunner } from "./bd.ts";
 import { buildCampaignDef } from "./campaign.ts";
 import { launchTaskflow, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
+import { checkModels, cliModelProbe, describeModelProblem, type ModelListProbe } from "./model-check.ts";
 
 /** Absolute path of the campaign engine, resolved from this file (extensions/pi-agile -> repo root). */
 export const ENGINE_WORKFLOW = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../workflows/agile-loop.js");
@@ -224,6 +225,19 @@ export async function runLaunch(
   const [reviewerModel] = modelList(input.reviewModels, "reviewModels");
   if (reviewerModel && workModels.includes(reviewerModel)) {
     throw new Error(`workModels and reviewModels overlap on ${reviewerModel}: the reviewer must differ from its author model`);
+  }
+  // A model that no longer resolves must stop the launch, not every leaf's review phase hours later
+  // (bd pi-agile-djc). Fallback lists degrade in order; only a fully unusable list blocks.
+  const probe = opts.modelProbe ?? cliModelProbe();
+  if (workModels.length) {
+    const check = checkModels(workModels, probe);
+    const problem = describeModelProblem(check, "work");
+    if (problem) throw new Error(problem);
+  }
+  if (reviewerModel) {
+    const check = checkModels([reviewerModel], probe);
+    const problem = describeModelProblem(check, "reviewer");
+    if (problem) throw new Error(problem);
   }
   const { def, leafIds, notes } = await buildCampaignDef({
     epic, repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel, concurrency: input.maxParallel,

@@ -4,6 +4,11 @@ import { isAbsolute, resolve } from "node:path";
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
 import { taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
 
+// A detached launch resolves the Pi CLI entry before spawning (bd pi-agile-tn2). Inside `node --test`
+// argv[1] is this test file, so pin the entry: the launch contract under test is the campaign, not
+// the lookup itself (tests/pi-entry.test.mjs covers that with injected probes).
+process.env.PI_TASKFLOW_PI_ENTRY ||= "/test/pi-coding-agent/dist/cli.js";
+
 const base = { epic: "E", testCommand: "npm test" };
 
 function fixture({ empty = false } = {}) {

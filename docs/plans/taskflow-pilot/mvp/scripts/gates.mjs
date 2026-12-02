@@ -9,7 +9,7 @@ import { parseCommand } from './lib/test-command.mjs';
 import { suiteEnv } from './lib/suite-env.mjs';
 const fail = (m) => { console.error(`GATES FAIL: ${m}`); process.exit(1); };
 const mode = process.argv[2];
-if (!['full', 'quick'].includes(mode)) fail('mode must be full or quick');
+if (!['full', 'retry', 'quick'].includes(mode)) fail('mode must be full, retry, or quick');
 const cwd = process.env.TF_MVP_WORKTREE_CWD || process.cwd();
 const git = (args) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
 const baseFile = path.join(cwd, '.taskflow-mvp', 'base-sha.txt');
@@ -27,7 +27,7 @@ const changeProblem = describeChangeSetProblem(changeSet);
 if (changeProblem) fail(changeProblem);
 const commits = git(['rev-list', '--count', `${base}..HEAD`]);
 if (commits.error || commits.status !== 0 || Number(commits.stdout.trim()) > 0) fail('commits exist above base SHA');
-if (mode === 'full') {
+if (mode !== 'quick') {
   const raw = process.env.TF_MVP_TEST_COMMAND || 'npm test';
   let parsed;
   try { parsed = parseCommand(raw); } catch (e) { fail(e.message); }
@@ -37,7 +37,7 @@ if (mode === 'full') {
   // them before the merge. So the gate adds exactly the test files this leaf changed.
   const changedTests = changeSet.scoped.filter((file) => /^tests\/.*\.test\.mjs$/.test(file));
   const runChangedTests = (env) => {
-    if (!changedTests.length) return;
+    if (!changedTests.length) return { passed: true };
     const runner = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...changedTests], {
       cwd, encoding: 'utf8', windowsHide: true, env,
     });
@@ -46,8 +46,9 @@ if (mode === 'full') {
     if (runner.error || runner.status !== 0) {
       const failing = log.split(/\r?\n/).filter((line) => /^not ok /.test(line)).slice(0, 10);
       const detail = failing.length ? `\nfailing tests:\n${failing.join('\n')}` : '';
-      fail(`changed test files failed: ${changedTests.join(', ')}${detail}`);
+      return { passed: false, message: `changed test files failed: ${changedTests.join(', ')}${detail}` };
     }
+    return { passed: true };
   };
   const runSuite = () => {
     // The suite sees an operator's environment; only the lock handshake survives (lib/suite-env.mjs).
@@ -59,9 +60,9 @@ if (mode === 'full') {
     if (test.error || test.status !== 0) {
       const failing = log.split(/\r?\n/).filter((line) => /^not ok /.test(line)).slice(0, 10);
       const detail = failing.length ? `\nfailing tests:\n${failing.join('\n')}` : '';
-      fail(`tests failed: ${(test.error?.message || `exit ${test.status}`).trim()}${detail}`);
+      return { passed: false, message: `tests failed: ${(test.error?.message || `exit ${test.status}`).trim()}${detail}` };
     }
-    runChangedTests(env);
+    return runChangedTests(env);
   };
   // Leaves run in parallel worktrees on one machine: two full suites at once
   // starve the tests that spawn real child processes (RPC, release gate) and
@@ -71,7 +72,23 @@ if (mode === 'full') {
   // A suite can contain a test that launches a campaign whose leaf runs gates again: that nested
   // run must recognise the lock its ancestor holds instead of waiting for it (ic2, 2026-12-01).
   const SUITE_LOCK_OWNER_ENV = 'TF_MVP_TEST_LOCK_OWNER';
-  if (fs.existsSync(suiteLock)) console.log(`GATES: another full suite holds ${suiteLock}; waiting up to ${Math.round(waitMs / 1000)}s`);
-  await withLock(suiteLock, runSuite, { waitMs, ownerEnv: SUITE_LOCK_OWNER_ENV });
+  const logFile = path.join(cwd, '.taskflow-mvp', 'gates.log');
+  if (mode === 'retry' && !fs.existsSync(logFile)) fail('initial gates.log is missing');
+  const priorFailure = mode === 'retry'
+    && fs.readFileSync(logFile, 'utf8').startsWith('GATES FAIL:');
+  if (mode === 'retry' && !priorFailure) {
+    console.log('GATES OK');
+  } else {
+    const result = await withLock(suiteLock, runSuite, { waitMs, ownerEnv: SUITE_LOCK_OWNER_ENV });
+    if (!result.passed) {
+      const priorLog = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
+      fs.writeFileSync(logFile, `GATES FAIL: ${result.message}\n${priorLog}`, 'utf8');
+      if (mode === 'full') console.log(JSON.stringify({ needsRepair: true, reason: result.message }));
+      else fail('tests still fail after repair');
+    } else {
+      console.log(mode === 'full' ? JSON.stringify({ needsRepair: false }) : 'GATES OK');
+    }
+  }
+} else {
+  console.log('GATES OK');
 }
-console.log('GATES OK');

@@ -204,12 +204,36 @@
       ]
     },
     {
+      "id": "gates-repair",
+      "type": "agent",
+      "agent": "executor-code",
+      "model": "openai-codex/gpt-6.2-sol",
+      "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
+      "timeout": 3600000,
+      "idleTimeout": 1500000,
+      "tools": ["read", "grep", "find", "ls", "edit", "write", "bash"],
+      "session": { "id": "{args.sessionId}", "cleanup": "keep" },
+      "supervisor": { "target": "parent", "timeoutMs": 600000 },
+      "output": "json",
+      "expect": { "type": "object", "required": ["summary", "filesChanged"], "properties": { "summary": { "type": "string" }, "filesChanged": { "type": "array", "items": { "type": "string" } }, "decisions": { "type": "array", "items": { "type": "string" } } } },
+      "dependsOn": ["gates"],
+      "task": "Continue the SAME worker session. Initial gate status: {steps.gates.json}. If needsRepair is true, inspect .taskflow-mvp/gates.log and use it as blocker input to fix the failing tests/code. This is the first repair cycle, bounded by {args.maxCycles}; do not exceed that limit. If needsRepair is false, make no changes and return a no-op summary. HARD RULES: never call bd, never commit/push, never edit .beads/ or .taskflow-mvp/ except .taskflow-mvp/worker.json. Run targeted tests for changed files, not the full suite. OUTPUT-SIZE HARD RULE: redirect verbose commands to a file and inspect only a tail. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[],\"decisions\":[]}"
+    },
+    {
+      "id": "gates-retry",
+      "type": "script",
+      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "gates", "retry", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_TEST_COMMAND={args.testCommand}"],
+      "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
+      "timeout": 1500000,
+      "dependsOn": ["gates", "gates-repair"]
+    },
+    {
       "id": "planning-context",
       "type": "script",
       "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "plan-backlog", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_REPO={args.repo}", "TF_MVP_BD_BIN={args.bdBin}", "TF_MVP_TASK_ID={args.taskId}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 300000,
-      "dependsOn": ["gates"]
+      "dependsOn": ["gates-retry"]
     },
     {
       "id": "plan",
@@ -551,7 +575,7 @@
         "TF_MVP_REPO={args.repo}",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
         "TF_MVP_BRANCH={args.branch}",
-        "TF_MVP_GATES_OUTPUT={steps.gates.output}",
+        "TF_MVP_GATES_OUTPUT={steps.gates-retry.output}",
         "TF_MVP_RECHECK_OUTPUT={steps.recheck.output}",
         "TF_MVP_FINAL_CYCLE_JSON={steps.final-cycles.output}",
         "TF_MVP_REVIEW_GATE_JSON={steps.review-gate.output}",

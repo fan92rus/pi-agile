@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { createTaskflowHost } from "pi-taskflow/host";
+import { ensurePiEntryForDetached } from "./pi-entry.ts";
 
 type HostControls = ReturnType<typeof createTaskflowHost>;
 export type TaskflowUi = Parameters<HostControls["attach"]>[1];
@@ -37,6 +38,14 @@ export function getTaskflowHost(pi: ExtensionAPI, cwd: string): Promise<Taskflow
 export async function launchTaskflow(host: TaskflowHost, request: LaunchRequest) {
   if (typeof host.launch !== "function") {
     throw new Error("Installed pi-taskflow does not expose launch(); sync the Taskflow fork build");
+  }
+  // A detached run cannot infer the Pi CLI from its own argv, and on Windows it cannot spawn the npm
+  // shim either; publishing the entry here keeps leaves from dying with "Unable to resolve the Pi CLI
+  // JavaScript entry" (bd pi-agile-tn2).
+  if (request.ownership === "detached") {
+    const entry = ensurePiEntryForDetached();
+    // Only an unresolved entry is a launch problem; an entry the operator already set needs nothing.
+    if (entry.source === "unresolved" && entry.required) throw new Error(entry.problem);
   }
   // ChildProcess is a runtime handle, not part of a tool's JSON result.
   const { runId, state } = await host.launch(request);
