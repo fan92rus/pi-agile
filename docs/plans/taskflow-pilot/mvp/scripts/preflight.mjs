@@ -59,6 +59,19 @@ if (fs.existsSync(worktree)) {
   }
   const moved = run(worktree, ['checkout', '-B', branch, sha.stdout.trim()]);
   if (moved.error || moved.status !== 0) fail(`Could not move existing worktree to the new base; preserve its work, remove it and retry: ${(moved.stderr || moved.error?.message || '').trim()}`);
+  // A reused worktree still carries the PREVIOUS run's cycle bookkeeping (diff-cycle-*.patch,
+  // blockers-cycle-*.json, snapshots/cycle-*). merge-gate treats their presence as "a final cycle ran
+  // but its result is missing" and fails the leaf before it starts (seen live: pi-agile-vc3 run
+  // mx6anz2p died with SNAPSHOT OK cycle-0 then that exact error). Stale cycle artifacts must not
+  // survive a preflight; current-run files (base-sha.txt, task.json, acceptance/criteria) are
+  // rewritten or harmless.
+  const metadataDir = path.join(worktree, '.taskflow-mvp');
+  if (fs.existsSync(metadataDir)) {
+    for (const entry of fs.readdirSync(metadataDir)) {
+      if (!/^((diff|blockers)-cycle-|snapshots[\\/]cycle-)/.test(entry.replaceAll('\\', '/'))) continue;
+      fs.rmSync(path.join(metadataDir, entry), { recursive: true, force: true });
+    }
+  }
 } else {
   const added = run(repo, ['worktree', 'add', '-b', branch, worktree, 'HEAD']);
   if (added.error || added.status !== 0) fail(`Could not create worktree: ${(added.stderr || added.error?.message || '').trim()}`);
