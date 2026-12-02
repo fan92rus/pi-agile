@@ -46,6 +46,8 @@ const commonDir = (cwd) => {
 };
 const normalizePath = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
 const expectedCommonDir = normalizePath(commonDir(repo) || '');
+const sha = run(repo, ['rev-parse', 'HEAD']);
+if (sha.error || sha.status !== 0) fail('Could not resolve base HEAD');
 if (fs.existsSync(worktree)) {
   const actualCommonDir = commonDir(worktree);
   const currentBranch = run(worktree, ['branch', '--show-current']);
@@ -55,12 +57,12 @@ if (fs.existsSync(worktree)) {
   if (normalizePath(actualCommonDir) !== expectedCommonDir || currentBranch.stdout.trim() !== branch) {
     fail(`Existing worktree at ${worktree} belongs to a different repository or branch (expected ${branch}); remove it and retry`);
   }
+  const moved = run(worktree, ['checkout', '-B', branch, sha.stdout.trim()]);
+  if (moved.error || moved.status !== 0) fail(`Could not move existing worktree to the new base; preserve its work, remove it and retry: ${(moved.stderr || moved.error?.message || '').trim()}`);
 } else {
   const added = run(repo, ['worktree', 'add', '-b', branch, worktree, 'HEAD']);
   if (added.error || added.status !== 0) fail(`Could not create worktree: ${(added.stderr || added.error?.message || '').trim()}`);
 }
-const sha = run(repo, ['rev-parse', 'HEAD']);
-if (sha.error || sha.status !== 0) fail('Could not resolve base HEAD');
 // A fresh worktree has no dependencies, and `gates` runs the real suite inside it: without this
 // every leaf dies at gates on the first bare import ("Cannot find package 'fast-check'") —
 // measured on the ic2 campaign 2026-12-01, three leaves in a row. A junction to the base
