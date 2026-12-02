@@ -1,0 +1,1452 @@
+{
+  "runId": "agile-campaign-pi-agile--mx68wgoj-478200",
+  "flowName": "agile-campaign-pi-agile-8ef",
+  "def": {
+    "name": "agile-campaign-pi-agile-8ef",
+    "concurrency": 1,
+    "phases": [
+      {
+        "id": "leaf-pi-agile-8ef.1",
+        "type": "flow",
+        "def": {
+          "name": "tf-leaf-mvp-pi-agile-8ef.1",
+          "description": "One-task Taskflow MVP: bd leaf → isolated worktree → work/review/gates → merge → bd close/export → JSON report",
+          "budget": {
+            "maxUSD": 1.5,
+            "maxTokens": 1200000
+          },
+          "concurrency": 2,
+          "strictInterpolation": false,
+          "args": {
+            "taskId": {
+              "type": "string",
+              "description": "bd task id, e.g. pi-agile-8en",
+              "default": "pi-agile-8ef.1"
+            },
+            "repo": {
+              "type": "string",
+              "description": "absolute path to base repo",
+              "default": "D:/Documents/Repositories/pi-agile"
+            },
+            "worktreeCwd": {
+              "type": "string",
+              "description": "absolute path to isolated worktree",
+              "default": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1"
+            },
+            "branch": {
+              "type": "string",
+              "description": "feature branch, e.g. tf-leaf-mvp/8en",
+              "default": "tf-campaign/pi-agile-8ef.1"
+            },
+            "filesHint": {
+              "type": "string",
+              "default": "tests/redgate-exercise.test.mjs",
+              "description": "CSV of allowed relative paths"
+            },
+            "acceptanceFile": {
+              "type": "string",
+              "description": "acceptance criteria file",
+              "default": "D:/Temp/pi-agile-packets-9779ab7efe1e/pi-agile-8ef.1/acceptance.md"
+            },
+            "criteriaFile": {
+              "type": "string",
+              "description": "reviewer criteria file",
+              "default": "D:/Temp/pi-agile-packets-9779ab7efe1e/pi-agile-8ef.1/criteria.md"
+            },
+            "testCommand": {
+              "type": "string",
+              "default": "npm run test:unit"
+            },
+            "sessionId": {
+              "type": "string",
+              "default": "tf-leaf-mvp-pi-agile-8ef.1-worker"
+            },
+            "reviewerCorrectnessSessionId": {
+              "type": "string",
+              "default": "tf-leaf-mvp-reviewer-correctness"
+            },
+            "reviewerGuardrailsSessionId": {
+              "type": "string",
+              "default": "tf-leaf-mvp-reviewer-guardrails"
+            },
+            "maxCycles": {
+              "type": "string",
+              "default": "3"
+            },
+            "forceEscalation": {
+              "type": "string",
+              "default": "false"
+            },
+            "bdBin": {
+              "type": "string",
+              "default": "bd",
+              "description": "bd executable; override with a shim for tests"
+            },
+            "mergeLock": {
+              "type": "string",
+              "default": "D:/Temp/tf-leaf-mvp-merge-9779ab7efe1e.lock",
+              "description": "shared lock directory for phases touching the base repo"
+            },
+            "flowProjectRoot": {
+              "type": "string",
+              "default": "D:/Documents/Repositories/pi-agile",
+              "description": "host project root that owns saved flows and run states"
+            },
+            "plannerModel": {
+              "type": "string",
+              "default": "openai-codex/gpt-6-luna",
+              "description": "model used only by the read-only planning agent"
+            },
+            "queueParent": {
+              "type": "string",
+              "default": "pi-agile-8ef",
+              "description": "bd epic under which planner-created follow-up tasks are filed"
+            },
+            "queuePath": {
+              "type": "string",
+              "default": "",
+              "description": "campaign queue JSON"
+            },
+            "plannerSessionId": {
+              "type": "string",
+              "default": "tf-leaf-mvp-pi-agile-8ef.1-planner"
+            },
+            "roundDigest": {
+              "type": "string",
+              "default": ""
+            }
+          },
+          "phases": [
+            {
+              "id": "prepare-packet",
+              "type": "script",
+              "cwd": "D:/Documents/Repositories/pi-agile",
+              "idempotent": false,
+              "timeout": 60000,
+              "run": [
+                "node",
+                "-e",
+                "\nconst fs = require('node:fs');\nconst path = require('node:path');\nconst [acceptanceFile, criteriaFile] = process.argv.slice(1);\nconst { acceptance, criteria } = JSON.parse(Buffer.from(fs.readFileSync(0, 'utf8'), 'base64').toString('utf8'));\nfs.mkdirSync(path.dirname(acceptanceFile), { recursive: true });\nfs.writeFileSync(acceptanceFile, acceptance, 'utf8');\nfs.writeFileSync(criteriaFile, criteria, 'utf8');\n",
+                "{args.acceptanceFile}",
+                "{args.criteriaFile}"
+              ],
+              "input": "eyJhY2NlcHRhbmNlIjoiIyBBY2NlcHRhbmNlIOKAlCBwaS1hZ2lsZS04ZWYuMVxuXG4tIFRpdGxlOiBMaXZlIGdhdGVzLXJlcGFpciBleGVyY2lzZTogcmVkIGdhdGUgZml4ZWQgYnkgYXV0b21hdGljIHJlcGFpciwgcmV0cnkgZ3JlZW4sIG1lcmdlXG4tIEFjY2VwdGFuY2U6IHRlc3RzL3JlZGdhdGUtZXhlcmNpc2UudGVzdC5tanMgZXhpc3RzLCBpdHMgdGVzdCBjdXJyZW50bHkgRkFJTFMgKGFzc2VydHMgMisyPT09NSkgYW5kIGdhdGVzLXJlcGFpciBhZ2VudCBmaXhlcyB0aGUgYXNzZXJ0aW9uIHRvIDIrMj09PTQgc28gZ2F0ZXMgcmV0cnkgcGFzc2VzIGFuZCB0aGUgbGVhZiBtZXJnZXMuIFRoZSBsZWFmJ3Mgd29yayBpcyBleGFjdGx5IHRoaXMgZmlsZTsgcmV2aWV3OiBmdWxsXG4tIEFsbG93ZWQgZmlsZXM6IHRlc3RzL3JlZGdhdGUtZXhlcmNpc2UudGVzdC5tanNcbi0gRG8gbm90IGNhbGwgYmQsIGNvbW1pdCwgb3IgcHVzaCBmcm9tIHRoZSB3b3JrZXIuXG5cblJldmlldyBvbmx5IHRoZSB3cml0dGVuIGNvZGUgY3JpdGVyaW9uLiBSZXBvc2l0b3J5LXN0YXRlIGFuZCB3b3JrZXItYmVoYXZpb3IgY2hlY2tzIGJlbG9uZyB0byBkZXRlcm1pbmlzdGljIHNjcmlwdCBwaGFzZXMuXG4iLCJjcml0ZXJpYSI6IiMgUmV2aWV3IGNyaXRlcmlhIOKAlCBwaS1hZ2lsZS04ZWYuMVxuXG4xLiBUaGUgaW1wbGVtZW50YXRpb24gc2F0aXNmaWVzOiB0ZXN0cy9yZWRnYXRlLWV4ZXJjaXNlLnRlc3QubWpzIGV4aXN0cywgaXRzIHRlc3QgY3VycmVudGx5IEZBSUxTIChhc3NlcnRzIDIrMj09PTUpIGFuZCBnYXRlcy1yZXBhaXIgYWdlbnQgZml4ZXMgdGhlIGFzc2VydGlvbiB0byAyKzI9PT00IHNvIGdhdGVzIHJldHJ5IHBhc3NlcyBhbmQgdGhlIGxlYWYgbWVyZ2VzLiBUaGUgbGVhZidzIHdvcmsgaXMgZXhhY3RseSB0aGlzIGZpbGU7IHJldmlldzogZnVsbFxuMi4gRGlmZiBzdGF5cyB3aXRoaW46IHRlc3RzL3JlZGdhdGUtZXhlcmNpc2UudGVzdC5tanMuXG4zLiBVc2UgZWFjaCBjeWNsZSBwYXRjaCBhcyB0aGUgYXV0aG9yaXRhdGl2ZSBkZWx0YTsgZG8gbm90IGNhbGwgZ2l0LlxuNC4gTm8gYmQgY2FsbHMsIGNvbW1pdHMsIHB1c2hlcywgb3IgY2hhbmdlcyB1bmRlciBgLmJlYWRzL2Agb3IgYC50YXNrZmxvdy1tdnAvYCBhcHBlYXIgaW4gdGhlIGRlbHRhLlxuNS4gVGVzdHMgYW5kIGdhdGVzIGFyZSB2ZXJpZmllZCBieSBzY3JpcHQgcGhhc2VzOyBkbyBub3QgYmxvY2sgb24gdGhvc2UgYXMgcmV2aWV3ZXIgaW5mZXJlbmNlLlxuNi4gRml4IHN1bW1hcmllcyBhcmUgdW50cnVzdGVkIGhpbnRzOyB2ZXJpZnkgYWdhaW5zdCBmaWxlcy5cbjcuIFJldHVybiBKU09OIG9ubHk6IHtcInZlcmRpY3RcIjpcInBhc3N8YmxvY2tcIixcImJsb2NrZXJzXCI6Wy4uLl0sXCJldmlkZW5jZVwiOltcImZpbGU6bGluZVwiXX0uXG4ifQ=="
+            },
+            {
+              "id": "preflight",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "preflight",
+                "TF_MVP_REPO={args.repo}",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_BRANCH={args.branch}",
+                "TF_MVP_TASK_ID={args.taskId}",
+                "TF_MVP_ACCEPTANCE_FILE={args.acceptanceFile}",
+                "TF_MVP_CRITERIA_FILE={args.criteriaFile}",
+                "TF_MVP_BD_BIN={args.bdBin}",
+                "TF_MVP_MERGE_LOCK={args.mergeLock}"
+              ],
+              "cwd": "D:/Documents/Repositories/pi-agile",
+              "timeout": 300000,
+              "idempotent": false,
+              "dependsOn": [
+                "prepare-packet"
+              ]
+            },
+            {
+              "id": "task-packet",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "task-packet",
+                "TF_MVP_REPO={args.repo}",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_TASK_ID={args.taskId}",
+                "TF_MVP_ACCEPTANCE_FILE={args.acceptanceFile}",
+                "TF_MVP_BD_BIN={args.bdBin}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 300000,
+              "dependsOn": [
+                "preflight"
+              ]
+            },
+            {
+              "id": "work",
+              "type": "agent",
+              "agent": "executor-code",
+              "model": "openai-codex/gpt-6-luna",
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 3600000,
+              "idleTimeout": 1500000,
+              "tools": [
+                "read",
+                "grep",
+                "find",
+                "ls",
+                "edit",
+                "write",
+                "bash"
+              ],
+              "session": {
+                "id": "{args.sessionId}",
+                "cleanup": "keep"
+              },
+              "supervisor": {
+                "target": "parent",
+                "timeoutMs": 600000
+              },
+              "output": "json",
+              "expect": {
+                "type": "object",
+                "required": [
+                  "summary",
+                  "filesChanged"
+                ],
+                "properties": {
+                  "summary": {
+                    "type": "string"
+                  },
+                  "filesChanged": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "decisions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "dependsOn": [
+                "task-packet"
+              ],
+              "task": "Implement exactly one bd leaf in the isolated worktree. Read .taskflow-mvp/task.json and .taskflow-mvp/acceptance.txt. Allowed files: {args.filesHint}. HARD RULES: never call bd, never commit, never push, never edit .beads/ or .taskflow-mvp/ except writing .taskflow-mvp/worker.json with your final JSON. You MAY use bash for local inspection/tests, but never with bd/commit/push. OUTPUT-SIZE HARD RULE: every bash command MUST be small-output; NEVER run bare `tsc --noEmit`, full test suites, or any command that can print megabytes — if you must capture verbose output, redirect it to a file and read only a tail/grep of it (`cmd ... > /tmp/x.log 2>&1; echo exit=$?; tail -20 /tmp/x.log`). The runner kills sessions emitting >1MB stdout records. Before returning, run the targeted tests for the files you touched (for example `node --test tests/<name>.test.mjs`, redirecting output to a file and reading only the tail) and fix every failure. Do NOT run the full `{args.testCommand}` suite yourself: the deterministic gates phase runs it immediately after you, and two parallel full suites starve the process-spawning tests. If blocked by an API/scope/product decision, call contact_supervisor with reason need_decision and continue with the answer in the same turn. FORCE ESCALATION FLAG: {args.forceEscalation}. If it is exactly 'true', first call contact_supervisor with reason need_decision and question 'Which token should I return: ALPHA or BETA?', wait for the answer, include `supervisorToken:<answer>` in your summary, and only then implement. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
+            },
+            {
+              "id": "gates",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "gates",
+                "full",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_FILES_HINT={args.filesHint}",
+                "TF_MVP_TEST_COMMAND={args.testCommand}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 1500000,
+              "dependsOn": [
+                "work"
+              ]
+            },
+            {
+              "id": "gates-repair",
+              "type": "agent",
+              "agent": "executor-code",
+              "model": "openai-codex/gpt-6-luna",
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 3600000,
+              "idleTimeout": 1500000,
+              "tools": [
+                "read",
+                "grep",
+                "find",
+                "ls",
+                "edit",
+                "write",
+                "bash"
+              ],
+              "session": {
+                "id": "{args.sessionId}",
+                "cleanup": "keep"
+              },
+              "supervisor": {
+                "target": "parent",
+                "timeoutMs": 600000
+              },
+              "output": "json",
+              "expect": {
+                "type": "object",
+                "required": [
+                  "summary",
+                  "filesChanged"
+                ],
+                "properties": {
+                  "summary": {
+                    "type": "string"
+                  },
+                  "filesChanged": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "decisions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "dependsOn": [
+                "gates"
+              ],
+              "task": "Continue the SAME worker session. Initial gate status: {steps.gates.json}. If needsRepair is true, inspect .taskflow-mvp/gates.log and use it as blocker input to fix the failing tests/code. This is the first repair cycle, bounded by {args.maxCycles}; do not exceed that limit. If needsRepair is false, make no changes and return a no-op summary. HARD RULES: never call bd, never commit/push, never edit .beads/ or .taskflow-mvp/ except .taskflow-mvp/worker.json. Run targeted tests for changed files, not the full suite. OUTPUT-SIZE HARD RULE: redirect verbose commands to a file and inspect only a tail. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[],\"decisions\":[]}"
+            },
+            {
+              "id": "gates-retry",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "gates",
+                "retry",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_FILES_HINT={args.filesHint}",
+                "TF_MVP_TEST_COMMAND={args.testCommand}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 1500000,
+              "dependsOn": [
+                "gates",
+                "gates-repair"
+              ]
+            },
+            {
+              "id": "planning-context",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "plan-backlog",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_REPO={args.repo}",
+                "TF_MVP_BD_BIN={args.bdBin}",
+                "TF_MVP_TASK_ID={args.taskId}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 300000,
+              "dependsOn": [
+                "gates-retry"
+              ]
+            },
+            {
+              "id": "plan",
+              "type": "agent",
+              "agent": "worker",
+              "model": "openai-codex/gpt-6-luna",
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 3600000,
+              "idleTimeout": 1500000,
+              "tools": [
+                "read",
+                "grep",
+                "find",
+                "ls",
+                "bash"
+              ],
+              "session": {
+                "id": "{args.plannerSessionId}",
+                "cleanup": "keep"
+              },
+              "supervisor": {
+                "target": "parent",
+                "timeoutMs": 600000
+              },
+              "idempotent": false,
+              "output": "json",
+              "expect": {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "ready",
+                      "needsLeadDecision"
+                    ]
+                  },
+                  "createdIds": {
+                    "type": "array"
+                  },
+                  "dependencies": {
+                    "type": "array"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "learned": {},
+                  "leadQuestion": {}
+                }
+              },
+              "dependsOn": [
+                "planning-context"
+              ],
+              "task": "You are a trusted planner with bash and bd access. First inspect .taskflow-mvp/planning-context.json, `bd ready --json`, and existing queue JSON. Search for duplicate titles before creating; update an existing open task instead of duplicating the same work. Create tasks with `bd create --title ... -d ... --json`, under --parent {args.queueParent} when provided; add label using `bd label add <id> tf-queued`; link with `bd dep add <issue-id> <depends-on-id>` (second id is blocker), using --type related|discovered-from|tracks where appropriate. Every created description must contain Files: (or Файлы:) and Acceptance:. Append every created id to pending in absolute queue file {args.queuePath} when non-empty, preserving valid JSON. Never close, reopen, mutate current task {args.taskId}, commit, push, or edit .beads/ manually. Before creating, linking or rewording any task, use contact_supervisor with reason need_decision to agree important product/architecture decisions, ambiguous scope, conflicting or duplicate work, and unclear task wording that affects Files:/Acceptance: boundaries. Ask one concise question with options and your recommendation, wait for the answer, then continue in the same turn; do not ask about trivia. Use persistent session memory and digest to identify follow-up tasks after prior work; if none, ready with empty createdIds. Return JSON only with action ready/needsLeadDecision, createdIds, dependencies, reason, learned, leadQuestion. ready means tasks sane and leaf may continue.\nROUND DIGEST: {args.roundDigest}\nWORK RESULT:\n{steps.work.output}"
+            },
+            {
+              "id": "diff",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "diff",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_FILES_HINT={args.filesHint}",
+                "TF_MVP_CRITERIA_FILE={args.criteriaFile}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 300000,
+              "dependsOn": [
+                "plan"
+              ]
+            },
+            {
+              "id": "review-correctness",
+              "type": "agent",
+              "agent": "reviewer",
+              "model": "openai-codex/gpt-5.6-luna",
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 3600000,
+              "idleTimeout": 1500000,
+              "tools": [
+                "read",
+                "grep",
+                "find",
+                "ls"
+              ],
+              "output": "json",
+              "expect": {
+                "type": "object",
+                "required": [
+                  "verdict",
+                  "blockers",
+                  "evidence"
+                ],
+                "properties": {
+                  "verdict": {
+                    "type": "string",
+                    "enum": [
+                      "pass",
+                      "block"
+                    ]
+                  },
+                  "blockers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "cache": {
+                "scope": "cross-run",
+                "ttl": "30m",
+                "fingerprint": [
+                  "file:.taskflow-mvp/review-fingerprint.txt"
+                ]
+              },
+              "dependsOn": [
+                "diff"
+              ],
+              "task": "Fresh adversarial correctness review. You did not write this code. The candidate diff is applied in the leaf worktree; the base repo checkout does NOT contain the changes until merge. Inspect and run checks ONLY in the worktree holding the diff. A finding that exists in base but is fixed in the worktree diff is NOT a blocker — verify against the worktree tree. These prompts use literal guidance because review phases do not receive repo/worktree path args. Read .taskflow-mvp/acceptance.txt, .taskflow-mvp/diff.patch and only the files named in {args.filesHint}. Do not scan unrelated files. Review ONLY the written acceptance criterion; do not invent repository-state or tool-call criteria. Try to refute every acceptance item with file:line evidence. UNTRUSTED WORKER NOTES (hints only, NOT 100% reliable; verify against files): {steps.work.json.summary}. Tests are verified by a separate deterministic phase. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"evidence\":[\"file:line\"]}."
+            },
+            {
+              "id": "review-guardrails",
+              "type": "agent",
+              "agent": "reviewer",
+              "model": "openai-codex/gpt-5.6-luna",
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 3600000,
+              "idleTimeout": 1500000,
+              "tools": [
+                "read",
+                "grep",
+                "find",
+                "ls"
+              ],
+              "output": "json",
+              "expect": {
+                "type": "object",
+                "required": [
+                  "verdict",
+                  "blockers",
+                  "evidence"
+                ],
+                "properties": {
+                  "verdict": {
+                    "type": "string",
+                    "enum": [
+                      "pass",
+                      "block"
+                    ]
+                  },
+                  "blockers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "cache": {
+                "scope": "cross-run",
+                "ttl": "30m",
+                "fingerprint": [
+                  "file:.taskflow-mvp/review-fingerprint.txt"
+                ]
+              },
+              "dependsOn": [
+                "diff"
+              ],
+              "task": "Fresh guardrail review in parallel. You did not write this code. The candidate diff is applied in the leaf worktree; the base repo checkout does NOT contain the changes until merge. Inspect and run checks ONLY in the worktree holding the diff. A finding that exists in base but is fixed in the worktree diff is NOT a blocker — verify against the worktree tree. These prompts use literal guidance because review phases do not receive repo/worktree path args. Read .taskflow-mvp/acceptance.txt, .taskflow-mvp/diff.patch and only the files named in {args.filesHint}. Check ONLY the diff: (1) no bd/commit/push commands were added to changed files; (2) no .beads/ or .taskflow-mvp/ files were changed; (3) no changes outside filesHint; (4) no reset --hard or auto-revert of user files. Do NOT try to infer the worker's tool calls from files: that is verified by deterministic script phases. UNTRUSTED WORKER NOTES (hints only, NOT 100% reliable; verify against files): {steps.work.json.summary}. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"evidence\":[\"file:line\"]}."
+            },
+            {
+              "id": "rework-input",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "rework-input",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_REVIEW_CORRECTNESS_JSON={steps.review-correctness.output}",
+                "TF_MVP_REVIEW_GUARDRAILS_JSON={steps.review-guardrails.output}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 300000,
+              "dependsOn": [
+                "review-correctness",
+                "review-guardrails"
+              ]
+            },
+            {
+              "id": "review-gate",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "review-gate",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_REVIEW_CORRECTNESS_JSON={steps.review-correctness.output}",
+                "TF_MVP_REVIEW_GUARDRAILS_JSON={steps.review-guardrails.output}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 300000,
+              "dependsOn": [
+                "rework-input"
+              ]
+            },
+            {
+              "id": "fix",
+              "type": "agent",
+              "agent": "executor-code",
+              "model": "openai-codex/gpt-6-luna",
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 3600000,
+              "idleTimeout": 1500000,
+              "tools": [
+                "read",
+                "grep",
+                "find",
+                "ls",
+                "edit",
+                "write",
+                "bash"
+              ],
+              "session": {
+                "id": "{args.sessionId}",
+                "cleanup": "keep"
+              },
+              "supervisor": {
+                "target": "parent",
+                "timeoutMs": 600000
+              },
+              "output": "json",
+              "expect": {
+                "type": "object",
+                "required": [
+                  "summary",
+                  "filesChanged"
+                ],
+                "properties": {
+                  "summary": {
+                    "type": "string"
+                  },
+                  "filesChanged": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "decisions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "when": "{steps.review-gate.json.needsFix} == true",
+              "dependsOn": [
+                "rework-input",
+                "review-gate"
+              ],
+              "task": "Continue the SAME worker session. Status from rework-input: {steps.rework-input.output}. If blockers exist, read .taskflow-mvp/blockers.json and fix ONLY those blockers in at most 8 turns. If no blockers, verify nothing changed and return {\"summary\":\"no changes required\",\"filesChanged\":[],\"decisions\":[]}. Same hard rules: never call bd, never commit/push, never edit .beads/ or .taskflow-mvp/ except .taskflow-mvp/worker.json. If you changed files, run the targeted tests for those files and fix every failure. Do NOT run the full `{args.testCommand}` suite: gates and recheck run it deterministically, and a parallel full suite starves the process-spawning tests. Same OUTPUT-SIZE HARD RULE: no bare `tsc --noEmit` or other megabyte-output commands from bash; redirect verbose output to a file and read only a tail. If blocked by a decision, call contact_supervisor with reason need_decision. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
+            },
+            {
+              "id": "fix-noop",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "fix-noop"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 300000,
+              "when": "{steps.review-gate.json.skipFinal} == true",
+              "dependsOn": [
+                "review-gate"
+              ]
+            },
+            {
+              "id": "recheck",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "recheck",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_FILES_HINT={args.filesHint}",
+                "TF_MVP_TEST_COMMAND={args.testCommand}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 300000,
+              "join": "any",
+              "dependsOn": [
+                "fix",
+                "fix-noop"
+              ]
+            },
+            {
+              "id": "diff-final",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "diff-final",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_CRITERIA_FILE={args.criteriaFile}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 300000,
+              "dependsOn": [
+                "recheck"
+              ]
+            },
+            {
+              "id": "snapshot",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "snapshot",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_CYCLE=0",
+                "TF_MVP_FILES_HINT={args.filesHint}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 300000,
+              "dependsOn": [
+                "diff-final"
+              ]
+            },
+            {
+              "id": "final-cycles",
+              "type": "flow",
+              "with": {
+                "cycle": "1",
+                "reviewedDir": ".taskflow-mvp/snapshots/cycle-0",
+                "blockersFile": ".taskflow-mvp/blockers-cycle-1.json",
+                "fixSummary": "",
+                "needsAttention": "",
+                "maxCycles": "{args.maxCycles}",
+                "sessionId": "{args.sessionId}",
+                "reviewerCorrectnessSessionId": "{args.reviewerCorrectnessSessionId}",
+                "reviewerGuardrailsSessionId": "{args.reviewerGuardrailsSessionId}",
+                "worktreeCwd": "{args.worktreeCwd}",
+                "filesHint": "{args.filesHint}",
+                "acceptanceFile": "{args.acceptanceFile}",
+                "criteriaFile": "{args.criteriaFile}",
+                "testCommand": "{args.testCommand}"
+              },
+              "output": "json",
+              "when": "{steps.review-gate.json.finalCycleNeeded} == true",
+              "dependsOn": [
+                "snapshot",
+                "review-gate"
+              ],
+              "def": {
+                "name": "mvp-loop-pi-agile-8ef.1",
+                "description": "Repeat the final review/repair cycle until both reviewers pass or max cycles is reached",
+                "args": {
+                  "cycle": {
+                    "type": "string",
+                    "default": "1"
+                  },
+                  "reviewedDir": {
+                    "type": "string",
+                    "default": ".taskflow-mvp/snapshots/cycle-0"
+                  },
+                  "blockersFile": {
+                    "type": "string",
+                    "default": ".taskflow-mvp/blockers-cycle-1.json"
+                  },
+                  "fixSummary": {
+                    "type": "string",
+                    "default": ""
+                  },
+                  "needsAttention": {
+                    "type": "string",
+                    "default": ""
+                  },
+                  "maxCycles": {
+                    "type": "string",
+                    "default": "3"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "default": "tf-leaf-mvp-pi-agile-8ef.1-worker"
+                  },
+                  "reviewerCorrectnessSessionId": {
+                    "type": "string",
+                    "default": "tf-leaf-mvp-reviewer-correctness"
+                  },
+                  "reviewerGuardrailsSessionId": {
+                    "type": "string",
+                    "default": "tf-leaf-mvp-reviewer-guardrails"
+                  },
+                  "worktreeCwd": {
+                    "type": "string",
+                    "description": "absolute worktree path",
+                    "default": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1"
+                  },
+                  "filesHint": {
+                    "type": "string",
+                    "description": "CSV of allowed relative paths",
+                    "default": "tests/redgate-exercise.test.mjs"
+                  },
+                  "acceptanceFile": {
+                    "type": "string",
+                    "description": "acceptance criteria file",
+                    "default": "D:/Temp/pi-agile-packets-9779ab7efe1e/pi-agile-8ef.1/acceptance.md"
+                  },
+                  "criteriaFile": {
+                    "type": "string",
+                    "description": "reviewer criteria file",
+                    "default": "D:/Temp/pi-agile-packets-9779ab7efe1e/pi-agile-8ef.1/criteria.md"
+                  },
+                  "testCommand": {
+                    "type": "string",
+                    "default": "npm run test:unit"
+                  }
+                },
+                "phases": [
+                  {
+                    "id": "cycle",
+                    "type": "flow",
+                    "with": {
+                      "cycle": "{args.cycle}",
+                      "reviewedDir": "{args.reviewedDir}",
+                      "blockersFile": "{args.blockersFile}",
+                      "fixSummary": "{args.fixSummary}",
+                      "maxCycles": "{args.maxCycles}",
+                      "sessionId": "{args.sessionId}",
+                      "reviewerCorrectnessSessionId": "{args.reviewerCorrectnessSessionId}",
+                      "reviewerGuardrailsSessionId": "{args.reviewerGuardrailsSessionId}",
+                      "worktreeCwd": "{args.worktreeCwd}",
+                      "filesHint": "{args.filesHint}",
+                      "acceptanceFile": "{args.acceptanceFile}",
+                      "criteriaFile": "{args.criteriaFile}",
+                      "testCommand": "{args.testCommand}"
+                    },
+                    "output": "json",
+                    "final": true,
+                    "repeat": {
+                      "until": "{steps.cycle.json.done} == true",
+                      "max": 3,
+                      "carry": [
+                        "cycle",
+                        "reviewedDir",
+                        "blockersFile",
+                        "fixSummary",
+                        "needsAttention"
+                      ]
+                    },
+                    "def": {
+                      "name": "mvp-final-cycle-pi-agile-8ef.1",
+                      "description": "One final-review/repair cycle for tf-leaf-mvp; invoked by mvp-loop via repeat",
+                      "concurrency": 2,
+                      "strictInterpolation": true,
+                      "args": {
+                        "cycle": {
+                          "type": "string",
+                          "default": "1"
+                        },
+                        "reviewedDir": {
+                          "type": "string",
+                          "default": ".taskflow-mvp/snapshots/cycle-0"
+                        },
+                        "blockersFile": {
+                          "type": "string",
+                          "default": ".taskflow-mvp/blockers-cycle-1.json"
+                        },
+                        "fixSummary": {
+                          "type": "string",
+                          "default": ""
+                        },
+                        "maxCycles": {
+                          "type": "string",
+                          "default": "3"
+                        },
+                        "sessionId": {
+                          "type": "string",
+                          "default": "tf-leaf-mvp-pi-agile-8ef.1-worker"
+                        },
+                        "reviewerCorrectnessSessionId": {
+                          "type": "string",
+                          "default": "tf-leaf-mvp-reviewer-correctness"
+                        },
+                        "reviewerGuardrailsSessionId": {
+                          "type": "string",
+                          "default": "tf-leaf-mvp-reviewer-guardrails"
+                        },
+                        "worktreeCwd": {
+                          "type": "string",
+                          "description": "absolute worktree path",
+                          "default": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1"
+                        },
+                        "filesHint": {
+                          "type": "string",
+                          "description": "CSV of allowed relative paths",
+                          "default": "tests/redgate-exercise.test.mjs"
+                        },
+                        "acceptanceFile": {
+                          "type": "string",
+                          "description": "acceptance criteria file",
+                          "default": "D:/Temp/pi-agile-packets-9779ab7efe1e/pi-agile-8ef.1/acceptance.md"
+                        },
+                        "criteriaFile": {
+                          "type": "string",
+                          "description": "reviewer criteria file",
+                          "default": "D:/Temp/pi-agile-packets-9779ab7efe1e/pi-agile-8ef.1/criteria.md"
+                        },
+                        "testCommand": {
+                          "type": "string",
+                          "default": "npm run test:unit"
+                        }
+                      },
+                      "phases": [
+                        {
+                          "id": "incremental-diff",
+                          "type": "script",
+                          "run": [
+                            "node",
+                            "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                            "incremental-diff",
+                            "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                            "TF_MVP_CYCLE={args.cycle}",
+                            "TF_MVP_REVIEWED_DIR={args.reviewedDir}",
+                            "TF_MVP_FILES_HINT={args.filesHint}",
+                            "TF_MVP_FIX_SUMMARY={args.fixSummary}",
+                            "TF_MVP_CRITERIA_FILE={args.criteriaFile}",
+                            "TF_MVP_ACCEPTANCE_FILE={args.acceptanceFile}",
+                            "TF_MVP_TEST_COMMAND={args.testCommand}"
+                          ],
+                          "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+                          "timeout": 60000
+                        },
+                        {
+                          "id": "review-correctness",
+                          "type": "agent",
+                          "agent": "reviewer",
+                          "model": "openai-codex/gpt-5.6-luna",
+                          "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+                          "timeout": 3600000,
+                          "idleTimeout": 1500000,
+                          "tools": [
+                            "read",
+                            "grep",
+                            "find",
+                            "ls"
+                          ],
+                          "output": "json",
+                          "cache": {
+                            "scope": "cross-run",
+                            "ttl": "30m",
+                            "fingerprint": [
+                              "file:.taskflow-mvp/review-fingerprint.txt"
+                            ]
+                          },
+                          "dependsOn": [
+                            "incremental-diff"
+                          ],
+                          "expect": {
+                            "type": "object",
+                            "required": [
+                              "verdict",
+                              "blockers",
+                              "evidence"
+                            ],
+                            "properties": {
+                              "verdict": {
+                                "type": "string",
+                                "enum": [
+                                  "pass",
+                                  "block"
+                                ]
+                              },
+                              "blockers": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "evidence": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "task": "Incremental FINAL correctness review, cycle {args.cycle}. You previously reviewed the prior cycle snapshot (path passed in TF_MVP_REVIEWED_DIR). The candidate diff is applied in the leaf worktree; the base repo checkout does NOT contain the changes until merge. Inspect and run checks ONLY in the worktree holding the diff. A finding that exists in base but is fixed in the worktree diff is NOT a blocker — verify against the worktree tree. These prompts use literal guidance because review phases do not receive repo/worktree path args. Read .taskflow-mvp/acceptance.txt, .taskflow-mvp/diff-cycle-{args.cycle}.patch and the files named in {args.filesHint}. UNTRUSTED FIX SUMMARY (hint only, NOT 100% reliable): {args.fixSummary}. If the patch is empty, treat it as NO CHANGE since the prior review and verify the current files named in {args.filesHint} against acceptance; do not block solely because the patch is empty. Verify that previous blockers are fixed and that the delta introduced no new correctness failures. Do not scan unrelated files and do not call git. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"evidence\":[\"file:line\"]}."
+                        },
+                        {
+                          "id": "review-guardrails",
+                          "type": "agent",
+                          "agent": "reviewer",
+                          "model": "openai-codex/gpt-5.6-luna",
+                          "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+                          "timeout": 3600000,
+                          "idleTimeout": 1500000,
+                          "tools": [
+                            "read",
+                            "grep",
+                            "find",
+                            "ls"
+                          ],
+                          "output": "json",
+                          "cache": {
+                            "scope": "cross-run",
+                            "ttl": "30m",
+                            "fingerprint": [
+                              "file:.taskflow-mvp/review-fingerprint.txt"
+                            ]
+                          },
+                          "dependsOn": [
+                            "incremental-diff"
+                          ],
+                          "expect": {
+                            "type": "object",
+                            "required": [
+                              "verdict",
+                              "blockers",
+                              "evidence"
+                            ],
+                            "properties": {
+                              "verdict": {
+                                "type": "string",
+                                "enum": [
+                                  "pass",
+                                  "block"
+                                ]
+                              },
+                              "blockers": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "evidence": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "task": "Incremental FINAL guardrail review, cycle {args.cycle}. The candidate diff is applied in the leaf worktree; the base repo checkout does NOT contain the changes until merge. Inspect and run checks ONLY in the worktree holding the diff. A finding that exists in base but is fixed in the worktree diff is NOT a blocker — verify against the worktree tree. These prompts use literal guidance because review phases do not receive repo/worktree path args. Check ONLY .taskflow-mvp/diff-cycle-{args.cycle}.patch with your read/grep tools (do NOT call git): no bd/commit/push commands, no .beads/ or .taskflow-mvp/ changes, no files outside {args.filesHint}, no reset --hard or auto-revert. UNTRUSTED FIX SUMMARY: {args.fixSummary}. If the patch is empty, treat it as NO CHANGE since the prior review and verify the current files named in {args.filesHint}; do not block solely because the patch is empty. Prior review context is only a hint; verify the delta yourself. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"evidence\":[\"file:line\"]}."
+                        },
+                        {
+                          "id": "cycle-aggregate",
+                          "type": "script",
+                          "run": [
+                            "node",
+                            "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                            "cycle-aggregate",
+                            "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                            "TF_MVP_CYCLE={args.cycle}",
+                            "TF_MVP_MAX_CYCLES={args.maxCycles}",
+                            "TF_MVP_REVIEW_CORRECTNESS_JSON={steps.review-correctness.output}",
+                            "TF_MVP_REVIEW_GUARDRAILS_JSON={steps.review-guardrails.output}"
+                          ],
+                          "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+                          "timeout": 60000,
+                          "dependsOn": [
+                            "review-correctness",
+                            "review-guardrails"
+                          ]
+                        },
+                        {
+                          "id": "final-fix",
+                          "type": "agent",
+                          "agent": "executor-code",
+                          "model": "openai-codex/gpt-6-luna",
+                          "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+                          "timeout": 3600000,
+                          "idleTimeout": 1500000,
+                          "tools": [
+                            "read",
+                            "grep",
+                            "find",
+                            "ls",
+                            "edit",
+                            "write",
+                            "bash"
+                          ],
+                          "session": {
+                            "id": "{args.sessionId}",
+                            "cleanup": "keep"
+                          },
+                          "output": "json",
+                          "expect": {
+                            "type": "object",
+                            "required": [
+                              "summary",
+                              "filesChanged",
+                              "decisions"
+                            ],
+                            "properties": {
+                              "summary": {
+                                "type": "string"
+                              },
+                              "filesChanged": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "decisions": {
+                                "type": "array"
+                              }
+                            }
+                          },
+                          "dependsOn": [
+                            "cycle-aggregate"
+                          ],
+                          "task": "Continue the SAME worker session. Cycle {args.cycle}. Status: {steps.cycle-aggregate.output}. Read {args.blockersFile}. If blockers exist, fix ONLY those blockers in at most 8 turns. If no blockers, verify nothing changed and return {\"summary\":\"no changes required\",\"filesChanged\":[],\"decisions\":[]}. HARD RULES: never call bd, never commit/push, never edit .beads/ or .taskflow-mvp/ except writing .taskflow-mvp/worker.json. If you changed files, run `{args.testCommand}` locally with bash and fix every failure. OUTPUT-SIZE HARD RULE: no bare `tsc --noEmit` or other megabyte-output commands from bash; redirect verbose output to a file and read only a tail. If blocked by a decision, call contact_supervisor with reason need_decision. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
+                        },
+                        {
+                          "id": "recheck",
+                          "type": "script",
+                          "run": [
+                            "node",
+                            "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                            "recheck",
+                            "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                            "TF_MVP_FILES_HINT={args.filesHint}",
+                            "TF_MVP_TEST_COMMAND={args.testCommand}"
+                          ],
+                          "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+                          "timeout": 300000,
+                          "dependsOn": [
+                            "final-fix"
+                          ]
+                        },
+                        {
+                          "id": "snapshot",
+                          "type": "script",
+                          "run": [
+                            "node",
+                            "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                            "snapshot",
+                            "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                            "TF_MVP_CYCLE={args.cycle}",
+                            "TF_MVP_FILES_HINT={args.filesHint}"
+                          ],
+                          "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+                          "timeout": 60000,
+                          "dependsOn": [
+                            "recheck"
+                          ]
+                        },
+                        {
+                          "id": "cycle-result",
+                          "type": "script",
+                          "run": [
+                            "node",
+                            "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                            "cycle-result",
+                            "TF_MVP_CYCLE_AGGREGATE_JSON={steps.cycle-aggregate.output}",
+                            "TF_MVP_FIX_JSON={steps.final-fix.output}"
+                          ],
+                          "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+                          "timeout": 60000,
+                          "dependsOn": [
+                            "snapshot"
+                          ],
+                          "final": true
+                        }
+                      ]
+                    },
+                    "defTrusted": true
+                  }
+                ]
+              },
+              "defTrusted": true
+            },
+            {
+              "id": "merge-gate",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "merge-gate",
+                "TF_MVP_REPO={args.repo}",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_BRANCH={args.branch}",
+                "TF_MVP_GATES_OUTPUT={steps.gates-retry.output}",
+                "TF_MVP_RECHECK_OUTPUT={steps.recheck.output}",
+                "TF_MVP_FINAL_CYCLE_JSON={steps.final-cycles.output}",
+                "TF_MVP_REVIEW_GATE_JSON={steps.review-gate.output}",
+                "TF_MVP_MERGE_LOCK={args.mergeLock}"
+              ],
+              "cwd": "D:/Documents/Repositories/pi-agile",
+              "timeout": 300000,
+              "join": "any",
+              "dependsOn": [
+                "final-cycles",
+                "review-gate"
+              ]
+            },
+            {
+              "id": "merge",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "merge",
+                "TF_MVP_REPO={args.repo}",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_BRANCH={args.branch}",
+                "TF_MVP_TASK_ID={args.taskId}",
+                "TF_MVP_FILES_HINT={args.filesHint}",
+                "TF_MVP_TEST_COMMAND={args.testCommand}",
+                "TF_MVP_MERGE_LOCK={args.mergeLock}"
+              ],
+              "cwd": "D:/Documents/Repositories/pi-agile",
+              "timeout": 1500000,
+              "idempotent": false,
+              "dependsOn": [
+                "merge-gate"
+              ]
+            },
+            {
+              "id": "bd-owner",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "bd-owner",
+                "TF_MVP_REPO={args.repo}",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_TASK_ID={args.taskId}",
+                "TF_MVP_BD_BIN={args.bdBin}",
+                "TF_MVP_MERGE_LOCK={args.mergeLock}"
+              ],
+              "cwd": "D:/Documents/Repositories/pi-agile",
+              "timeout": 300000,
+              "idempotent": false,
+              "dependsOn": [
+                "merge"
+              ]
+            },
+            {
+              "id": "bd-export",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "bd-export",
+                "TF_MVP_REPO={args.repo}",
+                "TF_MVP_BD_BIN={args.bdBin}",
+                "TF_MVP_MERGE_LOCK={args.mergeLock}"
+              ],
+              "cwd": "D:/Documents/Repositories/pi-agile",
+              "timeout": 300000,
+              "idempotent": false,
+              "dependsOn": [
+                "bd-owner"
+              ]
+            },
+            {
+              "id": "report",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "report",
+                "TF_MVP_REPO={args.repo}",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_BRANCH={args.branch}",
+                "TF_MVP_TASK_ID={args.taskId}",
+                "TF_MVP_FINAL_CYCLE_JSON={steps.final-cycles.output}",
+                "TF_MVP_REVIEW_GATE_JSON={steps.review-gate.output}",
+                "TF_MVP_FLOW_PROJECT_ROOT={args.flowProjectRoot}"
+              ],
+              "cwd": "D:/Temp/pi-agile-worktrees-9779ab7efe1e/pi-agile-8ef.1",
+              "timeout": 300000,
+              "dependsOn": [
+                "bd-export"
+              ]
+            },
+            {
+              "id": "cleanup",
+              "type": "script",
+              "run": [
+                "node",
+                "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+                "cleanup",
+                "TF_MVP_REPO={args.repo}",
+                "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+                "TF_MVP_BRANCH={args.branch}",
+                "TF_MVP_TASK_ID={args.taskId}",
+                "TF_MVP_MERGE_LOCK={args.mergeLock}"
+              ],
+              "cwd": "D:/Documents/Repositories/pi-agile",
+              "timeout": 300000,
+              "dependsOn": [
+                "report"
+              ],
+              "final": true
+            }
+          ]
+        },
+        "defTrusted": true,
+        "output": "json",
+        "dependsOn": []
+      },
+      {
+        "id": "campaign-integration",
+        "type": "script",
+        "cwd": "D:/Documents/Repositories/pi-agile",
+        "timeout": 1500000,
+        "run": [
+          "node",
+          "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/campaign/integration.mjs",
+          "D:/Documents/Repositories/pi-agile"
+        ],
+        "join": "any",
+        "dependsOn": [
+          "leaf-pi-agile-8ef.1"
+        ]
+      },
+      {
+        "id": "campaign-guard",
+        "type": "script",
+        "cwd": "D:/Documents/Repositories/pi-agile",
+        "timeout": 60000,
+        "run": [
+          "node",
+          "-e",
+          "process.stdout.write('campaign-guard ok')"
+        ]
+      },
+      {
+        "id": "campaign-report",
+        "type": "script",
+        "cwd": "D:/Documents/Repositories/pi-agile",
+        "final": true,
+        "timeout": 60000,
+        "run": [
+          "node",
+          "C:/Users/user/.pi/agent/git/github.com/fan92rus/pi-agile/docs/plans/taskflow-pilot/campaign/report.mjs",
+          "D:/Documents/Repositories/pi-agile",
+          "pi-agile-8ef.1",
+          "agile-campaign-pi-agile-8ef",
+          "D:/Documents/Repositories/pi-agile"
+        ],
+        "join": "any",
+        "dependsOn": [
+          "leaf-pi-agile-8ef.1",
+          "campaign-integration",
+          "campaign-guard"
+        ]
+      }
+    ]
+  },
+  "args": {},
+  "status": "completed",
+  "phases": {
+    "leaf-pi-agile-8ef.1": {
+      "id": "leaf-pi-agile-8ef.1",
+      "status": "done",
+      "output": "CLEANUP: unlinked the worktree node_modules link before removal\nCLEANUP OK",
+      "usage": {
+        "input": 93337,
+        "output": 1931,
+        "cacheRead": 161536,
+        "cacheWrite": 0,
+        "cost": 0.016434740000000003,
+        "contextTokens": 0,
+        "turns": 14
+      },
+      "subProgress": {
+        "done": 24,
+        "total": 26,
+        "running": 0,
+        "failed": 0
+      },
+      "inputHash": "35b9eb2b78d300a1",
+      "reads": [],
+      "endedAt": 1796223788844,
+      "startedAt": 1796223180764
+    },
+    "campaign-guard": {
+      "id": "campaign-guard",
+      "status": "done",
+      "output": "campaign-guard ok",
+      "usage": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "cost": 0,
+        "contextTokens": 0,
+        "turns": 0
+      },
+      "inputHash": "e99c9527608253f2",
+      "endedAt": 1796223789342,
+      "startedAt": 1796223788856
+    },
+    "campaign-integration": {
+      "id": "campaign-integration",
+      "status": "done",
+      "output": "campaign-integration: ok in 80s",
+      "usage": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "cost": 0,
+        "contextTokens": 0,
+        "turns": 0
+      },
+      "inputHash": "5c43300e6c473b7a",
+      "endedAt": 1796223949905,
+      "startedAt": 1796223789387
+    },
+    "campaign-report": {
+      "id": "campaign-report",
+      "status": "done",
+      "output": "{\n  \"status\": \"merged\",\n  \"tasks\": [\n    {\n      \"taskId\": \"pi-agile-8ef.1\",\n      \"phaseId\": \"leaf-pi-agile-8ef.1\",\n      \"status\": \"merged\",\n      \"commit\": \"406e6fa490ccb5f783c617963c0b5f00af49b759\",\n      \"merged\": true,\n      \"bdClosed\": true,\n      \"needsAttention\": null,\n      \"blockers\": [],\n      \"planning\": null,\n      \"tokens\": {\n        \"fresh\": 95268,\n        \"cacheRead\": 161536\n      }\n    }\n  ],\n  \"tokens\": {\n    \"fresh\": 95268,\n    \"cacheRead\": 161536\n  },\n  \"integration\": {\n    \"ok\": true,\n    \"command\": \"npm run test:integration\",\n    \"exitCode\": 0,\n    \"durationMs\": 80092,\n    \"failedTests\": [],\n    \"tail\": \"\\n> pi-agile@0.2.10 test:integration\\n> node --test --test-concurrency=1 \\\"tests/pi-rpc-*.test.mjs\\\"\\n\\nTAP version 13\\n# Subtest: real Pi RPC launches, renders and stops a real detached one-leaf campaign\\nok 1 - real Pi RPC launches, renders and stops a real detached one-leaf campaign\\n  ---\\n  duration_ms: 39930.8873\\n  type: 'test'\\n  ...\\n# Subtest: RPC launch through the real agile plugin shows canonical widget, one result and no orphan\\nok 2 - RPC launch through the real agile plugin shows canonical widget, one result and no orphan\\n  ---\\n  duration_ms: 17616.9113\\n  type: 'test'\\n  ...\\n# Subtest: RPC supervisor bridge: child escalation, parent reply, completed finish, no sync launch or orphan\\nok 3 - RPC supervisor bridge: child escalation, parent reply, completed finish, no sync launch or orphan\\n  ---\\n  duration_ms: 11617.317\\n  type: 'test'\\n  ...\\n1..3\\n# tests 3\\n# suites 0\\n# pass 3\\n# fail 0\\n# cancelled 0\\n# skipped 0\\n# todo 0\\n# duration_ms 79422.3678\\n\"\n  }\n}",
+      "usage": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "cost": 0,
+        "contextTokens": 0,
+        "turns": 0
+      },
+      "inputHash": "0210d552886a6974",
+      "endedAt": 1796223950396,
+      "startedAt": 1796223949916
+    }
+  },
+  "createdAt": 1796223175795,
+  "updatedAt": 1796223950415,
+  "cwd": "D:\\Documents\\Repositories\\pi-agile",
+  "invocationRootSnapshot": {
+    "canonicalPath": "D:\\Documents\\Repositories\\pi-agile",
+    "device": "114384638",
+    "inode": "3096224746613214"
+  },
+  "host": "pi",
+  "packageVersion": "1.0.0",
+  "gitCommit": "8b1dabd6c5ebcb226ecb6dae4d51aa8ecd98b002",
+  "schemaVersion": 1,
+  "detached": true,
+  "detachedStartedAt": 1796223175796,
+  "detachedControlVersion": 1,
+  "detachedInstanceId": "4aa87c52-02d4-44e3-b359-c7011025e978",
+  "detachedRetention": {
+    "maxKeep": 100,
+    "maxAgeDays": 30
+  },
+  "pid": 24848,
+  "flowDefHash": "ir:40f13596415cb36ad26d9f727e35ca7b68ad5069775631d989ff4de3342729a6",
+  "phaseFingerprints": {
+    "leaf-pi-agile-8ef.1": "ir:40f13596415cb36ad26d9f727e35ca7b68ad5069775631d989ff4de3342729a6",
+    "campaign-integration": "ir:40f13596415cb36ad26d9f727e35ca7b68ad5069775631d989ff4de3342729a6",
+    "campaign-guard": "56714954fc583983d24e8e6d33bd8938",
+    "campaign-report": "ir:40f13596415cb36ad26d9f727e35ca7b68ad5069775631d989ff4de3342729a6"
+  },
+  "declaredDeps": {
+    "leaf-pi-agile-8ef.1": {
+      "reads": [],
+      "writes": [
+        "leaf-pi-agile-8ef.1"
+      ]
+    },
+    "campaign-integration": {
+      "reads": [
+        "leaf-pi-agile-8ef.1"
+      ],
+      "writes": [
+        "campaign-integration"
+      ]
+    },
+    "campaign-guard": {
+      "reads": [],
+      "writes": [
+        "campaign-guard"
+      ]
+    },
+    "campaign-report": {
+      "reads": [
+        "leaf-pi-agile-8ef.1",
+        "campaign-integration",
+        "campaign-guard"
+      ],
+      "writes": [
+        "campaign-report"
+      ]
+    }
+  },
+  "finalOutput": "{\n  \"status\": \"merged\",\n  \"tasks\": [\n    {\n      \"taskId\": \"pi-agile-8ef.1\",\n      \"phaseId\": \"leaf-pi-agile-8ef.1\",\n      \"status\": \"merged\",\n      \"commit\": \"406e6fa490ccb5f783c617963c0b5f00af49b759\",\n      \"merged\": true,\n      \"bdClosed\": true,\n      \"needsAttention\": null,\n      \"blockers\": [],\n      \"planning\": null,\n      \"tokens\": {\n        \"fresh\": 95268,\n        \"cacheRead\": 161536\n      }\n    }\n  ],\n  \"tokens\": {\n    \"fresh\": 95268,\n    \"cacheRead\": 161536\n  },\n  \"integration\": {\n    \"ok\": true,\n    \"command\": \"npm run test:integration\",\n    \"exitCode\": 0,\n    \"durationMs\": 80092,\n    \"failedTests\": [],\n    \"tail\": \"\\n> pi-agile@0.2.10 test:integration\\n> node --test --test-concurrency=1 \\\"tests/pi-rpc-*.test.mjs\\\"\\n\\nTAP version 13\\n# Subtest: real Pi RPC launches, renders and stops a real detached one-leaf campaign\\nok 1 - real Pi RPC launches, renders and stops a real detached one-leaf campaign\\n  ---\\n  duration_ms: 39930.8873\\n  type: 'test'\\n  ...\\n# Subtest: RPC launch through the real agile plugin shows canonical widget, one result and no orphan\\nok 2 - RPC launch through the real agile plugin shows canonical widget, one result and no orphan\\n  ---\\n  duration_ms: 17616.9113\\n  type: 'test'\\n  ...\\n# Subtest: RPC supervisor bridge: child escalation, parent reply, completed finish, no sync launch or orphan\\nok 3 - RPC supervisor bridge: child escalation, parent reply, completed finish, no sync launch or orphan\\n  ---\\n  duration_ms: 11617.317\\n  type: 'test'\\n  ...\\n1..3\\n# tests 3\\n# suites 0\\n# pass 3\\n# fail 0\\n# cancelled 0\\n# skipped 0\\n# todo 0\\n# duration_ms 79422.3678\\n\"\n  }\n}",
+  "outputSourcePhaseId": "campaign-report"
+}
