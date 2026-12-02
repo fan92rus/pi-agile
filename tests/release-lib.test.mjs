@@ -118,7 +118,11 @@ test("checkImports: resolves relative imports, flags dangling ones and files tha
   put(root, "extensions/b.ts", "export const b = 1;");
   put(root, "extensions/c.mjs", "export {};");
   put(root, "README.md", "import \"./nowhere.ts\"");
+  put(root, "extensions/comments.ts", `/* import "./comment.ts" */\n// export { x } from "./line.ts"\nconst text = 'import "./string.ts"';\nconst template = \`import("./template.ts")\`;\nconst pattern = /import\\s+\\"\\.\\/regex\\.ts\\"/;`);
   const files = ["extensions/a.ts", "extensions/c.mjs"].map((f) => path.join(root, f));
+  const commentsOnly = checkImports([path.join(root, "extensions/comments.ts")]);
+  assert.deepEqual(commentsOnly.problems, []);
+  assert.equal(commentsOnly.checked, 0);
   const ok = checkImports(files);
   assert.equal(ok.ok, true);
   assert.equal(ok.checked, 2, "bare specifiers are skipped");
