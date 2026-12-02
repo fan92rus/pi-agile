@@ -115,7 +115,7 @@ export function tokenize(source) {
     }
 
     if (ch === "`") {
-      // A template literal is an operand, but `${...}` inside it is ordinary code: `await import('./x')`
+      // A template literal is an operand, but `${...}` inside it is ordinary code: a dynamic import there
       // in an interpolation is a real import and must be seen. Nested braces and nested templates are
       // followed with a depth counter, not a regex.
       i++;
@@ -218,7 +218,7 @@ export function relativeImportSpecifiers(source) {
         continue;
       }
       if (token.value === "import" && tokens[index + 1]?.type === "string") {
-        found.push(tokens[index + 1].value); // `import "./side-effect.mjs"`
+        found.push(tokens[index + 1].value); // side-effect form: a bare string after the keyword
         continue;
       }
       if (token.value === "require") continue;
