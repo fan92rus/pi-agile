@@ -1,13 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { join } from 'node:path';
+import { extname, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { hasConflictMarkers, resolveUnionConflicts } from './merge-resolution.mjs';
 import { withLock } from './merge-lock.mjs';
 import { classifyChanges, describeChangeSetProblem } from './lib/change-set.mjs';
 import { parseCommand } from './lib/test-command.mjs';
 import { suiteEnv } from './lib/suite-env.mjs';
+import { relativeImportSpecifiers } from './lib/import-specifiers.mjs';
 
 function run(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
@@ -65,6 +66,35 @@ try {
   // Untracked leaf bookkeeping (`.taskflow-mvp/*`) is normal — it is simply never added. Only what
   // the merge would actually commit has to obey the rule.
   const changed = [...new Set([...trackedSet.scoped, ...untrackedSet.scoped])];
+  const insideWorktree = (target) => {
+    const path = relative(worktree, target);
+    return path !== '..' && !path.startsWith(`..${sep}`);
+  };
+  const resolveFile = (target) => {
+    const extensions = extname(target) ? [] : ['.js', '.mjs', '.cjs', '.json'];
+    const candidates = [target, ...extensions.map((extension) => `${target}${extension}`),
+      ...['index.js', 'index.mjs', 'index.cjs', 'index.json'].map((index) => join(target, index))];
+    return candidates.find((candidate) => {
+      try { return statSync(candidate).isFile(); }
+      catch { return false; }
+    });
+  };
+  for (const file of changed) {
+    let source;
+    try { source = readFileSync(join(worktree, file), 'utf8'); }
+    catch { continue; }
+    for (const specifier of relativeImportSpecifiers(source)) {
+      const target = resolve(worktree, file, '..', specifier);
+      const targetPath = relative(worktree, target).split(sep).join('/');
+      const resolved = insideWorktree(target) ? resolveFile(target) : undefined;
+      if (!resolved) throw new Error(`merge would create dangling import: ${specifier} from ${file} -> ${targetPath}`);
+      const resolvedPath = relative(worktree, resolved).split(sep).join('/');
+      const trackedTarget = runAllow(['ls-files', '--error-unmatch', '--', resolvedPath], worktree).status === 0;
+      if (!untrackedSet.scoped.includes(resolvedPath) && !trackedTarget) {
+        throw new Error(`merge would create dangling import: ${specifier} from ${file} -> ${resolvedPath}`);
+      }
+    }
+  }
   if (changed.length) {
     run(['add', '--', ...changed], worktree);
     run(['commit', '-m', `taskflow MVP: ${process.env.TF_MVP_TASK_ID || 'leaf'}`], worktree);
