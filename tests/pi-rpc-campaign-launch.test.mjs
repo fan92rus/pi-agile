@@ -154,6 +154,10 @@ function fixtureReply({ model: id, messages, tools }) {
     reply = { summary: "Updated fixture feature", filesChanged: [fixture.repo.file], decisions: [] };
   } else if (id === "work" && content.startsWith("Task: You are a trusted planner")) {
     reply = { action: "ready", createdIds: [], dependencies: [] };
+  } else if (id === "work" && content.startsWith("Task: Continue the SAME worker session")) {
+    // The repair phase after a red gate. The fixture's gate always passes, so this is a no-op cycle.
+    assert.match(content, /needsRepair/, "the repair phase is handed the gate verdict");
+    reply = { summary: "no changes required", filesChanged: [], decisions: ["gate was green"] };
   } else if (id === "review" && /^Task: Fresh (adversarial correctness|guardrail) review/.test(content)) {
     reply = { verdict: "pass", blockers: [], evidence: [`${fixture.repo.file}:1`] };
   } else {

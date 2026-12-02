@@ -62,7 +62,10 @@ function packetInput(leaf) {
 }
 
 const repoPhases = new Set(['preflight', 'merge-gate', 'merge', 'bd-owner', 'bd-export', 'cleanup']);
-const workPhases = new Set(['work', 'fix', 'final-fix', 'plan']);
+// Phases that do the leaf's work share the worker's model. `gates-repair` is one of them: a hardcoded
+// id there made fixture campaigns reach a real provider ("No API key found") while every other phase
+// was stubbed — a phase's model is the launch's choice, never a template constant.
+const workPhases = new Set(['work', 'fix', 'final-fix', 'plan', 'gates-repair']);
 
 /**
  * @param {Leaf} leaf
@@ -85,6 +88,11 @@ export function buildLeaf(leaf, templates, values, workerModel, reviewerModel, r
       if (phase.type === 'script' && phase.run) phase.run[1] = phaseRunner;
       if (phase.type === 'agent' && workPhases.has(phase.id)) {
         phase.model = phase.id === 'plan' ? values.plannerModel ?? workerModel : workerModel;
+      }
+      if (phase.type === 'agent' && !workPhases.has(phase.id) && !phase.id.startsWith('review-')) {
+        // Any other agent phase (a repair, a scout) is work too: leaving the template's id in place
+        // silently bypasses the launch's model pinning.
+        phase.model = workerModel;
       }
       if (phase.type === 'agent' && phase.id.startsWith('review-')) {
         phase.model = reviewerModel;
