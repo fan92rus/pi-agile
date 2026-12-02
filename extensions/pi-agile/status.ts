@@ -32,6 +32,29 @@ const CHECKPOINT_FIELDS = ["phase", "sprintDone", "used", "repairUsed", "result"
 
 type Obj = Record<string, unknown>;
 
+/** Compact launch payload: expose campaign lifecycle and leaf outcomes, never the run definition. */
+export function launchProgress(state: unknown, leafIds: string[]): {
+  status: unknown;
+  state: { runId?: unknown; status: unknown };
+  leaves: Array<{ id: string; status: unknown; error?: string }>;
+  errors: string[];
+} {
+  const run = asObject(state);
+  const phases = asObject(run?.phases);
+  const leaves = leafIds.map((id) => {
+    const phase = asObject(phases?.[`leaf-${id}`]);
+    const error = typeof phase?.error === "string" ? phase.error : undefined;
+    return { id, status: phase?.status ?? "pending", ...(error ? { error } : {}) };
+  });
+  const status = run?.status ?? null;
+  return {
+    status,
+    state: { ...(run && "runId" in run ? { runId: run.runId } : {}), status },
+    leaves,
+    errors: leaves.flatMap((leaf) => leaf.error ? [`${leaf.id}: ${leaf.error}`] : []),
+  };
+}
+
 function asObject(v: unknown): Obj | undefined {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : undefined;
 }

@@ -14,6 +14,7 @@ import { readEpic, runBd, type BdIssue, type BdRunner } from "./bd.ts";
 import { buildCampaignDef } from "./campaign.ts";
 import { launchTaskflow, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
 import { checkModels, cliModelProbe, describeModelProblem, type ModelListProbe } from "./model-check.ts";
+import { launchProgress } from "./status.ts";
 
 /** Absolute path of the campaign engine, resolved from this file (extensions/pi-agile -> repo root). */
 export const ENGINE_WORKFLOW = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../workflows/agile-loop.js");
@@ -246,5 +247,5 @@ export async function runLaunch(
   const { runId, state } = await launchTaskflow(await opts.getHost(cwd), {
     define: def, ownership: "detached", attachUi: input.attachUi === false ? undefined : opts.ui,
   });
-  return { action: "start" as const, cwd, runId, state, leafIds, notes };
+  return { action: "start" as const, cwd, runId, ...launchProgress(state, leafIds), leafIds, notes };
 }
