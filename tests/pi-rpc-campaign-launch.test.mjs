@@ -356,10 +356,17 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
   assert.equal(launch.leafIds.length, 1);
   const { runId, state } = launch;
   assert.deepEqual(launch.leafIds, [fixture.leaf.id]);
-  assert.equal(state.flowName, flowName);
-  assert.equal(state.detached, true);
-  assert.equal(state.status, "running");
-  assert.ok(Number.isInteger(state.pid) && state.pid > 0 && state.pid !== rpc.child.pid);
+  // 6gy: the launch result carries progress, never the run definition (it used to be ~40k tokens).
+  assert.equal(launch.status, "running");
+  assert.equal(state.runId, runId);
+  assert.deepEqual(Object.keys(state).sort(), ["runId", "status"], "no inline flow definition in the launch payload");
+  assert.deepEqual(launch.leaves.map((leaf) => leaf.id), [fixture.leaf.id]);
+  assert.ok(JSON.stringify(launch).length < 2000, `launch payload must stay small, got ${JSON.stringify(launch).length}`);
+  // The detached run itself still reports its real state through the status control.
+  const live = await rpc.tool("agile_taskflow", { action: "status", runId });
+  assert.equal(live.result.flowName, flowName);
+  assert.equal(live.result.detached, true);
+  assert.ok(Number.isInteger(live.result.pid) && live.result.pid > 0 && live.result.pid !== rpc.child.pid);
 
   const widget = (f) => f.type === "extension_ui_request" && f.method === "setWidget" && f.widgetKey === `taskflow:detached:${runId}`;
   await rpc.waitFor((f) => widget(f) && f.widgetLines?.some((line) => line.includes(flowName)), "campaign progress widget");
@@ -391,7 +398,7 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
   assert.equal(rpc.frames.filter((f) => f.type === "message_end" && isResult(f.message)).length, 1);
 
   const pids = (await recordedPids(pidFile)).filter((pid) => pid !== rpc.child.pid);
-  assert.ok(pids.includes(state.pid) && pids.length > 1, "must observe the detached runner and its subprocesses");
+  assert.ok(pids.includes(live.result.pid) && pids.length > 1, "must observe the detached runner and its subprocesses");
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline && pids.some(isAlive)) await sleep(50);
   assert.deepEqual(pids.filter(isAlive), [], "no campaign subprocess may survive stop");
