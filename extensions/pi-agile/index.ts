@@ -44,9 +44,12 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
         .filter((phase) => typeof phase.id === "string" && phase.id.startsWith("leaf-"))
         .find((phase) => phase.status === "failed");
       const errorLine = leaf?.error ?? event.error ?? event.diagnostics?.join("\n") ?? "leaf sub-flow failed";
-      if (!liveCtx) return; // no live session to wake; the report stays lease-latched on disk
-      deliverLeafFailure(pi as unknown as WakePi, liveCtx as unknown as WakeContext,
-        `Campaign ${event.runId}: leaf phase failed\nPhase: ${leaf?.id ?? "unknown"}\nError: ${errorLine}`);
+      const notice = `Campaign ${event.runId}: leaf phase failed\nPhase: ${leaf?.id ?? "unknown"}\nError: ${errorLine}`;
+      // Also publish through the host process log: unlike Pi session messages, this is visible
+      // to the operator supervising a detached campaign without the launching session attached.
+      console.error(`[pi-agile] ${notice}`);
+      if (!liveCtx) return; // the report remains lease-latched on disk
+      deliverLeafFailure(pi as unknown as WakePi, liveCtx as unknown as WakeContext, notice);
     });
     boundHostCwd = cwd;
   }
