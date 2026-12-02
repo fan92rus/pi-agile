@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const preflight = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'preflight.mjs');
+
+test('preflight rebases a reused worktree onto the fresh base and preserves uncommitted work', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-worktree-'));
+  try {
+    const repo = path.join(dir, 'repo');
+    const worktree = path.join(dir, 'wt');
+    fs.mkdirSync(repo);
+    const git = (args, cwd = repo) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+    assert.equal(git(['init', '-q']).status, 0);
+    git(['config', 'user.email', 'test@example.com']);
+    git(['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(repo, 'base.txt'), 'base\n');
+    const scripts = path.join(repo, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts');
+    fs.mkdirSync(path.join(scripts, 'lib'), { recursive: true });
+    for (const relative of ['gates.mjs', 'merge-lock.mjs', 'lib/change-set.mjs', 'lib/test-command.mjs', 'lib/suite-env.mjs']) {
+      const source = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', relative);
+      fs.copyFileSync(source, path.join(scripts, relative));
+    }
+    const commitTree = (message) => {
+      const tree = git(['write-tree']).stdout.trim();
+      const parent = git(['rev-parse', 'HEAD']);
+      const args = ['commit-tree', tree, '-m', message];
+      if (parent.status === 0) args.splice(2, 0, '-p', parent.stdout.trim());
+      const commit = git(args);
+      assert.equal(commit.status, 0, commit.stderr);
+      assert.equal(git(['update-ref', 'HEAD', commit.stdout.trim()]).status, 0);
+    };
+    assert.equal(git(['add', '.']).status, 0);
+    commitTree('initial');
+
+    const shim = path.join(dir, 'bd-shim.mjs');
+    fs.writeFileSync(shim, 'console.log("{}");\n');
+    const acceptance = path.join(dir, 'acceptance.md');
+    const criteria = path.join(dir, 'criteria.md');
+    fs.writeFileSync(acceptance, 'acceptance\n');
+    fs.writeFileSync(criteria, 'criteria\n');
+    const env = {
+      ...process.env,
+      TF_MVP_REPO: repo,
+      TF_MVP_WORKTREE_CWD: worktree,
+      TF_MVP_BRANCH: 'tf-campaign/test-leaf',
+      TF_MVP_TASK_ID: 'test-1',
+      TF_MVP_ACCEPTANCE_FILE: acceptance,
+      TF_MVP_CRITERIA_FILE: criteria,
+      TF_MVP_BD_BIN: `node ${shim}`,
+    };
+    const runPreflight = () => spawnSync(process.execPath, [preflight], { cwd: repo, encoding: 'utf8', env });
+    assert.equal(runPreflight().status, 0);
+
+    fs.writeFileSync(path.join(worktree, 'leaf.txt'), 'uncommitted leaf work\n');
+    fs.writeFileSync(path.join(repo, 'new-base-file.txt'), 'new base\n');
+    assert.equal(git(['add', '.']).status, 0);
+    commitTree('advance base');
+    const result = runPreflight();
+    assert.equal(result.status, 0, `preflight failed: ${result.stderr || result.stdout}`);
+    const baseSha = git(['rev-parse', 'HEAD']).stdout.trim();
+    assert.equal(git(['rev-parse', 'HEAD'], worktree).stdout.trim(), baseSha);
+    const gate = spawnSync(process.execPath, [path.join(worktree, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'gates.mjs'), 'quick'], {
+      cwd: worktree,
+      encoding: 'utf8',
+      env: { ...env, TF_MVP_WORKTREE_CWD: worktree, TF_MVP_FILES_HINT: 'leaf.txt' },
+    });
+    assert.equal(gate.status, 0, `leaf gate reported out-of-scope changes: ${gate.stderr || gate.stdout}`);
+    assert.match(gate.stdout, /GATES OK/, 'leaf gate must complete successfully after relaunch');
+    assert.equal(fs.readFileSync(path.join(worktree, 'leaf.txt'), 'utf8'), 'uncommitted leaf work\n');
+    assert.match(fs.readFileSync(path.join(worktree, 'new-base-file.txt'), 'utf8'), /^new base\r?\n$/);
+    assert.equal(fs.readFileSync(path.join(worktree, '.taskflow-mvp', 'base-sha.txt'), 'utf8').trim(), baseSha);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
