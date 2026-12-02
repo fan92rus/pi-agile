@@ -1,10 +1,11 @@
 /** pi-agile — plan, launch and manage campaigns through Pi tools. */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolve } from "node:path";
 import { Type } from "@sinclair/typebox";
 
 import { runLaunch } from "./launch.ts";
+import { deliverLeafFailure, type WakeContext, type WakePi } from "./leaf-wake.ts";
 import { statusReport } from "./status.ts";
 import { installTaskflowAssets, packageRoot, readVersion } from "./taskflow-install.ts";
 import { getTaskflowHost, taskflowLaunchTool } from "./taskflow-launch.ts";
@@ -19,7 +20,43 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   const campaignCwds = new Map<string, string>();
   const runCwd = (cwd: string | undefined, runId: string | undefined, fallback: string) =>
     resolve(fallback, cwd?.trim() || (runId && campaignCwds.get(runId.trim())) || ".");
+
+  // Immediate leaf-failure wakeups for detached campaigns (owner request): a leaf failing mid-campaign
+  // used to stay invisible until the whole run reached its terminal state. The host emits a
+  // run_terminal wait event when a leaf sub-flow ends non-completed; each notice is delivered through
+  // the shared one-wake-per-idle-session guard (Symbol pi.idle-wake.v1, see leaf-wake.ts), so a
+  // notice racing pi-intercom/pi-subagents joins the turn they already started instead of throwing
+  // "Agent is already processing a prompt".
+  let unsubscribeFailureWatcher: (() => boolean) | undefined;
+  let boundHostCwd: string | undefined;
+  async function bindFailureWatcher(cwd: string): Promise<void> {
+    if (boundHostCwd === cwd) return;
+    const host = await getTaskflowHost(pi, cwd);
+    // Only one bound cwd at a time: rebinding to another repo unsubscribes the previous
+    // listener (registerWaitListener returns an unsubscribe), so campaigns run in cwd A,
+    // then B, then A again never register the A listener twice.
+    unsubscribeFailureWatcher?.();
+    unsubscribeFailureWatcher = host.registerWaitListener((event) => {
+      if (event.type !== "run_terminal" || event.status === "completed") return;
+      const state = host.status(event.runId);
+      const phases = (state?.phases ?? {}) as Record<string, { id?: string; status?: string; error?: string }>;
+      const leaf = Object.values(phases)
+        .filter((phase) => typeof phase.id === "string" && phase.id.startsWith("leaf-"))
+        .find((phase) => phase.status === "failed");
+      const errorLine = leaf?.error ?? event.error ?? event.diagnostics?.join("\n") ?? "leaf sub-flow failed";
+      if (!liveCtx) return; // no live session to wake; the report stays lease-latched on disk
+      deliverLeafFailure(pi as unknown as WakePi, liveCtx as unknown as WakeContext,
+        `Campaign ${event.runId}: leaf phase failed\nPhase: ${leaf?.id ?? "unknown"}\nError: ${errorLine}`);
+    });
+    boundHostCwd = cwd;
+  }
+
+  // Live extension context: wait events fire outside any turn, and the wake guard needs
+  // ctx.isIdle()/ctx.sessionManager. Pi's ctx throws once stale (session replaced), so the
+  // freshest session_start wins.
+  let liveCtx: ExtensionContext | undefined;
   pi.on("session_start", (_event, ctx) => {
+    liveCtx = ctx;
     try {
       installTaskflowAssets({ sourceRoot: root, projectRoot: ctx.cwd, version });
     } catch (e) {
@@ -48,7 +85,10 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const result = await runLaunch(params, { cwd: ctx.cwd, ui: ctx.ui, getHost: (cwd) => getTaskflowHost(pi, cwd) });
-      if (result.action === "start") campaignCwds.set(result.runId, result.cwd);
+      if (result.action === "start") {
+        campaignCwds.set(result.runId, result.cwd);
+        await bindFailureWatcher(result.cwd);
+      }
       return textResult(JSON.stringify(result, null, 2));
     },
   });

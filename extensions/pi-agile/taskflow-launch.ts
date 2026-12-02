@@ -15,7 +15,9 @@ interface LaunchRequest {
 }
 
 // Older pi-taskflow builds have the controls but not the public launch method.
-export type TaskflowHost = Pick<HostControls, "attach" | "status" | "stop" | "wait"> & {
+// registerWaitListener: leaf-failure wakeups (leaf-wake.ts) subscribe to the host's wait events;
+// present in current builds, omitted by older ones only together with emitWaitEvent itself.
+export type TaskflowHost = Pick<HostControls, "attach" | "status" | "stop" | "wait" | "registerWaitListener"> & {
   launch?: (request: LaunchRequest) => Promise<{ runId: string; state: NonNullable<ReturnType<HostControls["status"]>> }>;
 };
 
