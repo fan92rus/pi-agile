@@ -1,0 +1,44 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { runLaunch } from "../extensions/pi-agile/launch.ts";
+
+const epic = { id: "E", title: "Campaign", status: "open" };
+const leaves = [
+  { id: "A", title: "First", status: "open", description: "Файлы: a.js\nAcceptance: passes" },
+  { id: "B", title: "Second", status: "open", description: "Файлы: b.js\nAcceptance: passes" },
+];
+const run = async ([command, ...args]) => {
+  if (command === "show") return JSON.stringify(args.slice(0, -1).map((id) => ({ E: epic, A: leaves[0], B: leaves[1] })[id]));
+  if (command === "list" && args[0] === "--parent") return JSON.stringify(args[1] === "E" ? leaves.map(({ id }) => ({ id })) : []);
+  assert.fail(`unexpected bd read: ${command}`);
+};
+
+test("start result stays compact and reports run status, leaf progress, and errors", async () => {
+  const state = {
+    runId: "run-compact",
+    status: "running",
+    // Deliberately mimic the large inline Taskflow definition on the host state.
+    def: { phases: [{ id: "large", prompt: "campaign definition ".repeat(12_000) }] },
+    phases: {
+      "leaf-A": { status: "done" },
+      "leaf-B": { status: "failed", error: "review failed" },
+    },
+  };
+  const host = { launch: async () => ({ runId: "run-compact", state }) };
+  const result = await runLaunch({ epic: "E", testCommand: "npm test" }, {
+    cwd: process.cwd(), run, getHost: () => host,
+  });
+
+  const serialized = JSON.stringify(result);
+  assert.ok(serialized.length < 2_000, `payload was ${serialized.length} chars`);
+  assert.equal(result.runId, "run-compact");
+  assert.equal(result.status, "running");
+  assert.deepEqual(result.leaves, [
+    { id: "A", status: "done" },
+    { id: "B", status: "failed", error: "review failed" },
+  ]);
+  assert.deepEqual(result.errors, ["B: review failed"]);
+  assert.deepEqual(result.state, { runId: "run-compact", status: "running" });
+  assert.equal(serialized.includes("campaign definition"), false);
+  assert.equal(serialized.includes('"def"'), false);
+});
