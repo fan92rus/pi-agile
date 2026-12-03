@@ -192,6 +192,11 @@ class RpcClient {
     });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => { this.stderr += chunk; });
+    child.once("error", (error) => {
+      error.rpcStartupFailure = true;
+      this.spawnError = error;
+      for (const waiter of [...this.waiters]) waiter();
+    });
   }
 
   async send(record, id) {
@@ -203,8 +208,13 @@ class RpcClient {
 
   async command(record, timeoutMs = 30000) {
     const id = `rpc-${Math.random().toString(36).slice(2)}`;
-    await this.send(record, id);
-    return this.waitFor((frame) => frame.type === "response" && frame.id === id, timeoutMs);
+    try {
+      await this.send(record, id);
+      return await this.waitFor((frame) => frame.type === "response" && frame.id === id, timeoutMs);
+    } catch (error) {
+      if (this.spawnError) throw this.spawnError;
+      throw error;
+    }
   }
 
   async waitFor(predicate, timeoutMs = 30000) {
@@ -212,6 +222,7 @@ class RpcClient {
     while (true) {
       const found = this.frames.find(predicate);
       if (found) return found;
+      if (this.spawnError) throw this.spawnError;
       if (Date.now() >= deadline) {
         throw new Error(`RPC wait timed out; frames: ${this.frames.map((f) => f.type ?? f.customType).join(",")}; stderr: ${this.stderr.slice(-500)}`);
       }
@@ -251,7 +262,19 @@ async function waitForProcessExit(pid, timeoutMs = 5000) {
   assert.fail(`detached child ${pid} survived stop`);
 }
 
-test("RPC launch through the real agile plugin shows canonical widget, one result and no orphan", { timeout: 180000 }, async () => {
+async function retryStartupOnce(run) {
+  try {
+    return await run();
+  } catch (error) {
+    const startupFailure = error.rpcStartupFailure === true && (error.code === "ENOENT" || error.code === "ECONNREFUSED");
+    if (!startupFailure) throw error;
+    console.warn(`[rpc-test] retrying once after startup/transport failure: ${error.message}`);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return run();
+  }
+}
+
+test("RPC launch through the real agile plugin shows canonical widget, one result and no orphan", { timeout: 180000 }, async () => retryStartupOnce(async () => {
   const cli = findCli();
   assert.ok(cli, "Pi CLI entry point must be installed for the RPC harness");
   const renderer = findRenderer();
@@ -353,4 +376,4 @@ register(new URL("./hooks.mjs", import.meta.url).href);
       }
     }
   }
-});
+}));
