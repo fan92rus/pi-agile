@@ -44,6 +44,20 @@ test("idle session with a free window: wake via sendUserMessage and reserve the 
 
 test("busy session: append via sendMessage, no reservation, no turn", () => observe());
 
+test("throwing sendUserMessage: append fallback, window stays free for the next attempt (R1-b1)", () => {
+  const ctx = mkCtx();
+  const pi = mkPi();
+  pi.sendUserMessage = () => { throw new Error("racing preflight"); };
+  const r = deliverLeafFailure(pi, ctx, "leaf failed");
+  assert.equal(r.action, "append", "a failed wake falls through to the append path");
+  assert.equal(r.sent, true, "the notice is still delivered via sendMessage");
+  assert.equal(reservation(ctx.sessionManager)?.sentAt, undefined, "a failed wake latches nothing");
+  // The window is free: a subsequent delivery wakes.
+  const pi2 = mkPi();
+  const r2 = deliverLeafFailure(pi2, ctx, "leaf failed again");
+  assert.equal(r2.action, "wake", "the next delivery wakes despite the earlier failure");
+});
+
 function observe() {
   const ctx = mkCtx({ idle: false });
   const pi = mkPi();

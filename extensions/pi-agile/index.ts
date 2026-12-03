@@ -31,7 +31,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   let boundHostCwd: string | undefined;
   async function bindFailureWatcher(cwd: string): Promise<void> {
     if (boundHostCwd === cwd) return;
-    const host = await getTaskflowHost(pi, cwd);
+    const host = await getTaskflowHost(pi, cwd, wakeSurfaces());
     // Only one bound cwd at a time: rebinding to another repo unsubscribes the previous
     // listener (registerWaitListener returns an unsubscribe), so campaigns run in cwd A,
     // then B, then A again never register the A listener twice.
@@ -58,6 +58,17 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   // ctx.isIdle()/ctx.sessionManager. Pi's ctx throws once stale (session replaced), so the
   // freshest session_start wins.
   let liveCtx: ExtensionContext | undefined;
+  /**
+   * Idle/wake surfaces handed to the fork host so its detached-view joins the SAME
+   * pi.idle-wake.v1 reservation namespace as the leaf-failure watcher (key drift fix,
+   * contract-consistency review 2026-12-03). Undefined while no session is live: the
+   * fork then stays wake-free (append-only), which is safe.
+   */
+  function wakeSurfaces(): { isIdle: () => boolean; sessionManager: { getSessionId(): string } } | undefined {
+    if (!liveCtx) return undefined;
+    const ctx = liveCtx;
+    return { isIdle: () => ctx.isIdle(), sessionManager: ctx.sessionManager };
+  }
   pi.on("session_start", (_event, ctx) => {
     liveCtx = ctx;
     try {
@@ -68,7 +79,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
     void (async () => {
       try {
         const cwd = resolve(ctx.cwd);
-        const host = await getTaskflowHost(pi, cwd);
+        const host = await getTaskflowHost(pi, cwd, wakeSurfaces());
         const runs = host.listRuns?.() ?? host.list?.() ?? [];
         const active = runs.filter((run) => run.status === "running"
           && run.flowName.startsWith("agile-campaign-")
@@ -101,7 +112,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       bundleScript: Type.Optional(Type.String({ description: "Dry-run snapshot only: STEP 0 context bundle script" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      const result = await runLaunch(params, { cwd: ctx.cwd, ui: ctx.ui, getHost: (cwd) => getTaskflowHost(pi, cwd) });
+      const result = await runLaunch(params, { cwd: ctx.cwd, ui: ctx.ui, getHost: (cwd) => getTaskflowHost(pi, cwd, wakeSurfaces()) });
       if (result.action === "start") {
         campaignCwds.set(result.runId, result.cwd);
         await bindFailureWatcher(result.cwd);
@@ -142,7 +153,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const runId = params.runId?.trim();
       if (!runId) return textResult(statusReport({ cwd: params.cwd }));
-      const host = await getTaskflowHost(pi, runCwd(params.cwd, runId, ctx.cwd));
+      const host = await getTaskflowHost(pi, runCwd(params.cwd, runId, ctx.cwd), wakeSurfaces());
       const state = host.status(runId);
       if (!state) throw new Error(`run ${runId} not found`);
       return textResult(JSON.stringify({ runId, state }, null, 2));

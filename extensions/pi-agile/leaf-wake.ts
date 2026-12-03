@@ -93,14 +93,17 @@ export function deliverLeafFailure(
   opts: WakeOptions = {},
 ): { action: "wake" | "append"; woke: boolean; sent: boolean } {
   const now = opts.now ?? Date.now;
-  if (shouldWakeForLeafFailure(ctx, { ...opts, now })) {
-    if (typeof pi.sendUserMessage === "function") {
-      reservationFor(ctx.sessionManager).sentAt = now();
+  if (shouldWakeForLeafFailure(ctx, { ...opts, now }) && typeof pi.sendUserMessage === "function") {
+    try {
       pi.sendUserMessage(content, { deliverAs: "steer" });
+      // Latch only after a successful send (review R1-b1): a failed wake must not
+      // suppress the next legitimate wake within the shared TTL.
+      reservationFor(ctx.sessionManager).sentAt = now();
       return { action: "wake", woke: true, sent: true };
+    } catch {
+      // The wake raced a pending preflight and threw: fall through to the append path
+      // with the window still free for this or another extension's next attempt.
     }
-    // No wake channel: fall through to the append path rather than latch a reservation
-    // for a wake that will not be sent (would block other extensions for the TTL).
   }
   pi.sendMessage(
     { customType: "pi-agile-leaf-failure", content: [{ type: "text", text: content }], display: true },

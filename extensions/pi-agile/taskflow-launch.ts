@@ -24,17 +24,25 @@ export type TaskflowHost = Pick<HostControls, "attach" | "status" | "stop" | "wa
 };
 
 const hosts = new WeakMap<ExtensionAPI, Map<string, Promise<TaskflowHost>>>();
-export function getTaskflowHost(pi: ExtensionAPI, cwd: string): Promise<TaskflowHost> {
+/**
+ * wake = the idle/wake coordination surfaces (same objects the leaf-failure watcher uses).
+ * The fork's detached-view joins the pi.idle-wake.v1 contract keyed by the sessionManager:
+ * passing OUR manager object is what makes Side A (leaf-wake) and Side B (detached-view)
+ * share one reservation namespace - omitting it leaves the fork waking unconditionally and
+ * a leaf failure delivering twice (contract-consistency review, 2026-12-03).
+ */
+export function getTaskflowHost(pi: ExtensionAPI, cwd: string, wake?: { isIdle: () => boolean; sessionManager: { getSessionId(): string } }): Promise<TaskflowHost> {
   const root = resolve(cwd);
   let byRoot = hosts.get(pi);
   if (!byRoot) hosts.set(pi, byRoot = new Map());
-  let host = byRoot.get(root);
+  const cacheKey = wake ? `${root}\u0000${wake.sessionManager.getSessionId()}` : root;
+  let host = byRoot.get(cacheKey);
   if (!host) {
-    host = import("pi-taskflow/host").then(({ createTaskflowHost }) => createTaskflowHost(pi, { cwd: root })).catch((error) => {
-      byRoot.delete(root);
+    host = import("pi-taskflow/host").then(({ createTaskflowHost }) => createTaskflowHost(pi, { cwd: root, isIdle: wake?.isIdle, sessionManager: wake?.sessionManager })).catch((error) => {
+      byRoot!.delete(cacheKey);
       throw new Error("Could not load pi-taskflow/host; install or sync the Taskflow fork build", { cause: error });
     });
-    byRoot.set(root, host);
+    byRoot.set(cacheKey, host);
   }
   return host;
 }
