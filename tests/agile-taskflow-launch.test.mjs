@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
+import { getTaskflowHost, taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
+import { createDetachedRunView } from "../node_modules/pi-taskflow/dist/detached-view.js";
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
 
 function fixture() {
@@ -100,6 +101,52 @@ test("unknown actions return an error without stopping a run", async () => {
   const fx = fixture();
   assert.deepEqual(await fx.run({ action: "stpo", flow: "saved-flow", runId: "run-1" }), { ok: false, error: { message: "unsupported action: stpo" } });
   assert.deepEqual(fx.calls, []);
+});
+
+test("production host registration keys wake surfaces by the live session", async () => {
+  const pi = {};
+  const first = getTaskflowHost(pi, process.cwd(), { isIdle: () => true, sessionManager: { getSessionId: () => "session-a" } });
+  const second = getTaskflowHost(pi, process.cwd(), { isIdle: () => true, sessionManager: { getSessionId: () => "session-b" } });
+  assert.notStrictEqual(await first, await second);
+});
+
+test("agile_taskflow launch respects the shared idle-wake reservation", async (t) => {
+  const key = Symbol.for("pi.idle-wake.v1");
+  const reservations = globalThis[key] ?? (globalThis[key] = new WeakMap());
+
+  for (const scenario of [
+    { name: "fresh reservation from another extension in this session suppresses wake", owner: "current", sentAt: Date.now(), expected: 0 },
+    { name: "fresh reservation from a different session is replaced and allows wake", owner: "foreign", sentAt: Date.now(), expected: 1 },
+    { name: "expired same-session reservation allows wake", owner: "current", sentAt: Date.now() - 10_001, expected: 1 },
+  ]) {
+    await t.test(scenario.name, async () => {
+      const manager = { getSessionId: () => "current" };
+      reservations.set(manager, { sessionId: scenario.owner, sentAt: scenario.sentAt });
+      const wake = { isIdle: () => true, sessionManager: manager };
+      const calls = [];
+      const pi = {
+        sendMessage() {},
+        sendUserMessage() { calls.push("sendUserMessage"); },
+      };
+      // The launch double delegates terminal handling to Taskflow's production detached view;
+      // only process spawning is replaced. Its wake decision reads the shared reservation itself.
+      const fx = fixture();
+      fx.host.launch = async () => {
+        createDetachedRunView({
+          pi, ui: { setWidget() {}, setStatus() {} }, cwd: process.cwd(), runId: "run-1",
+          isIdle: wake.isIdle, sessionManager: wake.sessionManager,
+          load: () => ({ status: "completed", flowName: "test-flow", phases: {}, def: { phases: [] } }),
+          setInterval: () => undefined, clearInterval() {},
+        }).start();
+        return { runId: "run-1", state: { status: "running" } };
+      };
+      const run = taskflowLaunchTool(pi, { cwd: "/repo", ui: "fake-ui" }, () => fx.host, wake);
+      assert.deepEqual(await run({ flow: "agile-campaign-EPIC", ownership: "detached" }), {
+        ok: true, result: { runId: "run-1", state: { status: "running" } },
+      });
+      assert.equal(calls.length, scenario.expected);
+    });
+  }
 });
 
 test("campaign start sends the trusted inline definition directly to host.launch", async () => {
