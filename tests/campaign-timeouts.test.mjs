@@ -96,6 +96,48 @@ test('script phases stay inside the engine cap and gates holds the suite lock', 
   const mergeSource = fs.readFileSync(path.join(mvp, 'scripts', 'merge.mjs'), 'utf8');
   assert.match(mergeSource, /withLock\(suiteLock/, 'the merge suite run must share the same lock');
   assert.match(mergeSource, /ownerEnv: 'TF_MVP_TEST_LOCK_OWNER'/, 'the merge suite run must recognise a nested run too');
+  // The merge phase's default suite-lock wait must stay inside the merge phase template budget:
+  // a template-timeout kill in the merge window skips the finally block, losing the operator-stash
+  // restore/artifact and orphaning the merge lock (audit 2026-12-03; merge.mjs default 1200000,
+  // flow.json merge timeout 1500000).
+  const mergePhaseTimeouts = [];
+  for (const file of ['flow.json', 'final-cycle.json', 'loop-flow.json']) {
+    const def = JSON.parse(fs.readFileSync(path.join(mvp, file), 'utf8'));
+    const walk = (phases, trail) => {
+      for (const phase of phases || []) {
+        if (phase.id === 'merge' && phase.type === 'script') mergePhaseTimeouts.push(phase.timeout);
+        if (phase.phases) walk(phase.phases, [...trail, phase.id]);
+        if (phase.def?.phases) walk(phase.def.phases, [...trail, phase.id]);
+      }
+    };
+    walk(def.phases, []);
+  }
+  assert.ok(mergePhaseTimeouts.length > 0, 'a merge script phase must exist in the templates');
+  const mergeWaitDefault = Number(mergeSource.match(/TF_MVP_TEST_LOCK_WAIT_MS \|\| (\d+)/)?.[1]);
+  for (const t of mergePhaseTimeouts) {
+    assert.ok(
+      mergeWaitDefault < t,
+      `merge suite-lock default wait ${mergeWaitDefault} must stay below merge phase timeout ${t} (template-kill would skip the finally block)`,
+    );
+  }
+  // The recheck phase runs the same full suite; its timeout must exceed the merge default too
+  // (the 300000 recheck cap physically could not fit a ~360s test:unit and killed leaf 24h.3).
+  const recheckTimeouts = [];
+  for (const file of ['flow.json', 'final-cycle.json', 'loop-flow.json']) {
+    const def = JSON.parse(fs.readFileSync(path.join(mvp, file), 'utf8'));
+    const walk = (phases, trail) => {
+      for (const phase of phases || []) {
+        if (phase.id === 'recheck' && phase.type === 'script') recheckTimeouts.push(phase.timeout);
+        if (phase.phases) walk(phase.phases, [...trail, phase.id]);
+        if (phase.def?.phases) walk(phase.def.phases, [...trail, phase.id]);
+      }
+    };
+    walk(def.phases, []);
+  }
+  assert.ok(recheckTimeouts.length > 0, 'a recheck script phase must exist in the templates');
+  for (const t of recheckTimeouts) {
+    assert.ok(t >= 1_500_000, `recheck timeout ${t} must be >= 1500000 (a full test:unit runs ~360s; the 300s cap killed leaf 24h.3 twice)`);
+  }
 });
 
 test('two concurrent full suites serialize behind the machine-wide suite lock', async () => {
