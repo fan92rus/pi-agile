@@ -62,7 +62,9 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
    * Idle/wake surfaces handed to the fork host so its detached-view joins the SAME
    * pi.idle-wake.v1 reservation namespace as the leaf-failure watcher (key drift fix,
    * contract-consistency review 2026-12-03). Undefined while no session is live: the
-   * fork then stays wake-free (append-only), which is safe.
+   * fork host then has no coordination surfaces and its detached view falls back to
+   * the fork's unconditional-wake path — this path is only reachable before the first
+   * session_start (no live session to wake), so it is not a double-wake risk.
    */
   function wakeSurfaces(): { isIdle: () => boolean; sessionManager: { getSessionId(): string } } | undefined {
     if (!liveCtx) return undefined;
@@ -135,7 +137,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       timeoutMs: Type.Optional(Type.Integer({ description: "Maximum time to wait for the run; does not stop it" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      const run = taskflowLaunchTool(pi, { cwd: runCwd(params.cwd, params.runId, ctx.cwd), ui: ctx.ui });
+      const run = taskflowLaunchTool(pi, { cwd: runCwd(params.cwd, params.runId, ctx.cwd), ui: ctx.ui }, undefined, wakeSurfaces());
       const result = await run(params);
       if (!result.ok) throw new Error(result.error.message);
       return textResult(JSON.stringify(result, null, 2));

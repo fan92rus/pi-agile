@@ -91,8 +91,10 @@ export function taskflowLaunchTool(
   pi: ExtensionAPI,
   ctx: { cwd: string; ui: TaskflowUi },
   hostFactory?: (pi: ExtensionAPI, opts: { cwd: string }) => TaskflowHost,
+  /** Idle/wake surfaces for the fork's reservation contract (round-2 review: the agile_taskflow path must share them too). */
+  wake?: { isIdle: () => boolean; sessionManager: { getSessionId(): string } },
 ) {
-  const getHost = () => hostFactory ? hostFactory(pi, { cwd: ctx.cwd }) : getTaskflowHost(pi, ctx.cwd);
+  const getHost = () => hostFactory ? hostFactory(pi, { cwd: ctx.cwd }) : getTaskflowHost(pi, ctx.cwd, wake);
   return async (input: TaskflowLaunchInput) => {
     try {
       const action = input.action ?? "start";
