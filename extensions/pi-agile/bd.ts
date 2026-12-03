@@ -78,6 +78,14 @@ export interface EpicTree {
   epic: BdIssue;
   /** Children of the epic that have no children of their own (direct children only). */
   leaves: BdIssue[];
+  /**
+   * Direct children EXCLUDED from `leaves` because they have children of their own.
+   * A closed placeholder child (bd leaves it behind after reparent experiments, seen live:
+   * taskflow-bk5.1) silently turns a work leaf into a non-leaf, and the campaign launches
+   * without it. Surfaced so the launcher can warn instead of the operator finding out from
+   * a half-launched epic.
+   */
+  nonLeaves: string[];
 }
 
 /**
@@ -95,9 +103,11 @@ export async function readEpic(run: BdRunner, epicId: string, cwd: string): Prom
 
   const childIds = await listChildIds(run, epicId, cwd);
   const leafIds: string[] = [];
+  const nonLeaves: string[] = [];
   for (const id of childIds) {
     if ((await listChildIds(run, id, cwd)).length === 0) leafIds.push(id);
+    else nonLeaves.push(id);
   }
   const leaves = await showIssues(run, leafIds, cwd);
-  return { epic, leaves };
+  return { epic, leaves, nonLeaves };
 }

@@ -119,8 +119,10 @@ T("agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, d
   // read-only: only show / list --parent were issued
   for (const c of calls) assert.ok(c[0] === "show" || (c[0] === "list" && c[1] === "--parent"), c.join(" "));
 
-  // no bundleScript warning when one is given; the copyable subagent call is present
-  assert.deepEqual(plan.warnings, []);
+  // no bundleScript warning when one is given; the copyable subagent call is present.
+  // The fixture's P holds a child, so exactly one nonLeaves warning is expected (2026-12-03).
+  assert.equal(plan.warnings.length, 1);
+  assert.match(plan.warnings[0], /NOT campaign leaves/);
   // the copyable call matches the subagent API: workflow (not workflowScriptPath), timeoutMs inside options
   assert.ok(plan.call.startsWith("subagent({ workflow: "), plan.call);
   assert.ok(!plan.call.includes("workflowScriptPath"), plan.call);
@@ -132,8 +134,9 @@ T("agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, d
 T("agile_run: bundleScript absent -> warning in the output, args carry no bundleScript", async () => {
   const plan = await planLaunch(BASE, { cwd: "/repo", run: mockBd(fixtureData()) });
   assert.equal(plan.args.bundleScript, undefined);
-  assert.equal(plan.warnings.length, 1);
-  assert.match(plan.warnings[0], /bundleScript/);
+  assert.equal(plan.warnings.length, 2);
+  assert.match(plan.warnings[0], /NOT campaign leaves/);
+  assert.match(plan.warnings[1], /bundleScript/);
 });
 
 T("agile_run: files_hint is the Файлы: line up to the sentence end; a path after that dot stays out, length capped", async () => {
@@ -153,9 +156,10 @@ T("agile_run: leaf without a Файлы: line -> empty files_hint and a warning;
   const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) });
   const l2 = plan.args.bdTasks.find((t) => t.id === "L2");
   assert.equal(l2.files_hint, "");
-  assert.equal(plan.warnings.length, 1);
-  assert.match(plan.warnings[0], /L2/);
-  assert.match(plan.warnings[0], /Файлы:/);
+  assert.equal(plan.warnings.length, 2);
+  const hintWarning = plan.warnings.find((w) => /L2/.test(w) && /Файлы:/.test(w));
+  assert.ok(hintWarning, "the L2 files-hint warning is present");
+  assert.ok(plan.warnings.some((w) => /NOT campaign leaves/.test(w)), "the nonLeaves warning is present");
 });
 
 T("agile_run: Метод измерения: line -> measure (whole line, uncapped); absent -> measure stays '' (leaf unchanged)", async () => {

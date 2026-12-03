@@ -72,8 +72,9 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
   }
   const notes: string[] = [];
   let candidates: BdIssue[];
+  let nonLeaves: string[] = [];
   if (epic) {
-    ({ leaves: candidates } = await readEpic(run, epic, repo));
+    ({ leaves: candidates, nonLeaves } = await readEpic(run, epic, repo));
   } else {
     const shown = new Map((await showIssues(run, ids, repo)).map((issue) => [issue.id, issue]));
     candidates = [];
@@ -97,6 +98,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
     else notes.push(`skipped ${issue.id}: missing a non-empty Files:/Файлы: or Acceptance: field`);
   }
   if (!leaves.size) throw new Error(`${epic ? `epic ${epic}` : "task selection"} has no eligible open bd leaves`);
+  if (nonLeaves?.length) notes.push(`epic ${epic}: children with their own children are NOT campaign leaves: ${nonLeaves.join(", ")}`);
 
   const blockers = new Map<string, string[]>();
   for (const leaf of leaves.values()) {

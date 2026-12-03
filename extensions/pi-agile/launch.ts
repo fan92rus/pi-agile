@@ -147,6 +147,14 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   const testCommand = String(input.testCommand ?? "").trim();
   if (!epicId) throw new Error("epic is required (bd epic id)");
   if (!testCommand) throw new Error("testCommand is required (the host gate: no gate -> no launch)");
+  if (/(^|\s)[A-Za-z_][A-Za-z0-9_]*=\S*\s/.test(testCommand) && !/^"/.test(testCommand)) {
+    throw new Error(
+      'testCommand looks like it carries a shell env-prefix ("VAR=... cmd"). The gate spawns through'
+      + ' spawnSync without a shell, where an env prefix is executed as the program name (live failure:'
+      + ' PI_TASKFLOW_BUILTIN_AGENTS_DIR= ... -> spawnSync ENOENT, one campaign lost). Export the'
+      + ' variable in the environment or wrap the whole command in a shell script instead.',
+    );
+  }
 
   const mergeApproval = input.mergeApproval === undefined ? "auto" : String(input.mergeApproval).trim().toLowerCase();
   if (mergeApproval !== "auto" && mergeApproval !== "confirm") {
@@ -164,7 +172,7 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   const bundleScript = typeof input.bundleScript === "string" ? input.bundleScript.trim() : "";
   const cwd = input.cwd && String(input.cwd).trim() ? String(input.cwd).trim() : opts.cwd;
 
-  const { epic, leaves } = await readEpic(opts.run ?? runBd, epicId, cwd);
+  const { epic, leaves, nonLeaves } = await readEpic(opts.run ?? runBd, epicId, cwd);
   if (leaves.length === 0) throw new Error(`epic ${epicId} has no leaves (no children without children)`);
 
   const closedIds = new Set(leaves.filter((l) => l.status === "closed").map((l) => l.id));
@@ -178,6 +186,9 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   if (open.length === 0) throw new Error(`epic ${epicId} has no open leaves (nothing to launch)`);
 
   const warnings: string[] = [];
+  if (nonLeaves.length) {
+    warnings.push(`epic ${epicId}: children with their own children are NOT campaign leaves (closed placeholders do this): ${nonLeaves.join(", ")}. If one of them is real work, clean up its children and relaunch.`);
+  }
   const bdTasks = open.map((l) => toEngineLeaf(l, closedIds, warnings));
   const args: Record<string, unknown> = {
     description: `Close bd epic ${epicId} (${epic.title}): every open leaf merged and closed in bd`,
