@@ -65,11 +65,19 @@ if (fs.existsSync(worktree)) {
   // mx6anz2p died with SNAPSHOT OK cycle-0 then that exact error). Stale cycle artifacts must not
   // survive a preflight; current-run files (base-sha.txt, task.json, acceptance/criteria) are
   // rewritten or harmless.
+  // readdirSync returns bare names, so directory entries never contain '/': the previous
+  // 'snapshots[/]cycle-' alternative was dead code and stale snapshots/cycle-N dirs survived
+  // preflight, killing merge-gate with 'final cycle artifacts exist but its result is missing'
+  // (seen live: pi-agile-24h.1 run mx7olwna, stale cycle-1 from 19:40 of run mx7hytcn).
   const metadataDir = path.join(worktree, '.taskflow-mvp');
   if (fs.existsSync(metadataDir)) {
     for (const entry of fs.readdirSync(metadataDir)) {
-      if (!/^((diff|blockers)-cycle-|snapshots[\\/]cycle-)/.test(entry.replaceAll('\\', '/'))) continue;
-      fs.rmSync(path.join(metadataDir, entry), { recursive: true, force: true });
+      if (/^(diff|blockers)-cycle-/.test(entry)) {
+        fs.rmSync(path.join(metadataDir, entry), { recursive: true, force: true });
+      } else if (entry === 'snapshots') {
+        for (const snap of fs.readdirSync(path.join(metadataDir, 'snapshots')))
+          if (/^cycle-/.test(snap)) fs.rmSync(path.join(metadataDir, 'snapshots', snap), { recursive: true, force: true });
+      }
     }
   }
 } else {

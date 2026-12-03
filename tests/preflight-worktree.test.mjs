@@ -58,6 +58,15 @@ test('preflight rebases a reused worktree onto the fresh base and preserves unco
     assert.equal(runPreflight().status, 0);
 
     fs.writeFileSync(path.join(worktree, 'leaf.txt'), 'uncommitted leaf work\n');
+    // Stale cycle bookkeeping from the PREVIOUS run must not survive preflight: merge-gate
+    // reads leftover snapshots/cycle-* as "a final cycle ran but its result is missing" and
+    // fails the leaf before it starts (live: run mx7olwna died on a stale cycle-1 from 19:40).
+    // The snapshots subdirectory is the regression case: it used to survive because the
+    // cleanup regex expected a slash inside a bare readdirSync name.
+    fs.writeFileSync(path.join(worktree, '.taskflow-mvp', 'diff-cycle-1.patch'), 'stale');
+    fs.writeFileSync(path.join(worktree, '.taskflow-mvp', 'blockers-cycle-1.json'), '[]');
+    fs.mkdirSync(path.join(worktree, '.taskflow-mvp', 'snapshots', 'cycle-1'), { recursive: true });
+    fs.writeFileSync(path.join(worktree, '.taskflow-mvp', 'snapshots', 'cycle-1', 'snapshot-state.json'), '{}');
     fs.writeFileSync(path.join(repo, 'new-base-file.txt'), 'new base\n');
     assert.equal(git(['add', '.']).status, 0);
     commitTree('advance base');
@@ -75,6 +84,10 @@ test('preflight rebases a reused worktree onto the fresh base and preserves unco
     assert.equal(fs.readFileSync(path.join(worktree, 'leaf.txt'), 'utf8'), 'uncommitted leaf work\n');
     assert.match(fs.readFileSync(path.join(worktree, 'new-base-file.txt'), 'utf8'), /^new base\r?\n$/);
     assert.equal(fs.readFileSync(path.join(worktree, '.taskflow-mvp', 'base-sha.txt'), 'utf8').trim(), baseSha);
+    assert.equal(fs.existsSync(path.join(worktree, '.taskflow-mvp', 'diff-cycle-1.patch')), false, 'stale diff-cycle patch must be removed by preflight');
+    assert.equal(fs.existsSync(path.join(worktree, '.taskflow-mvp', 'blockers-cycle-1.json')), false, 'stale blockers-cycle file must be removed by preflight');
+    assert.equal(fs.existsSync(path.join(worktree, '.taskflow-mvp', 'snapshots', 'cycle-1')), false, 'stale snapshots/cycle-N dir must be removed by preflight');
+    assert.equal(fs.existsSync(path.join(worktree, '.taskflow-mvp', 'base-sha.txt')), true, 'current-run files must stay');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
