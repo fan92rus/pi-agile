@@ -86,7 +86,7 @@
       "type": "script",
       "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "recheck", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_TEST_COMMAND={args.testCommand}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
-      "timeout": 300000,
+      "timeout": 1500000,
       "dependsOn": ["final-fix"]
     },
     {

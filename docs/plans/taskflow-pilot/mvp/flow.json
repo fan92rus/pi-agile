@@ -498,7 +498,7 @@
         "TF_MVP_TEST_COMMAND={args.testCommand}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
-      "timeout": 300000,
+      "timeout": 1500000,
       "join": "any",
       "dependsOn": [
         "fix",
