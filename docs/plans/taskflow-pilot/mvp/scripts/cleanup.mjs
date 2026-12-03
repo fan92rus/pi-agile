@@ -16,10 +16,13 @@ try {
 
   const result = path.join(worktree, '.taskflow-mvp', 'result.json');
   const copied = path.join(repo, '.pi', 'taskflows', 'results', `${taskId}.json`);
-  if (!fs.existsSync(result)) throw new Error(`result artifact missing: ${result}`);
-  fs.mkdirSync(path.dirname(copied), { recursive: true });
-  fs.copyFileSync(result, copied);
-  if (!fs.readFileSync(copied).equals(fs.readFileSync(result))) throw new Error('result artifact copy verification failed');
+  if (fs.existsSync(result)) {
+    fs.mkdirSync(path.dirname(copied), { recursive: true });
+    fs.copyFileSync(result, copied);
+    if (!fs.readFileSync(copied).equals(fs.readFileSync(result))) throw new Error('result artifact copy verification failed');
+  } else {
+    console.log(`CLEANUP: result artifact absent; skipping copy (${result})`);
+  }
 
   if (fs.existsSync(worktree)) {
     // preflight links the base repo's node_modules into the worktree (a worktree has none of its

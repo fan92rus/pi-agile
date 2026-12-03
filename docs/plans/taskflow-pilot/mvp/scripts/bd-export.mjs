@@ -8,7 +8,7 @@ function run(command, args, cwd) {
   return r.stdout.trim();
 }
 const bdCmd = (process.env.TF_MVP_BD_BIN || 'bd').match(/\S+/g) || ['bd'];
-const allowedBeadsPath = (p) => p === '.beads' || p === '.beads/' || p === '.beads/issues.jsonl';
+const allowedBeadsPath = (p) => p === '.beads/issues.jsonl';
 try {
   const repo = process.env.TF_MVP_REPO;
   if (!repo) throw new Error('TF_MVP_REPO is required');
@@ -24,6 +24,9 @@ try {
     run('git', ['add', '--', '.beads/issues.jsonl'], repo);
     run('git', ['commit', '-m', 'chore: export beads issues'], repo);
   }
+  const afterCommit = run('git', ['status', '--porcelain'], repo);
+  const unexpectedAfterCommit = afterCommit.split(/\r?\n/).filter(Boolean).map(line => line.slice(3)).filter(path => !allowedBeadsPath(path));
+  if (unexpectedAfterCommit.length) throw new Error(`base repo dirty after bd export commit: ${unexpectedAfterCommit.join(', ')}`);
   const sha = run('git', ['rev-parse', 'HEAD'], repo);
   console.log(`BD EXPORT OK ${sha}`);
 } catch (e) { console.error(`BD EXPORT FAIL: ${e.message}`); process.exit(1); }

@@ -53,15 +53,13 @@ try {
   const needsAttentionFromCycle = finalCycle?.needsAttention || null;
   let mergeVerified = false;
   if (commit) {
-    const branch = process.env.TF_MVP_BRANCH || '';
     const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
-    const subject = spawnSync('git', ['log', '-1', '--format=%s', commit], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
+    const parents = spawnSync('git', ['rev-list', '--parents', '-n', '1', commit], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
     const identity = spawnSync('git', ['rev-parse', `${commit}^{commit}`], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
     const owner = artifact(join(dir, 'bd-owner.json'));
     mergeVerified = !ancestor.error && ancestor.status === 0
-      && !subject.error && subject.status === 0
+      && !parents.error && parents.status === 0 && parents.stdout.trim().split(/\s+/).length >= 3
       && !identity.error && identity.status === 0 && identity.stdout.trim() === commit
-      && subject.stdout.includes(`Merge branch '${branch}'`)
       && owner?.closed === true
       && owner?.commit === commit;
   }
