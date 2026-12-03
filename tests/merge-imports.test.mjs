@@ -57,6 +57,21 @@ test('merge rejects a dangling relative import before git add and reports its pa
   }
 });
 
+test('merge accepts dependency imports resolving through node_modules (junction to base deps)', () => {
+  const fixture = createMergeFixture("import '../node_modules/pi-taskflow/dist/detached-view.js';\n");
+  // The junction itself does not exist in this fixture, but the check must not even try to
+  // resolve it: imports through a node_modules path segment are dependency imports, proven
+  // resolvable by the leaf's gates, never tracked by git. Regression case: leaf
+  // pi-agile-24h.1 run mx7pqqgi died at merge with MERGE GATE OK already printed.
+  try {
+    const result = fixture.run();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.match(result.stdout, /MERGE OK/);
+  } finally {
+    fs.rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
 test('merge rejects imports inside template expressions', () => {
   const fixture = createMergeFixture("const value = `${import('./missing-template.mjs')}`;\n");
   try {
