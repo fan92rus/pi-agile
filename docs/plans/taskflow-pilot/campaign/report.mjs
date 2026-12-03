@@ -85,6 +85,7 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
       needsAttention: result.needsAttention || null,
       blockers: result.blockers || [],
       planning: result.planning || null,
+      ...(result.operatorStash ? { operatorStash: result.operatorStash } : {}),
       tokens: leafTokens,
     });
   }
@@ -93,7 +94,16 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
   const integrationFile = path.join(resultsDir, 'campaign-integration.json');
   let integration = null;
   try { integration = JSON.parse(fs.readFileSync(integrationFile, 'utf8')); } catch { integration = null; }
-  const summary = { status: failed ? 'failed' : 'merged', tasks: rows, tokens, integration };
+  // Operator WIP retained in a stash by a leaf merge (conflicted pop) must surface at the top:
+  // the campaign can be 'merged' while the operator's own edits sit unrecovered in git stash.
+  const operatorStashes = rows
+    .filter((row) => row.operatorStash)
+    .map((row) => ({ taskId: row.taskId, ...row.operatorStash }));
+  const summary = {
+    status: failed ? 'failed' : 'merged',
+    ...(operatorStashes.length ? { operatorStashes, warning: `${operatorStashes.length} leaf merge(s) could not restore operator WIP: it remains in the base repo's git stash (details in operatorStashes)` } : {}),
+    tasks: rows, tokens, integration,
+  };
   const output = JSON.stringify(summary, null, 2);
   if (campaignName) {
     fs.mkdirSync(resultsDir, { recursive: true });

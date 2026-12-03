@@ -192,3 +192,25 @@ test('campaign report rejects unsafe task ids', () => {
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('campaign report surfaces operator WIP retained in a stash (2026-12-03)', () => {
+  const repo = tempRepo();
+  try {
+    const results = path.join(repo, '.pi', 'taskflows', 'results');
+    fs.mkdirSync(results, { recursive: true });
+    const stash = { status: 'stash-retained', reason: 'conflict', wip: ['main.txt'], recover: 'git stash pop' };
+    fs.writeFileSync(path.join(results, 'T-STASH.json'), JSON.stringify({ ...result('merged'), operatorStash: stash }));
+    fs.writeFileSync(path.join(results, 'T-CLEAN.json'), JSON.stringify(result('merged')));
+
+    const runResult = run(repo, 'T-STASH,T-CLEAN', 'wave-stash');
+    assert.equal(runResult.status, 0, runResult.stderr);
+    const printed = JSON.parse(runResult.stdout);
+    assert.equal(printed.status, 'merged');
+    assert.deepEqual(printed.operatorStashes, [{ taskId: 'T-STASH', ...stash }]);
+    assert.match(printed.warning, /remains in the base repo's git stash/);
+    assert.equal(printed.tasks[0].operatorStash.status, 'stash-retained');
+    assert.equal(printed.tasks[1].operatorStash, undefined);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

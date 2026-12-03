@@ -162,6 +162,47 @@ test('merge gate accepts the unresolved placeholder left by a skipped final cycl
   }
 });
 
+test('merge gate accepts unrelated operator WIP: only .beads dirt is fatal (2026-12-03)', () => {
+  const cwd = mergeGateFixture();
+  try {
+    const gate = { initialPass: true, skipFinal: true, finalCycleNeeded: false, blockers: [], needsAttention: null };
+    fs.writeFileSync(path.join(cwd, 'operator.txt'), 'my wip\n'); // untracked, unrelated to the merge
+    const result = runMergeGate(cwd, gate, '{steps.final-cycles.output}');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /MERGE GATE OK/);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('merge gate still rejects unexpected .beads changes', () => {
+  const cwd = mergeGateFixture();
+  try {
+    const gate = { initialPass: true, skipFinal: true, finalCycleNeeded: false, blockers: [], needsAttention: null };
+    fs.mkdirSync(path.join(cwd, '.beads'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.beads', 'stray.json'), '{}\n');
+    const result = runMergeGate(cwd, gate, '{steps.final-cycles.output}');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /unexpected .beads changes/);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('merge gate accepts a dirty .beads/issues.jsonl (merge.mjs commits it)', () => {
+  const cwd = mergeGateFixture();
+  try {
+    const gate = { initialPass: true, skipFinal: true, finalCycleNeeded: false, blockers: [], needsAttention: null };
+    fs.mkdirSync(path.join(cwd, '.beads'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.beads', 'issues.jsonl'), '{}\n');
+    const result = runMergeGate(cwd, gate, '{steps.final-cycles.output}');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /MERGE GATE OK/);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test('merge gate rejects malformed final-cycle output', () => {
   const cwd = mergeGateFixture();
   try {

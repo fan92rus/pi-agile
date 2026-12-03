@@ -113,6 +113,27 @@ try {
     run(['add', '--', '.beads/issues.jsonl'], repo);
     run(['commit', '-m', 'chore(bd): export issues before merge'], repo);
   }
+  // Operator WIP is not leaf work: stash it away for the merge window and restore it right after.
+  // Measured 2026-12-02 (run mx69lx4x): a few uncommitted operator edits failed the whole campaign
+  // with 'MERGE GATE FAIL: base repo is not clean' — an hour of leaf work lost to unrelated dirt.
+  // The stash is created and popped around the merge only; if the pop conflicts (merge touched the
+  // same files), the WIP stays in the stash and the operator gets an explicit pointer artifact.
+  let operatorStash = false;
+  let operatorWip = '';
+  const operatorDirt = run(['status', '--porcelain'], repo).trim();
+  if (operatorDirt) {
+    operatorWip = operatorDirt;
+    const stashed = runAllow(['stash', 'push', '--include-untracked', '-m', `taskflow operator WIP before merge of ${branch}`], repo);
+    if (stashed.status !== 0) {
+      throw new Error(`base repo is dirty and the WIP cannot be stashed: ${(stashed.stderr || stashed.stdout).trim()}`);
+    }
+    operatorStash = true;
+    const postStashDirt = run(['status', '--porcelain'], repo).trim();
+    if (postStashDirt) throw new Error(`stash left the base repo dirty: ${postStashDirt.split('\n').slice(0, 5).join('; ')}`);
+  }
+  let popError;
+  let sha = '';
+  try {
   run(['rebase', baseSha], worktree);
   // Same machine-wide suite lock as gates.mjs: a merge test run must never
   // compete with a leaf's gate run for the same CPU/memory.
@@ -159,7 +180,41 @@ try {
       throw new Error((merged.stderr || merged.stdout || `git merge exited ${merged.status}`).trim());
     }
   }
-  const sha = run(['rev-parse', 'HEAD'], repo);
+  sha = run(['rev-parse', 'HEAD'], repo);
+  } finally {
+    // Restore the operator's WIP whatever the merge outcome; a conflicted pop keeps it in the
+    // stash (the artifact below says exactly where) and resets the tree to the merged state:
+    // a conflicted pop leaves UU (unmerged) entries behind, which would poison every later
+    // phase running in the base repo.
+    if (operatorStash) {
+      const popped = runAllow(['stash', 'pop'], repo);
+      if (popped.status !== 0) {
+        popError = (popped.stderr || popped.stdout || 'stash pop failed').trim() || `git stash pop exited ${popped.status}`;
+        runAllow(['reset', '--mixed', '-q'], repo);
+        const cleaned = runAllow(['checkout', '--', '.'], repo);
+        const leftDirt = run(['status', '--porcelain'], repo).trim();
+        if (cleaned.status === 0 && !leftDirt) {
+          console.error(`MERGE: operator WIP conflicts with the merged files; it remains in git stash (${operatorWip.split('\n').filter(Boolean).length} paths)`);
+        } else {
+          popError = `stash pop conflicted and the tree could not be cleaned: ${leftDirt.split('\n').slice(0, 5).join('; ')}`;
+          console.error(`MERGE: ${popError}`);
+        }
+      }
+    }
+  }
+  if (popError && operatorStash) {
+    const artifactDir = join(worktree, '.taskflow-mvp');
+    try {
+      mkdirSync(artifactDir, { recursive: true });
+      writeFileSync(join(artifactDir, 'operator-stash.json'), `${JSON.stringify({
+        status: 'stash-retained',
+        reason: popError,
+        wip: operatorWip.split(/\r?\n/).filter(Boolean),
+        recover: `git -C ${repo} stash pop  # conflicts: resolve, then git stash drop`,
+      }, null, 2)}\n`, 'utf8');
+    } catch { /* diagnostics must never mask the merge result */ }
+  }
+  const operatorStashRetained = Boolean(popError && operatorStash);
   mkdirSync(join(worktree, '.taskflow-mvp'), { recursive: true });
   writeFileSync(join(worktree, '.taskflow-mvp', 'merge-commit.txt'), `${sha}\n`, 'utf8');
   let campaignId;
@@ -198,6 +253,9 @@ try {
     }
     mkdirSync(join(sibling, '.taskflow-mvp'), { recursive: true });
     writeFileSync(join(sibling, '.taskflow-mvp', 'base-sha.txt'), `${sha}\n`, 'utf8');
+  }
+  if (operatorStash) {
+    console.log(`MERGE: operator WIP ${operatorStashRetained ? 'RETAINED IN STASH (conflicted pop; see .taskflow-mvp/operator-stash.json)' : 'restored from stash'}`);
   }
   process.env.TF_MVP_COMMIT = sha;
   console.log(`MERGE OK ${sha}`);

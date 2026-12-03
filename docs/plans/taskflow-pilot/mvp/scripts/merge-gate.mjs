@@ -18,7 +18,12 @@ try {
   const repo = process.env.TF_MVP_REPO;
   const branch = process.env.TF_MVP_BRANCH;
   if (!repo || !branch) throw new Error('TF_MVP_REPO and TF_MVP_BRANCH are required');
-  if (run(['status', '--porcelain'], repo)) throw new Error('base repo is not clean');
+  // Only .beads dirt is fatal here: merge.mjs commits issues.jsonl itself and any other .beads
+  // change is unexpected state. Operator WIP elsewhere in the tree is merge.mjs's job (it stashes
+  // it around the merge window), not a gate failure — an hour of leaf work used to die on
+  // 'base repo is not clean' because of a few unrelated uncommitted operator edits (run mx69lx4x).
+  const beadsDirt = run(['status', '--porcelain', '--', '.beads/', ':(exclude).beads/issues.jsonl'], repo);
+  if (beadsDirt) throw new Error(`base repo has unexpected .beads changes:\n${beadsDirt}`);
   const sha = run(['rev-parse', branch], repo);
   const reviewedFile = join(process.env.TF_MVP_WORKTREE_CWD || '', '.taskflow-mvp', 'reviewed-sha.txt');
   const reviewed = existsSync(reviewedFile) ? readFileSync(reviewedFile, 'utf8').trim() : (process.env.TF_MVP_REVIEWED_SHA || '').trim();

@@ -66,6 +66,9 @@ try {
       && owner?.commit === commit;
   }
   const status = mergeVerified ? 'merged' : blockersData?.needsFix ? 'blocked' : 'failed';
+  // Operator WIP that the merge could not restore (conflicted stash pop) is surfaced in the leaf
+  // result and then in the campaign summary: a retained stash must never be silent.
+  const operatorStash = artifact(join(dir, 'operator-stash.json'));
   const report = {
     taskId,
     status,
@@ -75,6 +78,7 @@ try {
     blockers,
     planning: artifact(join(dir, 'planning-result.json')),
     needsAttention: status === 'merged' ? null : (needsAttentionFromCycle || blockers.join('; ') || worker?.error || String(gates || recheck || 'Taskflow did not complete successfully')),
+    ...(operatorStash ? { operatorStash } : {}),
     freshTokens: Number(process.env.TF_MVP_FRESH_TOKENS || usage.input + usage.output),
     cacheReadTokens: Number(process.env.TF_MVP_CACHE_READ_TOKENS || usage.cacheRead)
   };
