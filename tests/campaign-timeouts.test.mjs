@@ -113,14 +113,50 @@ test('script phases stay inside the engine cap and gates holds the suite lock', 
     walk(def.phases, []);
   }
   assert.ok(mergePhaseTimeouts.length > 0, 'a merge script phase must exist in the templates');
+  // Budget arithmetic (review 2026-12-03 blocker): a merge window holds
+  // lock-wait + up to TWO full suite runs (rebase test + union-resolve re-test).
+  // It must fit the merge phase template timeout; the merge timeout itself must
+  // equal the engine script cap (1800000) to give the window maximum room.
+  // A template-kill in the merge window skips the finally block, losing the
+  // operator-stash restore/artifact and orphaning the merge lock.
   const mergeWaitDefault = Number(mergeSource.match(/TF_MVP_TEST_LOCK_WAIT_MS \|\| (\d+)/)?.[1]);
+  assert.ok(mergeWaitDefault > 0, 'merge.mjs must declare a numeric default suite-lock wait');
   for (const t of mergePhaseTimeouts) {
+    assert.equal(
+      t, 1_800_000,
+      `merge phase timeout ${t} must equal the engine script cap 1800000 (maximal legal budget)`,
+    );
+    // ~2 x 360s suites measured on this machine; leave headroom instead of asserting exact seconds.
     assert.ok(
-      mergeWaitDefault < t,
-      `merge suite-lock default wait ${mergeWaitDefault} must stay below merge phase timeout ${t} (template-kill would skip the finally block)`,
+      mergeWaitDefault + 2 * 420_000 < t,
+      `merge lock-wait ${mergeWaitDefault} + two 420s suites must stay below merge phase timeout ${t}`,
     );
   }
-  // The recheck phase runs the same full suite; its timeout must exceed the merge default too
+  // gates.mjs shares the same lock default; its window is wait + ONE suite and
+  // must fit the gates phase budget (1500000).
+  const gatesSourceTimeouts = [];
+  for (const file of ['flow.json', 'final-cycle.json', 'loop-flow.json']) {
+    const def = JSON.parse(fs.readFileSync(path.join(mvp, file), 'utf8'));
+    const walk = (phases, trail) => {
+      for (const phase of phases || []) {
+        if ((phase.id === 'gates' || phase.id === 'gates-retry') && phase.type === 'script') gatesSourceTimeouts.push(phase.timeout);
+        if (phase.phases) walk(phase.phases, [...trail, phase.id]);
+        if (phase.def?.phases) walk(phase.def.phases, [...trail, phase.id]);
+      }
+    };
+    walk(def.phases, []);
+  }
+  assert.ok(gatesSourceTimeouts.length > 0, 'gates phases must exist in the templates');
+  const gatesWaitDefault = Number(gatesSource.match(/TF_MVP_TEST_LOCK_WAIT_MS \|\| (\d+)/)?.[1]);
+  assert.equal(gatesWaitDefault, mergeWaitDefault, 'gates and merge must share one suite-lock wait default');
+  for (const t of gatesSourceTimeouts) {
+    assert.equal(t, 1_500_000, `gates phase timeout ${t} must stay 1500000`);
+    assert.ok(
+      gatesWaitDefault + 420_000 < t,
+      `gates lock-wait ${gatesWaitDefault} + one 420s suite must stay below gates phase timeout ${t}`,
+    );
+  }
+  // The recheck phase runs the same full suite; its timeout must exceed the shared wait too
   // (the 300000 recheck cap physically could not fit a ~360s test:unit and killed leaf 24h.3).
   const recheckTimeouts = [];
   for (const file of ['flow.json', 'final-cycle.json', 'loop-flow.json']) {

@@ -68,8 +68,12 @@ if (mode !== 'quick') {
   // Leaves run in parallel worktrees on one machine: two full suites at once
   // starve the tests that spawn real child processes (RPC, release gate) and
   // turn a green leaf red for no reason. One suite at a time, machine-wide.
+  // Budget rule (review 2026-12-03): the default wait + one full suite run (~360s)
+  // must stay inside the gates phase template budget (1500000, pinned by
+  // tests/campaign-timeouts.test.mjs) — a template-kill mid-suite loses gates.log
+  // state mid-run. The wait also applies to merge.mjs which runs up to TWO suites.
   const suiteLock = process.env.TF_MVP_TEST_LOCK || path.join(os.tmpdir(), 'pi-agile-test-suite.lock');
-  const waitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 1800000);
+  const waitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 600000);
   // A suite can contain a test that launches a campaign whose leaf runs gates again: that nested
   // run must recognise the lock its ancestor holds instead of waiting for it (ic2, 2026-12-01).
   const SUITE_LOCK_OWNER_ENV = 'TF_MVP_TEST_LOCK_OWNER';

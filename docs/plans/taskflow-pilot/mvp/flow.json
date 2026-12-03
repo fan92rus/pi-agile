@@ -605,7 +605,7 @@
         "TF_MVP_MERGE_LOCK={args.mergeLock}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-repo",
-      "timeout": 1500000,
+      "timeout": 1800000,
       "idempotent": false,
       "dependsOn": [
         "merge-gate"

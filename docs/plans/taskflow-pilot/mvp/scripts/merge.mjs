@@ -137,11 +137,14 @@ try {
   run(['rebase', baseSha], worktree);
   // Same machine-wide suite lock as gates.mjs: a merge test run must never
   // compete with a leaf's gate run for the same CPU/memory.
-  // The default wait must fit INSIDE the merge phase template budget (1500000):
-  // a template-timeout kill in the merge window skips the finally block, losing
-  // the operator-stash restore/artifact and orphaning the merge lock (audit 2026-12-03).
+  // Budget rule (review 2026-12-03): the default wait + up to TWO full suite runs
+  // (rebase test + union-resolve re-test, ~360s each) must stay inside the merge
+  // phase template budget (1800000 = the engine script cap, pinned by
+  // tests/campaign-timeouts.test.mjs): a template-timeout kill in the merge window
+  // skips the finally block, losing the operator-stash restore/artifact and
+  // orphaning the merge lock (audit 2026-12-03).
   const suiteLock = process.env.TF_MVP_TEST_LOCK || join(os.tmpdir(), 'pi-agile-test-suite.lock');
-  const suiteWaitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 1200000);
+  const suiteWaitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 600000);
   await withLock(suiteLock, () => test(command, worktree), { waitMs: suiteWaitMs, ownerEnv: 'TF_MVP_TEST_LOCK_OWNER' });
   const merged = runAllow(['merge', '--no-edit', '--no-ff', branch], repo);
   if (merged.status !== 0) {
