@@ -22,6 +22,7 @@ import { parseCommand } from '../mvp/scripts/lib/test-command.mjs';
 import { suiteEnv } from '../mvp/scripts/lib/suite-env.mjs';
 
 const repo = process.argv[2] || process.cwd();
+const runId = process.env.TF_MVP_RUN_ID || 'legacy';
 const record = join(repo, '.pi', 'taskflows', 'results', 'campaign-integration.json');
 const lock = process.env.TF_MVP_TEST_LOCK || join(os.tmpdir(), 'pi-agile-test-suite.lock');
 const waitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 1_800_000);
@@ -47,7 +48,7 @@ const command = process.env.TF_MVP_INTEGRATION_COMMAND
   || (declaresIntegrationScript(repo) ? 'npm run test:integration' : '');
 
 if (!command) {
-  write({ ok: true, skipped: true, command: null, exitCode: null, failedTests: [], tail: 'no test:integration script in this repo: nothing to run' });
+  write({ runId, ok: true, skipped: true, command: null, exitCode: null, failedTests: [], tail: 'no test:integration script in this repo: nothing to run' });
   console.log('campaign-integration: skipped (no test:integration script in this repo)');
   process.exit(0);
 }
@@ -67,6 +68,7 @@ const runSuite = () => {
   const output = `${result.stdout || ''}${result.stderr || ''}`;
   const failed = output.split(/\r?\n/).filter((line) => /^not ok /.test(line)).slice(0, 20);
   write({
+    runId,
     ok: result.status === 0,
     command,
     exitCode: result.status,

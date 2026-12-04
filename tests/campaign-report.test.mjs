@@ -222,6 +222,61 @@ test('campaign report rejects unsafe task ids', () => {
   }
 });
 
+test('campaign report rejects stale integration evidence when current phase was skipped', () => {
+  const repo = tempRepo();
+  const flowRoot = tempRepo();
+  try {
+    const results = path.join(repo, '.pi', 'taskflows', 'results');
+    fs.mkdirSync(results, { recursive: true });
+    fs.writeFileSync(path.join(results, 'T-OK.run-current.json'), JSON.stringify(result('merged')));
+    fs.writeFileSync(path.join(results, 'campaign-integration.json'), JSON.stringify({
+      runId: 'run-old', ok: true, command: 'npm run test:integration', exitCode: 0, tail: '3/3 passing',
+    }));
+    const runs = path.join(flowRoot, '.pi', 'taskflows', 'runs', 'wave-stale');
+    fs.mkdirSync(runs, { recursive: true });
+    fs.writeFileSync(path.join(runs, 'run-current.json'), JSON.stringify({
+      phases: { 'campaign-integration': { status: 'skipped' } },
+    }));
+
+    const output = run(repo, 'T-OK', 'wave-stale', flowRoot, 'run-current');
+    assert.equal(output.status, 0, output.stderr);
+    const integration = JSON.parse(output.stdout).integration;
+    assert.equal(integration.ok, false);
+    assert.match(integration.reason, /did not complete successfully/);
+    assert.doesNotMatch(JSON.stringify(integration), /3\/3 passing/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(flowRoot, { recursive: true, force: true });
+  }
+});
+
+test('campaign report accepts current-run integration evidence', () => {
+  const repo = tempRepo();
+  const flowRoot = tempRepo();
+  try {
+    const results = path.join(repo, '.pi', 'taskflows', 'results');
+    fs.mkdirSync(results, { recursive: true });
+    fs.writeFileSync(path.join(results, 'T-OK.run-current.json'), JSON.stringify(result('merged')));
+    fs.writeFileSync(path.join(results, 'campaign-integration.json'), JSON.stringify({
+      runId: 'run-current', ok: true, command: 'npm run test:integration', exitCode: 0,
+    }));
+    const runs = path.join(flowRoot, '.pi', 'taskflows', 'runs', 'wave-current');
+    fs.mkdirSync(runs, { recursive: true });
+    fs.writeFileSync(path.join(runs, 'run-current.json'), JSON.stringify({
+      phases: { 'campaign-integration': { status: 'done' } },
+    }));
+
+    const output = run(repo, 'T-OK', 'wave-current', flowRoot, 'run-current');
+    assert.equal(output.status, 0, output.stderr);
+    assert.deepEqual(output.stdout && JSON.parse(output.stdout).integration, {
+      runId: 'run-current', ok: true, command: 'npm run test:integration', exitCode: 0,
+    });
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(flowRoot, { recursive: true, force: true });
+  }
+});
+
 test('campaign report surfaces operator WIP retained in a stash (2026-12-03)', () => {
   const repo = tempRepo();
   try {

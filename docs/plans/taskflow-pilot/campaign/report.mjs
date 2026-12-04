@@ -4,12 +4,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SAFE_ID = /^(?!\.\.?$)[A-Za-z0-9._-]+$/;
-function newestRunState(flowRoot, campaignName) {
+function newestRunState(flowRoot, campaignName, runId = '') {
   if (!campaignName) return null;
   const dir = path.join(flowRoot || '.', '.pi', 'taskflows', 'runs', campaignName);
   if (!fs.existsSync(dir)) return null;
   const files = fs.readdirSync(dir)
-    .filter((name) => name.endsWith('.json'))
+    .filter((name) => name.endsWith('.json') && (!runId || name === `${runId}.json`))
     .map((name) => ({ name, mtime: fs.statSync(path.join(dir, name)).mtimeMs }))
     .sort((a, b) => b.mtime - a.mtime);
   if (!files.length) return null;
@@ -26,7 +26,7 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
   const tasks = Array.isArray(taskIds) ? taskIds : String(taskIds || '').split(',').map((id) => id.trim()).filter(Boolean);
   if (campaignName && !SAFE_ID.test(campaignName)) throw new Error('campaignName must contain only letters, digits, dot, underscore or dash');
   if (tasks.some((taskId) => !SAFE_ID.test(taskId))) throw new Error('task ids must contain only letters, digits, dot, underscore or dash');
-  const runState = newestRunState(flowRoot || repo, campaignName);
+  const runState = newestRunState(flowRoot || repo, campaignName, runId);
   const resultsDir = path.join(repo, '.pi', 'taskflows', 'results');
   const rows = [];
   const tokens = { fresh: 0, cacheRead: 0 };
@@ -95,6 +95,18 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
   const integrationFile = path.join(resultsDir, 'campaign-integration.json');
   let integration = null;
   try { integration = JSON.parse(fs.readFileSync(integrationFile, 'utf8')); } catch { integration = null; }
+  const integrationPhase = runState?.phases?.['campaign-integration'];
+  const integrationRan = integrationPhase?.status === 'done'
+    && Boolean(runId)
+    && integration?.runId === runId;
+  if (!integrationRan) {
+    integration = {
+      ok: false,
+      reason: !integrationPhase || integrationPhase.status !== 'done'
+        ? 'campaign-integration phase did not complete successfully in the current run'
+        : 'campaign-integration artifact does not belong to the current run',
+    };
+  }
   // Operator WIP retained in a stash by a leaf merge (conflicted pop) must surface at the top:
   // the campaign can be 'merged' while the operator's own edits sit unrecovered in git stash.
   const operatorStashes = rows
