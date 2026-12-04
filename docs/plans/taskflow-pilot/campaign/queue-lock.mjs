@@ -29,6 +29,21 @@ export function acquireQueueLock(lockPath, { timeoutMs = 30_000, retryMs = 25 } 
       };
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
+      try {
+        const owners = fs.readdirSync(dir).filter((name) => name.endsWith('.json'));
+        if (owners.length && owners.every((name) => {
+          try {
+            const owner = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+            if (!Number.isInteger(owner.pid) || owner.pid <= 0) return false;
+            try { process.kill(owner.pid, 0); return false; }
+            catch (probe) { return probe.code === 'ESRCH'; }
+          } catch { return false; }
+        })) {
+          const quarantine = `${dir}.stale-${crypto.randomUUID()}`;
+          try { fs.renameSync(dir, quarantine); fs.rmSync(quarantine, { recursive: true, force: true }); } catch {}
+          continue;
+        }
+      } catch {}
     }
     if (Date.now() >= deadline) throw new Error(`Timed out acquiring queue lock: ${lockPath}`);
     pause();

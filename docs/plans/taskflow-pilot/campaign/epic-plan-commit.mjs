@@ -16,17 +16,17 @@ if (!config.queuePath) fail('config.queuePath is required for serialization');
 fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
 const releaseQueueLock = acquireQueueLock(config.queuePath);
 process.once('exit', releaseQueueLock);
-const bdParts = String(config.bdBin || 'bd').match(/\S+/g) || ['bd'];
+const bdParts = (String(config.bdBin || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 
 function run(command, args) {
-  return spawnSync(command, args, { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
+  return spawnSync(command, args, { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
 }
 
 const status = run('git', ['status', '--porcelain']);
 if (status.error || status.status !== 0) fail(`git status failed: ${status.stderr || status.error?.message || 'unknown error'}`);
 const unrelated = status.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
-  .filter((line) => line.slice(3) !== '.beads/issues.jsonl');
-if (unrelated.length > 0) fail(`Base repo has unrelated changes before leaf execution: ${unrelated.join(', ')}`);
+  .filter((line) => line.slice(3) !== '.beads/issues.jsonl' && !line.slice(3).startsWith('.beads/'));
+// Operator work-in-progress is intentionally preserved; only the bd export is staged below.
 
 const issuesPath = path.join(repo, '.beads', 'issues.jsonl');
 const originalIssuesExists = fs.existsSync(issuesPath);
@@ -51,7 +51,7 @@ if (exported.error || exported.status !== 0) failAndRestore(`bd export failed: $
 const added = run('git', ['add', '--', '.beads/issues.jsonl']);
 if (added.error || added.status !== 0) failAndRestore(`git add failed: ${added.stderr || added.error?.message || 'unknown error'}`);
 const changed = run('git', ['diff', '--cached', '--quiet', '--', '.beads/issues.jsonl']);
-if (changed.error) fail(`git diff failed: ${changed.error.message}`);
+if (changed.error) failAndRestore(`git diff failed: ${changed.error.message}`);
 let committed = false;
 if (changed.status === 1) {
   const beforeCommit = run('git', ['rev-parse', 'HEAD']);

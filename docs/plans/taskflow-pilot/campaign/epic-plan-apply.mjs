@@ -47,9 +47,9 @@ queue.active = Array.isArray(queue.active) ? queue.active.map(String) : [];
 queue.completed = Array.isArray(queue.completed) ? queue.completed.map(String) : [];
 queue.skipped = Array.isArray(queue.skipped) ? queue.skipped : [];
 const seen = new Set([...queue.pending, ...queue.active, ...queue.completed]);
-const [bin, ...prefix] = String(config.bdBin || 'bd').match(/\S+/g) || ['bd'];
+const [bin, ...prefix] = (String(config.bdBin || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 const bd = (args) => spawnSync(bin, [...prefix, ...args], {
-  cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true,
+  cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,
 });
 const applied = [];
 const skipped = [];

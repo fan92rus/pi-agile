@@ -10,9 +10,9 @@ if (!configPath) fail('usage: node epic-context.mjs <config.json>');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 const epicId = String(config.epicId || '');
 if (!/^[A-Za-z0-9._-]+$/.test(epicId)) fail(`unsafe epic id ${epicId}`);
-const [bin, ...prefix] = String(config.bdBin || 'bd').match(/\S+/g) || ['bd'];
+const [bin, ...prefix] = (String(config.bdBin || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 const bd = (args) => spawnSync(bin, [...prefix, ...args], {
-  cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true,
+  cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,
 });
 const json = (args, label) => {
   const result = bd(args);
@@ -42,8 +42,10 @@ const eligibleIds = [...new Set(children.filter(eligible).map((row) => String(ro
 const backlog = ready.filter((row) => eligible(row) && !childIds.has(row.id)).slice(0, 100);
 let repoFiles = [];
 try {
-  const listed = spawnSync('git', ['ls-files'], { cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true });
-  if (!listed.error && listed.status === 0) repoFiles = listed.stdout.split(/\r?\n/).filter(Boolean).slice(0, 500);
+  const listed = spawnSync('git', ['ls-files'], { cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+  if (listed.error) fail(`git ls-files timed out or failed: ${listed.error.message}`);
+  if (listed.status !== 0) fail(`git ls-files failed with exit ${listed.status}: ${(listed.stderr || '').trim()}`);
+  repoFiles = listed.stdout.split(/\r?\n/).filter(Boolean).slice(0, 500);
 } catch { /* repo map is best-effort */ }
 const context = {
   epic: { id: String(epic.id), title: String(epic.title || ''), description: String(epic.description || '').slice(0, 4000) },

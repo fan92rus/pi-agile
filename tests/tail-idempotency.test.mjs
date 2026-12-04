@@ -100,10 +100,11 @@ function bdOwnerFixture(bdOutput, exitCode, id = 'leaf-test') {
   fs.mkdirSync(path.join(dir, '.taskflow-mvp'), { recursive: true });
   const shim = path.join(dir, 'bd-shim.mjs');
   fs.writeFileSync(shim, `console.log(${JSON.stringify(bdOutput)}); process.exit(${exitCode});\n`);
-  // bd-owner splits TF_MVP_BD_BIN on whitespace (the very path-with-spaces defect flagged by
-  // the stability sweep) — use a node-path shim with no spaces to stay inside this fixture's scope.
-  const shimPath = shim.replace(/\\/g, '/');
-  const env = { ...process.env, TF_MVP_TASK_ID: id, TF_MVP_BD_BIN: `node ${shimPath}`, TF_MVP_WORKTREE_CWD: dir, TF_MVP_REPO: repo };
+  const spacedShim = path.join(dir, 'shim dir', 'bd shim.mjs');
+  fs.mkdirSync(path.dirname(spacedShim), { recursive: true });
+  fs.copyFileSync(shim, spacedShim);
+  const shimPath = spacedShim.replace(/\\/g, '/');
+  const env = { ...process.env, TF_MVP_TASK_ID: id, TF_MVP_BD_BIN: `node "${shimPath}"`, TF_MVP_WORKTREE_CWD: dir, TF_MVP_REPO: repo };
   return {
     dir, env, commit,
     run: () => spawnSync(process.execPath, [path.join(scripts, 'bd-owner.mjs')], {
@@ -113,6 +114,12 @@ function bdOwnerFixture(bdOutput, exitCode, id = 'leaf-test') {
     }),
   };
 }
+
+test('bd-owner bounds the close subprocess and reports timeout errors', () => {
+  const source = fs.readFileSync(path.join(scripts, 'bd-owner.mjs'), 'utf8');
+  assert.match(source, /spawnSync\(bdCmd\[0\],[\s\S]*?timeout:\s*30_000/);
+  assert.match(source, /if \(r\.error\) throw r\.error/);
+});
 
 test('bd-owner treats an already-closed message for THIS id as success', () => {
   const f = bdOwnerFixture('issue leaf-test already closed', 1);

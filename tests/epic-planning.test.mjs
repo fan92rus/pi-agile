@@ -19,8 +19,11 @@ function temp(t, prefix) {
 
 function fixture(t, epicId = 'E-EMPTY') {
   const dir = temp(t, 'epic-planning-');
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
   const calls = path.join(dir, 'calls.log');
-  const shim = path.join(dir, 'bd.mjs');
+  const shimDir = path.join(dir, 'shim dir');
+  fs.mkdirSync(shimDir);
+  const shim = path.join(shimDir, 'bd.mjs');
   const issue = (id, description, parent, status = 'open') => ({
     id, title: id, description, status, dependencies: parent ? [{ id: parent, type: 'parent-child' }] : [],
   });
@@ -51,7 +54,7 @@ function fixture(t, epicId = 'E-EMPTY') {
   fs.mkdirSync(slotArtifactDir);
   const configPath = path.join(dir, 'config.json');
   const config = {
-    name: 'epic-planning-test', epicId, repo: dir, bdBin: `node ${shim.replaceAll('\\', '/')}`,
+    name: 'epic-planning-test', epicId, repo: dir, bdBin: `node "${shim.replaceAll('\\', '/')}"`,
     queuePath: path.join(dir, 'queue.json'), queueParent: epicId, slotArtifactDir, slots: ['slot-0', 'slot-1'],
     epicContextPath: path.join(dir, 'epic-context.json'), epicPlanApplyPath: path.join(dir, 'epic-plan-apply.json'),
     worktreeRoot: path.join(dir, 'worktrees'), branchPrefix: 'tf-test', testCommand: 'npm test',
@@ -88,10 +91,9 @@ test('queue lock acquires exclusively, releases only its own token, and fails cl
   fs.mkdirSync(lockDir);
   const stale = path.join(lockDir, 'stale.json');
   writeJson(stale, { pid: 99999999, token: 'stale-token' });
-  assert.throws(() => acquireQueueLock(queuePath, { timeoutMs: 100 }), /Timed out acquiring queue lock/);
-  assert.equal(readJson(stale).token, 'stale-token');
-  fs.rmSync(lockDir, { recursive: true, force: true });
-  acquireQueueLock(queuePath, { timeoutMs: 20 })();
+  const reclaimed = acquireQueueLock(queuePath, { timeoutMs: 100 });
+  assert.equal(fs.existsSync(stale), false);
+  reclaimed();
 });
 
 test('epic-context can snapshot an empty epic for standalone planning', (t) => {
@@ -183,6 +185,14 @@ test('epic-plan-commit restores issues bytes and staged index after pre-commit f
   assert.match(result.stderr, /git commit failed/);
   assert.deepEqual(fs.readFileSync(fx.issues), issues);
   assert.deepEqual(fs.readFileSync(fx.indexPath), index);
+});
+
+test('epic-plan-commit tolerates non-beads operator work in progress', (t) => {
+  const fx = gitFixture(t);
+  fs.writeFileSync(path.join(path.dirname(fx.issues), '..', 'operator.txt'), 'keep me');
+  const result = fx.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(path.dirname(fx.issues), '..', 'operator.txt'), 'utf8'), 'keep me');
 });
 
 test('epic-plan-commit reports and preserves a commit followed by failing post-commit hook', (t) => {

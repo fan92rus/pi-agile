@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 function commandParts(value) {
-  const parts = String(value || 'bd').match(/\S+/g) || ['bd'];
+  const parts = (String(value || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
   return [parts[0], parts.slice(1)];
 }
 
@@ -15,7 +15,7 @@ const worktree = process.env.TF_MVP_WORKTREE_CWD || repo;
 const currentId = process.env.TF_MVP_TASK_ID || '';
 const [bin, prefix] = commandParts(bdBin);
 const result = spawnSync(bin, [...prefix, 'ready', '--json'], {
-  cwd: repo, encoding: 'utf8', shell: false, windowsHide: true,
+  cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,
 });
 if (result.error || result.status !== 0) {
   throw new Error(`bd ready failed: ${result.stderr || result.error?.message || 'unknown error'}`);

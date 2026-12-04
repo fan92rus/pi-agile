@@ -1,24 +1,23 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
-const bdCmd = (process.env.TF_MVP_BD_BIN || 'bd').match(/\S+/g) || ['bd'];
+const bdCmd = ((process.env.TF_MVP_BD_BIN || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 try {
   const id = process.env.TF_MVP_TASK_ID;
-  const commitFile = join(process.env.TF_MVP_WORKTREE_CWD || process.cwd(), '.taskflow-mvp', 'merge-commit.txt');
-  const commit = process.env.TF_MVP_COMMIT || (existsSync(commitFile) ? readFileSync(commitFile, 'utf8').trim() : '');
+  const commit = process.env.TF_MVP_COMMIT || '';
   if (!id) throw new Error('TF_MVP_TASK_ID is required');
   if (!commit) throw new Error('TF_MVP_COMMIT is not set; refusing to close before merge');
   const repo = process.env.TF_MVP_REPO || process.cwd();
-  const identity = spawnSync('git', ['rev-parse', `${commit}^{commit}`], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
-  const parents = spawnSync('git', ['rev-list', '--parents', '-n', '1', commit], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
-  const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
+  const identity = spawnSync('git', ['rev-parse', `${commit}^{commit}`], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+  const parents = spawnSync('git', ['rev-list', '--parents', '-n', '1', commit], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+  const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
   if (identity.error || identity.status !== 0 || identity.stdout.trim() !== commit
       || parents.error || parents.status !== 0 || parents.stdout.trim().split(/\s+/).length < 3
       || ancestor.error || ancestor.status !== 0) {
     throw new Error('merge commit is not a valid merged commit; refusing to close issue');
   }
-  const r = spawnSync(bdCmd[0], [...bdCmd.slice(1), 'close', id, '--comment', `taskflow MVP: ${commit}`], { cwd: process.env.TF_MVP_REPO || process.cwd(), encoding: 'utf8', shell: false, windowsHide: true });
+  const r = spawnSync(bdCmd[0], [...bdCmd.slice(1), 'close', id, '--comment', `taskflow MVP: ${commit}`], { cwd: process.env.TF_MVP_REPO || process.cwd(), encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
   if (r.error) throw r.error;
   if (r.status !== 0) {
     const output = (r.stderr || r.stdout || `bd exited ${r.status}`).trim();
