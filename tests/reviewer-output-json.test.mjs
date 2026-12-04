@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../docs/plans/taskflow-pilot/mvp/scripts/rework-input.mjs", import.meta.url));
+const gateScript = fileURLToPath(new URL("../docs/plans/taskflow-pilot/mvp/scripts/review-gate.mjs", import.meta.url));
 
 function worktreeFixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reviewer-json-"));
@@ -14,8 +15,8 @@ function worktreeFixture(t) {
   return dir;
 }
 
-function runRework(cwd, correctness, guardrails) {
-  return spawnSync(process.execPath, [script], {
+function runRework(cwd, correctness, guardrails, target = script) {
+  return spawnSync(process.execPath, [target], {
     cwd,
     encoding: "utf8",
     timeout: 30_000,
@@ -60,4 +61,26 @@ test("a fenced block verdict with blockers still produces needsFix", (t) => {
   assert.equal(blockers.needsFix, true);
   assert.equal(blockers.blockers.length, 1);
   assert.equal(blockers.blockers[0], '[-correctness] real defect');
+});
+
+test("review-gate uses the same boundary: fenced prose review passes and writes a gate", (t) => {
+  const cwd = worktreeFixture(t);
+  const fenced = "```json\n{\"verdict\":\"pass\",\"blockers\":[],\"evidence\":[\"d.ts:4\"]}\n```\nVerification notes after the object.\n";
+  const r = runRework(cwd, fenced, barePass, gateScript);
+  assert.equal(r.status, 0, r.stderr);
+  const gate = JSON.parse(fs.readFileSync(path.join(cwd, ".taskflow-mvp", "review-gate.json"), "utf8"));
+  assert.equal(gate.initialPass, true);
+  assert.equal(gate.needsFix, false);
+  assert.equal(gate.done, true);
+  const blockers = JSON.parse(fs.readFileSync(path.join(cwd, ".taskflow-mvp", "blockers.json"), "utf8"));
+  assert.equal(blockers.needsFix, false);
+});
+
+test("review-gate rejects invalid reviewer JSON with the variable name and excerpt", (t) => {
+  const cwd = worktreeFixture(t);
+  const r = runRework(cwd, "```json\n{\"verdict\":\"pass\"\n```", barePass, gateScript);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /TF_MVP_REVIEW_CORRECTNESS_JSON/);
+  assert.match(r.stderr, /verdict/);
+  assert.equal(fs.existsSync(path.join(cwd, ".taskflow-mvp", "review-gate.json")), false);
 });

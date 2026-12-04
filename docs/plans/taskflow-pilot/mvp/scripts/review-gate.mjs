@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { reviewExcerpt, reviewObject } from './reviewer-json.mjs';
 
 const fail = (message) => { console.error(`REVIEW GATE FAIL: ${message}`); process.exit(1); };
 function parseJson(value, label) {
   if (!value) return null;
-  try { return JSON.parse(value); } catch { fail(`${label} is not valid JSON`); }
+  const parsed = reviewObject(value);
+  if (!parsed) fail(`${label} is not valid JSON; excerpt: ${reviewExcerpt(value)}`);
+  return parsed;
 }
 try {
   const cwd = process.env.TF_MVP_WORKTREE_CWD || process.cwd();
