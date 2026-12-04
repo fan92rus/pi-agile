@@ -1,24 +1,20 @@
+// bd-export owns the END of a campaign: flush the dolt DB into .beads/issues.jsonl and commit it.
+// Every bd invocation and every .beads commit goes through lib/bd-boundary.mjs (pi-agile-y0x.2):
+// the boundary waits for git status to stabilize, commits ONLY .beads/** when that is the sole
+// dirt, re-checks and retries up to 3 rounds for the dolt-server late write (pi-agile-czm).
+// Unrelated dirt inside the write window is a tail failure: record it and exit 0 so report keeps
+// the failed verdict and cleanup still runs. Dirt from BEFORE the export fails the phase outright.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { BdBoundaryError, runBd, splitBeadsDirt, statusPaths } from './lib/bd-boundary.mjs';
 
 function run(command, args, cwd) {
   const r = spawnSync(command, args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error((r.stderr || r.stdout || `${command} exited ${r.status}`).trim());
   return r.stdout.trim();
-}
-const bdCmd = ((process.env.TF_MVP_BD_BIN || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
-const allowedBeadsPath = (p) => p === '.beads/issues.jsonl';
-// -z keeps every record's two status columns intact. The previous line-based
-// parser took run()'s trimmed output and slice(3), eating the leading dot of
-// ' M .beads/issues.jsonl' and failing the leaf's own merge gate (eax.5).
-function statusPaths(repo) {
-  const r = spawnSync('git', ['status', '--porcelain=v1', '-z'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
-  if (r.error) throw r.error;
-  if (r.status !== 0) throw new Error((r.stderr || r.stdout || `git status exited ${r.status}`).trim());
-  return r.stdout.split('\0').filter(Boolean).map((record) => record.slice(3));
 }
 try {
   const repo = process.env.TF_MVP_REPO;
@@ -30,24 +26,30 @@ try {
   const failurePath = path.join(repo, '.pi', 'taskflows', 'tail-failures', `${taskId}.${runId}.json`);
   // Only this launch's stale artifact is cleared; another run's failure must survive.
   fs.rmSync(failurePath, { force: true });
+  const recordTailFailure = (message, dirtyPaths) => {
+    fs.mkdirSync(path.dirname(failurePath), { recursive: true });
+    fs.writeFileSync(failurePath, `${JSON.stringify({ taskId, runId, phase: 'bd-export', error: message, commit: run('git', ['rev-parse', 'HEAD'], repo), dirtyPaths, recordedAt: new Date().toISOString() }, null, 2)}\n`, 'utf8');
+    console.error(`BD EXPORT TAIL FAILURE RECORDED: ${failurePath}`);
+  };
   const before = statusPaths(repo);
-  const unexpectedBefore = before.filter(path => !allowedBeadsPath(path));
+  const unexpectedBefore = splitBeadsDirt(before).other;
   if (unexpectedBefore.length) throw new Error(`base repo dirty before bd export: ${unexpectedBefore.join(', ')}`);
-  run(bdCmd[0], [...bdCmd.slice(1), 'export'], repo);
-  const paths = statusPaths(repo);
-  const unexpected = paths.filter(path => !allowedBeadsPath(path));
-  if (unexpected.length) throw new Error(`bd export changed unexpected files: ${unexpected.join(', ')}`);
-  if (paths.length) {
-    run('git', ['add', '--', '.beads/issues.jsonl'], repo);
-    run('git', ['commit', '-m', 'chore: export beads issues'], repo);
+  // The boundary owns the whole write window: validation, the spawn, the quiescence wait, the
+  // .beads-only commit and the retry rounds. Unrelated dirt surfacing inside that window arrives
+  // as UNRELATED_DIRT and gets the same tail-failure treatment the old post-commit check gave.
+  try {
+    runBd(['export'], { repo, normalize: { message: 'chore: export beads issues' } });
+  } catch (error) {
+    if (error instanceof BdBoundaryError && error.code === 'UNRELATED_DIRT') {
+      recordTailFailure(error.message, error.paths);
+      process.exit(0); // Let report and cleanup run; report keeps the failed verdict.
+    }
+    throw error;
   }
   const afterCommit = statusPaths(repo);
-  const unexpectedAfterCommit = afterCommit.filter(path => !allowedBeadsPath(path));
+  const unexpectedAfterCommit = splitBeadsDirt(afterCommit).other;
   if (unexpectedAfterCommit.length) {
-    const message = `base repo dirty after bd export commit: ${unexpectedAfterCommit.join(', ')}`;
-    fs.mkdirSync(path.dirname(failurePath), { recursive: true });
-    fs.writeFileSync(failurePath, `${JSON.stringify({ taskId, runId, phase: 'bd-export', error: message, commit: run('git', ['rev-parse', 'HEAD'], repo), dirtyPaths: unexpectedAfterCommit, recordedAt: new Date().toISOString() }, null, 2)}\n`, 'utf8');
-    console.error(`BD EXPORT TAIL FAILURE RECORDED: ${failurePath}`);
+    recordTailFailure(`base repo dirty after bd export commit: ${unexpectedAfterCommit.join(', ')}`, unexpectedAfterCommit);
     process.exit(0); // Let report and cleanup run; report keeps the failed verdict.
   }
   const sha = run('git', ['rev-parse', 'HEAD'], repo);
