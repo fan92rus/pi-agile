@@ -7,14 +7,14 @@ import { spawnSync } from 'node:child_process';
 
 const root = path.resolve('docs/plans/taskflow-pilot/mvp/scripts');
 
-function shim(dir, calls) {
+function shim(dir, calls, ready = [{ id: 'leaf-1', status: 'open', title: 'Leaf', description: 'Files: a.mjs Acceptance: works' }]) {
   const file = path.join(dir, 'bd.mjs');
   fs.writeFileSync(file, [
     'import fs from "node:fs";',
     `const calls = ${JSON.stringify(calls)};`,
     'const args = process.argv.slice(2);',
     'fs.appendFileSync(process.env.BD_CALLS_FILE || "calls.log", JSON.stringify(args) + "\\n");',
-    'const ready = [{id:"leaf-1",status:"open",title:"Leaf",description:"Files: a.mjs Acceptance: works"}];',
+    `const ready = ${JSON.stringify(ready)};`,
     'const created = {id:"child-1"};',
     'process.stdout.write(JSON.stringify(args[0] === "ready" ? ready : created));',
     '',
@@ -77,6 +77,36 @@ test('plan-backlog writes a read-only context artifact', () => {
     assert.deepEqual(context.backlog.map((row) => row.id), ['leaf-1']);
     const calls = fs.readFileSync(callsFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
     assert.deepEqual(calls, [['ready', '--json']]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('plan-backlog keeps the full description so acceptance criteria past 1200 chars stay visible', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leaf-planning-backlog-full-'));
+  try {
+    const worktree = path.join(dir, 'worktree');
+    fs.mkdirSync(path.join(worktree, '.taskflow-mvp'), { recursive: true });
+    const callsFile = path.join(dir, 'calls.log');
+    const criterion = 'Acceptance: the criterion past character 1200 stays verbatim.';
+    const description = `Files: a.mjs\n${'filler '.repeat(300)}\n${criterion}`;
+    assert.ok(description.indexOf(criterion) > 1200, 'test fixture: the criterion must sit past the old 1200-char cut');
+    const bdBin = shim(dir, callsFile, [{ id: 'leaf-long', status: 'open', title: 'Long leaf', description }]);
+    const result = spawnSync(process.execPath, [path.join(root, 'plan-backlog.mjs')], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        TF_MVP_BD_BIN: bdBin,
+        TF_MVP_REPO: dir,
+        TF_MVP_WORKTREE_CWD: worktree,
+        TF_MVP_TASK_ID: 'parent-1',
+        BD_CALLS_FILE: callsFile,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const context = JSON.parse(fs.readFileSync(path.join(worktree, '.taskflow-mvp', 'planning-context.json'), 'utf8'));
+    assert.deepEqual(context.backlog.map((row) => row.id), ['leaf-long']);
+    // Full text, verbatim: no silent slice, and the late criterion survives into the planner context.
+    assert.equal(context.backlog[0].description, description);
+    assert.ok(context.backlog[0].description.includes(criterion));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

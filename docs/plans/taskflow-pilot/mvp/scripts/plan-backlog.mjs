@@ -30,7 +30,7 @@ const eligible = (row) => {
 const backlog = (Array.isArray(rows) ? rows : []).filter(eligible).map((row) => ({
   id: String(row.id),
   title: String(row.title || ''),
-  description: String(row.description || '').slice(0, 1200),
+  description: String(row.description || ''),
 }));
 const dir = path.join(worktree, '.taskflow-mvp');
 fs.mkdirSync(dir, { recursive: true });

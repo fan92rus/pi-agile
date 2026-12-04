@@ -75,7 +75,7 @@ function fixture(t, epicId = 'E-EMPTY') {
       child.on('error', reject);
       child.on('close', (status) => resolve({ status, stderr }));
     }),
-    calls: () => fs.readFileSync(calls, 'utf8').trim().split('\n').map((line) => JSON.parse(line)),
+    calls: () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []),
   };
 }
 
@@ -287,4 +287,64 @@ test('epic-plan-apply appends only eligible unique ids to the queue', (t) => {
   assert.deepEqual(readJson(fx.config.queuePath).skipped, ['BAD-1', 'ORPHAN-1'].map((id) => ({
     id, reason: 'not an eligible open epic child',
   })));
+});
+
+test('epic-plan-apply accepts fenced json/jsonc planner output identically to bare JSON', (t) => {
+  const fx = fixture(t);
+  const plan = JSON.stringify({ action: 'ready', createdIds: ['NEW-1', 'NEW-2'] });
+  const forms = [
+    plan,
+    '```json\n' + plan + '\n```',
+    '```jsonc\n' + plan + '\n```',
+    '```json\r\n' + plan + '\r\n```',
+  ];
+  const pending = () => readJson(fx.config.queuePath).pending;
+  for (const form of forms) {
+    writeJson(fx.config.queuePath, cleanQueue());
+    const run = fx.run('epic-plan-apply.mjs', [form]);
+    assert.equal(run.status, 0, `${run.stderr} (form: ${JSON.stringify(form.slice(0, 20))})`);
+    assert.deepEqual(pending(), ['NEW-1', 'NEW-2']);
+    assert.deepEqual(readJson(fx.config.epicPlanApplyPath).applied, ['NEW-1', 'NEW-2']);
+  }
+  writeJson(fx.config.queuePath, cleanQueue());
+  const fencedArray = fx.run('epic-plan-apply.mjs', ['```json\n["NEW-2"]\n```']);
+  assert.equal(fencedArray.status, 0, fencedArray.stderr);
+  assert.deepEqual(pending(), ['NEW-2']);
+});
+
+test('epic-plan-apply rejects prose that is neither JSON nor an id list before any bd work', (t) => {
+  const fx = fixture(t);
+  const run = fx.run('epic-plan-apply.mjs', ['I created two tasks for the epic. Please queue: NEW-1, NEW-2.']);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /neither JSON nor an id list/);
+  assert.deepEqual(readJson(fx.config.queuePath), cleanQueue());
+  assert.deepEqual(fx.calls(), []);
+});
+
+test('epic-plan-apply fails clearly on a wrong-language fence or invalid fenced JSON', (t) => {
+  const fx = fixture(t);
+  const badLang = fx.run('epic-plan-apply.mjs', ['```bash\nNEW-1\n```']);
+  assert.notEqual(badLang.status, 0);
+  assert.match(badLang.stderr, /fence must be json or jsonc/);
+  const badJson = fx.run('epic-plan-apply.mjs', ['```json\n{oops}\n```']);
+  assert.notEqual(badJson.status, 0);
+  assert.match(badJson.stderr, /planner JSON is invalid/);
+  const fencedProse = fx.run('epic-plan-apply.mjs', ['```json\njust words here\n```']);
+  assert.notEqual(fencedProse.status, 0);
+  assert.match(fencedProse.stderr, /JSON array or object/);
+  assert.deepEqual(readJson(fx.config.queuePath), cleanQueue());
+  assert.deepEqual(fx.calls(), []);
+});
+
+test('epic-plan-apply still validates ids and limits for JSON and fenced plans', (t) => {
+  const fx = fixture(t);
+  const unsafe = fx.run('epic-plan-apply.mjs', ['```json\n' + JSON.stringify({ action: 'ready', createdIds: ['NEW-1;rm'] }) + '\n```']);
+  assert.notEqual(unsafe.status, 0);
+  assert.match(unsafe.stderr, /unsafe task id NEW-1;rm/);
+  assert.deepEqual(readJson(fx.config.queuePath), cleanQueue());
+  writeJson(fx.configPath, { ...fx.config, maxEpicTasks: 1 });
+  const overLimit = fx.run('epic-plan-apply.mjs', ['```json\n' + JSON.stringify({ action: 'ready', createdIds: ['NEW-1', 'NEW-2'] }) + '\n```']);
+  assert.notEqual(overLimit.status, 0);
+  assert.match(overLimit.stderr, /limit is 1/);
+  assert.deepEqual(readJson(fx.config.queuePath), cleanQueue());
 });

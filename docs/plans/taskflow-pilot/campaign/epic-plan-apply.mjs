@@ -7,7 +7,7 @@ import { acquireQueueLock } from './queue-lock.mjs';
 
 const fail = (message) => { console.error(`EPIC PLAN APPLY FAIL: ${message}`); process.exit(1); };
 const [configPath, idsArg = ''] = process.argv.slice(2);
-if (!configPath) fail('usage: node epic-plan-apply.mjs <config.json> <csv-ids>');
+if (!configPath) fail('usage: node epic-plan-apply.mjs <config.json> <planner-json|fenced-json|csv-ids>');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 const maxTasks = config.maxEpicTasks === undefined ? 8 : Number(config.maxEpicTasks);
 if (!Number.isInteger(maxTasks) || maxTasks < 1) fail(`invalid maxEpicTasks ${maxTasks}`);
@@ -15,13 +15,21 @@ const epicId = String(config.epicId || '');
 if (!/^[A-Za-z0-9._-]+$/.test(epicId)) fail(`unsafe epic id ${epicId}`);
 let parsedIds;
 const trimmed = idsArg.trim();
-if (trimmed.startsWith('[')) {
-  try { parsedIds = JSON.parse(trimmed); }
+// A fenced ```json/```jsonc block is unwrapped so fenced and bare planner JSON take the same path.
+const fence = /^```([A-Za-z0-9_]*)[ \t]*\r?\n([\s\S]*?)```[ \t]*$/.exec(trimmed);
+let body = trimmed;
+if (fence) {
+  const lang = fence[1].toLowerCase();
+  if (lang !== 'json' && lang !== 'jsonc') fail(`planner fence must be json or jsonc, got "${fence[1] || '(none)'}"`);
+  body = fence[2].trim();
+}
+if (body.startsWith('[')) {
+  try { parsedIds = JSON.parse(body); }
   catch { fail('createdIds JSON is invalid'); }
   if (!Array.isArray(parsedIds)) fail('createdIds JSON must be an array');
-} else if (trimmed.startsWith('{')) {
+} else if (body.startsWith('{')) {
   let plan;
-  try { plan = JSON.parse(trimmed); }
+  try { plan = JSON.parse(body); }
   catch { fail('planner JSON is invalid'); }
   if (plan?.action === 'needsLeadDecision') parsedIds = [];
   else {
@@ -29,7 +37,12 @@ if (trimmed.startsWith('[')) {
     if (!Array.isArray(parsedIds)) fail('planner JSON must contain a createdIds array');
   }
 } else {
-  parsedIds = idsArg.split(/[,\s]+/);
+  if (fence) fail('fenced planner output must be a JSON array or object');
+  // Bare form is a csv/whitespace id list only: every token must already be a valid id, so prose fails here.
+  const tokens = trimmed.split(/[,\s]+/).filter(Boolean);
+  const bad = tokens.find((token) => !/^[A-Za-z0-9._-]+$/.test(token));
+  if (bad) fail(`planner output is neither JSON nor an id list (offending token: "${bad}")`);
+  parsedIds = tokens;
 }
 const ids = [...new Set(parsedIds.map((id) => String(id).trim()).filter(Boolean))];
 if (ids.length > maxTasks) fail(`created ${ids.length} ids, limit is ${maxTasks}`);
