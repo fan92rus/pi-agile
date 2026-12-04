@@ -21,7 +21,16 @@ try {
     fs.copyFileSync(result, copied);
     if (!fs.readFileSync(copied).equals(fs.readFileSync(result))) throw new Error('result artifact copy verification failed');
   } else {
-    console.log(`CLEANUP: result artifact absent; skipping copy (${result})`);
+    // A retry after a failed attempt must not inherit the PREVIOUS attempt's merged result:
+    // the campaign report reads ${taskId}.json and would exit 0 reporting "merged" for a leaf
+    // that never produced a result this run (adversarial review 2026-12-04, real-git
+    // fixture). Absent this-run result.json -> the repo-side copy must be absent too.
+    if (fs.existsSync(copied)) {
+      fs.rmSync(copied);
+      console.log(`CLEANUP: result artifact absent; removed stale repo copy (${copied})`);
+    } else {
+      console.log(`CLEANUP: result artifact absent; skipping copy (${result})`);
+    }
   }
 
   if (fs.existsSync(worktree)) {

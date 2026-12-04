@@ -22,7 +22,11 @@ try {
   if (r.error) throw r.error;
   if (r.status !== 0) {
     const output = (r.stderr || r.stdout || `bd exited ${r.status}`).trim();
-    if (!/already closed|issue .* closed/i.test(output)) throw new Error(output);
+    // Match the id we asked to close, not just any 'already closed' text: a stale message
+    // about a DIFFERENT issue must not be mistaken for success (adversarial review 2026-12-04).
+    const idPattern = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!new RegExp(`(?:issue\\s+${idPattern}|\\b${idPattern}\\b)[^\\n]*\\b(?:already\\s+closed|closed)\\b`, 'i').test(output)
+        && !/^(?:issue\s+)?already\s+closed\b/i.test(output)) throw new Error(output);
   }
   const dir = join(process.env.TF_MVP_WORKTREE_CWD || process.cwd(), '.taskflow-mvp');
   mkdirSync(dir, { recursive: true });

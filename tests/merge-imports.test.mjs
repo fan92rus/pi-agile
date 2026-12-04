@@ -57,16 +57,32 @@ test('merge rejects a dangling relative import before git add and reports its pa
   }
 });
 
-test('merge accepts dependency imports resolving through node_modules (junction to base deps)', () => {
+test('merge accepts dependency imports resolving INSIDE the worktree through node_modules', () => {
+  // A test file under tests/ importing '../node_modules/...' stays inside the worktree:
+  // the junction is never git-tracked, and the leaf's gates already proved resolvability.
+  // Regression case: leaf pi-agile-24h.1 run mx7pqqgi died at merge with MERGE GATE OK
+  // already printed on its ruling-mandated production import.
   const fixture = createMergeFixture("import '../node_modules/pi-taskflow/dist/detached-view.js';\n");
-  // The junction itself does not exist in this fixture, but the check must not even try to
-  // resolve it: imports through a node_modules path segment are dependency imports, proven
-  // resolvable by the leaf's gates, never tracked by git. Regression case: leaf
-  // pi-agile-24h.1 run mx7pqqgi died at merge with MERGE GATE OK already printed.
+  fs.mkdirSync(path.join(fixture.worktree, 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(fixture.worktree, 'tests', 'changed.mjs'), "import '../node_modules/pi-taskflow/dist/detached-view.js';\n");
+  fs.rmSync(path.join(fixture.worktree, 'changed.mjs'));
   try {
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.match(result.stdout, /MERGE OK/);
+  } finally {
+    fs.rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test('merge rejects a node_modules import that escapes the worktree even when the path is missing', () => {
+  // Adversarial review 2026-12-04: a root-level '../node_modules/x' resolves OUTSIDE the
+  // worktree. The node_modules exemption must apply only to in-worktree dependency paths.
+  const fixture = createMergeFixture("import '../node_modules/not-present.mjs';\n");
+  try {
+    const result = fixture.run();
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(result.stderr, /merge would create dangling import/);
   } finally {
     fs.rmSync(fixture.dir, { recursive: true, force: true });
   }
