@@ -52,8 +52,18 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
       failed = true;
       continue;
     }
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      // Valid JSON that is not an object (null, 42, "text") is a corrupt artifact, not a leaf
+      // result: it must fail the row explicitly, never throw and never read as merged.
+      rows.push({ taskId, status: 'invalid-artifact', file, error: 'result artifact is not a JSON object' });
+      failed = true;
+      continue;
+    }
+    // blockers must be a real array: a string or number in a corrupt artifact used to be able
+    // to turn a failed leaf into ok (pi-agile-7c6.4).
+    const blockersEmpty = result.blockers === undefined || (Array.isArray(result.blockers) && result.blockers.length === 0);
     const ok = result.status === 'merged' && result.merged === true && result.bdClosed === true
-      && !result.needsAttention && (!result.blockers || result.blockers.length === 0);
+      && !result.needsAttention && blockersEmpty;
     if (!ok) failed = true;
     const phaseId = usageMap[taskId] || `leaf-${taskId}`;
     const phase = runState?.phases?.[phaseId] || {};
@@ -84,7 +94,7 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
       merged: result.merged === true,
       bdClosed: result.bdClosed === true,
       needsAttention: result.needsAttention || null,
-      blockers: result.blockers || [],
+      blockers: Array.isArray(result.blockers) ? result.blockers : [],
       planning: result.planning || null,
       ...(result.operatorStash ? { operatorStash: result.operatorStash } : {}),
       tokens: leafTokens,
