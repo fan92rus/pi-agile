@@ -131,8 +131,13 @@ test('script phases stay inside the engine cap and gates holds the suite lock', 
   // equal the engine script cap (1800000) to give the window maximum room.
   // A template-kill in the merge window skips the finally block, losing the
   // operator-stash restore/artifact and orphaning the merge lock.
-  const mergeWaitDefault = Number(mergeSource.match(/TF_MVP_TEST_LOCK_WAIT_MS \|\| (\d+)/)?.[1]);
-  assert.ok(mergeWaitDefault > 0, 'merge.mjs must declare a numeric default suite-lock wait');
+  // The default wait and its validation live in the shared parser (merge-lock.mjs; leaf
+  // pi-agile-7c6.2): both phase scripts call parseLockWaitMs on TF_MVP_TEST_LOCK_WAIT_MS, so
+  // they cannot drift apart, and NaN/zero/negative/fractional/overflow fail at phase start.
+  const lockSource = fs.readFileSync(path.join(mvp, 'scripts', 'merge-lock.mjs'), 'utf8');
+  const mergeWaitDefault = Number(lockSource.match(/DEFAULT_LOCK_WAIT_MS\s*=\s*(\d+)/)?.[1]);
+  assert.ok(mergeWaitDefault > 0, 'the shared suite-lock wait default must be a positive number');
+  assert.match(mergeSource, /parseLockWaitMs\(process\.env\.TF_MVP_TEST_LOCK_WAIT_MS\)/, 'merge.mjs must parse the suite-lock wait through the shared parser');
   for (const t of mergePhaseTimeouts) {
     assert.equal(
       t, 1_800_000,
@@ -159,13 +164,13 @@ test('script phases stay inside the engine cap and gates holds the suite lock', 
     walk(def.phases, []);
   }
   assert.ok(gatesSourceTimeouts.length > 0, 'gates phases must exist in the templates');
-  const gatesWaitDefault = Number(gatesSource.match(/TF_MVP_TEST_LOCK_WAIT_MS \|\| (\d+)/)?.[1]);
-  assert.equal(gatesWaitDefault, mergeWaitDefault, 'gates and merge must share one suite-lock wait default');
+  // One parser, one constant: the sharing is structural now, so the pin checks the call site.
+  assert.match(gatesSource, /parseLockWaitMs\(process\.env\.TF_MVP_TEST_LOCK_WAIT_MS\)/, 'gates.mjs must parse the suite-lock wait through the shared parser');
   for (const t of gatesSourceTimeouts) {
     assert.equal(t, 1_500_000, `gates phase timeout ${t} must stay 1500000`);
     assert.ok(
-      gatesWaitDefault + 420_000 < t,
-      `gates lock-wait ${gatesWaitDefault} + one 420s suite must stay below gates phase timeout ${t}`,
+      mergeWaitDefault + 420_000 < t,
+      `gates lock-wait ${mergeWaitDefault} + one 420s suite must stay below gates phase timeout ${t}`,
     );
   }
   // The recheck phase runs the same full suite; its timeout must exceed the shared wait too

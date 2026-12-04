@@ -4,7 +4,7 @@ import os from 'node:os';
 import { delimiter, extname, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { hasConflictMarkers, resolveUnionConflicts } from './merge-resolution.mjs';
-import { withLock } from './merge-lock.mjs';
+import { withLock, parseLockWaitMs } from './merge-lock.mjs';
 import { classifyChanges, describeChangeSetProblem } from './lib/change-set.mjs';
 import { parseCommand } from './lib/test-command.mjs';
 import { suiteEnv } from './lib/suite-env.mjs';
@@ -41,6 +41,11 @@ function test(command, cwd) {
   }
 }
 try {
+  // Validate the shared suite-lock wait before anything else (audit 2026-12-04, leaf
+  // pi-agile-7c6.2): 'abc' used to become a NaN deadline and withLock waited on
+  // `Date.now() > NaN` forever, so the merge template killed the window before the
+  // operator-stash restore. The shared parser fails here, naming variable and value.
+  const suiteWaitMs = parseLockWaitMs(process.env.TF_MVP_TEST_LOCK_WAIT_MS);
   const repo = process.env.TF_MVP_REPO;
   const worktree = process.env.TF_MVP_WORKTREE_CWD;
   const branch = process.env.TF_MVP_BRANCH;
@@ -153,7 +158,6 @@ try {
   // skips the finally block, losing the operator-stash restore/artifact and
   // orphaning the merge lock (audit 2026-12-03).
   const suiteLock = process.env.TF_MVP_TEST_LOCK || join(os.tmpdir(), 'pi-agile-test-suite.lock');
-  const suiteWaitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 600000);
   await withLock(suiteLock, () => test(command, worktree), { waitMs: suiteWaitMs, ownerEnv: 'TF_MVP_TEST_LOCK_OWNER' });
   const merged = runAllow(['merge', '--no-edit', '--no-ff', branch], repo);
   if (merged.status !== 0) {

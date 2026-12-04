@@ -7,6 +7,27 @@ const STALE_MS = 10 * 60 * 1000;
 const GRACE_MS = 5000;
 const OWNER_FILE = 'owner.json';
 
+const LOCK_WAIT_MS_ENV = 'TF_MVP_TEST_LOCK_WAIT_MS';
+export const DEFAULT_LOCK_WAIT_MS = 600000;
+
+/**
+ * The one parser for TF_MVP_TEST_LOCK_WAIT_MS, shared by merge.mjs and gates.mjs
+ * (audit 2026-12-04, leaf pi-agile-7c6.2). Both scripts used `Number(env || 600000)`:
+ * 'abc' became a NaN deadline and '-1' a deadline in the past, and withLock compared
+ * `Date.now() > NaN` forever, so the phase template killed the window mid-merge —
+ * skipping the operator-stash restore and orphaning the merge lock. NaN, zero,
+ * negative, fractional and overflow values fail here at phase start with an error
+ * naming the variable and the bad value.
+ */
+export function parseLockWaitMs(raw) {
+  if (raw === undefined || raw === '') return DEFAULT_LOCK_WAIT_MS;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`${LOCK_WAIT_MS_ENV} must be a positive integer (milliseconds); got: ${String(raw)}`);
+  }
+  return value;
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function removeLock(dir) {
@@ -86,9 +107,15 @@ export function releaseLock(lockPath, token) {
  * directory so acquisition is atomic on Windows and POSIX.
  */
 export async function withLock(lockPath, fn, options = {}) {
+  // The wait budget is validated at the boundary (audit 2026-12-04): a NaN deadline made
+  // `Date.now() > deadline` false forever, so an unvalidated waitMs spun until the phase
+  // template killed it. A non-positive-integer waitMs is a caller bug and fails here.
+  const waitMs = options.waitMs ?? WAIT_MS;
+  if (!Number.isSafeInteger(waitMs) || waitMs <= 0) {
+    throw new Error(`withLock waitMs must be a positive integer (milliseconds); got: ${String(waitMs)}`);
+  }
   if (!lockPath) return fn();
   const dir = path.resolve(String(lockPath));
-  const waitMs = options.waitMs ?? WAIT_MS;
   const ownerEnv = options.ownerEnv;
   if (inheritedOwner(dir, ownerEnv)) return fn();
   const staleMs = options.staleMs ?? STALE_MS;

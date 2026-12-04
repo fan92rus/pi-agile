@@ -3,13 +3,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { withLock } from './merge-lock.mjs';
+import { withLock, parseLockWaitMs } from './merge-lock.mjs';
 import { classifyChanges, describeChangeSetProblem } from './lib/change-set.mjs';
 import { parseCommand } from './lib/test-command.mjs';
 import { suiteEnv } from './lib/suite-env.mjs';
 const fail = (m) => { console.error(`GATES FAIL: ${m}`); process.exit(1); };
 const mode = process.argv[2];
 if (!['full', 'retry', 'quick'].includes(mode)) fail('mode must be full, retry, or quick');
+// Validate the shared suite-lock wait at phase start (audit 2026-12-04, leaf pi-agile-7c6.2):
+// 'abc' used to become a NaN deadline and withLock waited on `Date.now() > NaN` forever, so
+// the phase template killed gates inside the window. One parser, shared with merge.mjs.
+// quick never waits, so it is exempt.
+let waitMs;
+if (mode !== 'quick') {
+  try { waitMs = parseLockWaitMs(process.env.TF_MVP_TEST_LOCK_WAIT_MS); }
+  catch (e) { fail(e.message); }
+}
 const cwd = process.env.TF_MVP_WORKTREE_CWD || process.cwd();
 const git = (args) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
 const baseFile = path.join(cwd, '.taskflow-mvp', 'base-sha.txt');
@@ -73,7 +82,6 @@ if (mode !== 'quick') {
   // tests/campaign-timeouts.test.mjs) — a template-kill mid-suite loses gates.log
   // state mid-run. The wait also applies to merge.mjs which runs up to TWO suites.
   const suiteLock = process.env.TF_MVP_TEST_LOCK || path.join(os.tmpdir(), 'pi-agile-test-suite.lock');
-  const waitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 600000);
   // A suite can contain a test that launches a campaign whose leaf runs gates again: that nested
   // run must recognise the lock its ancestor holds instead of waiting for it (ic2, 2026-12-01).
   const SUITE_LOCK_OWNER_ENV = 'TF_MVP_TEST_LOCK_OWNER';
