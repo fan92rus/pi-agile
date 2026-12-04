@@ -81,7 +81,7 @@ test('cleanup copies the result artifact when it exists and verifies the copy', 
 });
 
 // bd-owner: fake bd binary prints a chosen message and exits chosen status.
-function bdOwnerFixture(bdOutput, exitCode, id = 'leaf-test') {
+function bdOwnerFixture(bdOutput, exitCode, id = 'leaf-test', mergeMode = 'no-ff') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tail-bdowner-'));
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(repo);
@@ -95,7 +95,17 @@ function bdOwnerFixture(bdOutput, exitCode, id = 'leaf-test') {
   fs.writeFileSync(path.join(repo, 'b'), 'b\n');
   git(['add', '.']); git(['commit', '-q', '-m', 'leaf']);
   git(['checkout', '-q', '-']);
-  git(['merge', '--no-ff', '-q', '-m', 'merge leaf', 'leaf']);
+  if (mergeMode === 'no-ff') git(['merge', '--no-ff', '-q', '-m', 'merge leaf', 'leaf']);
+  else if (mergeMode === 'squash') {
+    git(['merge', '--squash', 'leaf']);
+    git(['commit', '-q', '-m', 'squash leaf']);
+  } else if (mergeMode === 'fast-forward') git(['merge', '--ff-only', 'leaf']);
+  else if (mergeMode === 'rebase') {
+    git(['checkout', '-q', 'leaf']);
+    git(['rebase', '-q', 'HEAD~1']);
+    git(['checkout', '-q', '-']);
+    git(['merge', '--ff-only', 'leaf']);
+  }
   const commit = git(['rev-parse', 'HEAD']).stdout.trim();
   fs.mkdirSync(path.join(dir, '.taskflow-mvp'), { recursive: true });
   const shim = path.join(dir, 'bd-shim.mjs');
@@ -114,6 +124,19 @@ function bdOwnerFixture(bdOutput, exitCode, id = 'leaf-test') {
     }),
   };
 }
+
+test('bd-owner rejects fast-forward, squash, and rebase commits as unverified', () => {
+  for (const mode of ['fast-forward', 'squash', 'rebase']) {
+    const f = bdOwnerFixture('closed', 0, 'leaf-test', mode);
+    try {
+      const result = f.run();
+      assert.notEqual(result.status, 0, `${mode} unexpectedly passed`);
+      assert.match(result.stderr, /not a valid merged commit/);
+    } finally {
+      fs.rmSync(f.dir, { recursive: true, force: true });
+    }
+  }
+});
 
 test('bd-owner bounds the close subprocess and reports timeout errors', () => {
   const source = fs.readFileSync(path.join(scripts, 'bd-owner.mjs'), 'utf8');

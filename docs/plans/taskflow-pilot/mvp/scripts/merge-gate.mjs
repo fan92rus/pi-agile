@@ -47,9 +47,9 @@ try {
       join(worktree, '.taskflow-mvp', 'snapshots', 'cycle-1'),
     ];
     if (finalArtifacts.some((file) => existsSync(file))) throw new Error('final cycle artifacts exist but its result is missing');
-    const reviewGateFile = join(worktree, '.taskflow-mvp', 'review-gate.json');
-    const reviewGate = parseOrNull(process.env.TF_MVP_REVIEW_GATE_JSON)
-      || (existsSync(reviewGateFile) ? parseOrNull(readFileSync(reviewGateFile, 'utf8')) : null);
+    // A worktree artifact may belong to a previous run. Only accept provenance passed
+    // explicitly by this run; preflight also clears on-disk review artifacts on reuse.
+    const reviewGate = parseOrNull(process.env.TF_MVP_REVIEW_GATE_JSON);
     if (reviewGate?.finalCycleNeeded === true) throw new Error('final cycle output is missing but the cycle was required');
     if (reviewGate?.skipFinal !== true || reviewGate?.initialPass !== true) {
       throw new Error('final cycle was skipped without an initial-pass review gate');

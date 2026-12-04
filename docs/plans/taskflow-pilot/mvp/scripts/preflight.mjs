@@ -81,7 +81,8 @@ if (fs.existsSync(worktree)) {
   const metadataDir = path.join(worktree, '.taskflow-mvp');
   if (fs.existsSync(metadataDir)) {
     for (const entry of fs.readdirSync(metadataDir)) {
-      if (/^(diff|blockers)-cycle-/.test(entry)) {
+      if (/^(diff|blockers)-cycle-/.test(entry)
+          || ['diff-final.patch', 'diff-final-sha256.txt', 'review-fingerprint-final.txt', 'review-gate.json', 'reviewed-sha.txt'].includes(entry)) {
         fs.rmSync(path.join(metadataDir, entry), { recursive: true, force: true });
       } else if (entry === 'snapshots') {
         for (const snap of fs.readdirSync(path.join(metadataDir, 'snapshots')))
