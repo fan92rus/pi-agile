@@ -57,6 +57,7 @@ test('preflight rebases a reused worktree onto the fresh base and preserves unco
     const runPreflight = () => spawnSync(process.execPath, [preflight], { cwd: repo, encoding: 'utf8', env });
     assert.equal(runPreflight().status, 0);
 
+    fs.writeFileSync(path.join(worktree, 'base.txt'), 'tracked local edit\n');
     fs.writeFileSync(path.join(worktree, 'leaf.txt'), 'uncommitted leaf work\n');
     // Stale cycle bookkeeping from the PREVIOUS run must not survive preflight: merge-gate
     // reads leftover snapshots/cycle-* as "a final cycle ran but its result is missing" and
@@ -77,17 +78,34 @@ test('preflight rebases a reused worktree onto the fresh base and preserves unco
     const gate = spawnSync(process.execPath, [path.join(worktree, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'gates.mjs'), 'quick'], {
       cwd: worktree,
       encoding: 'utf8',
-      env: { ...env, TF_MVP_WORKTREE_CWD: worktree, TF_MVP_FILES_HINT: 'leaf.txt' },
+      env: { ...env, TF_MVP_WORKTREE_CWD: worktree, TF_MVP_FILES_HINT: 'leaf.txt,base.txt' },
     });
     assert.equal(gate.status, 0, `leaf gate reported out-of-scope changes: ${gate.stderr || gate.stdout}`);
     assert.match(gate.stdout, /GATES OK/, 'leaf gate must complete successfully after relaunch');
-    assert.equal(fs.readFileSync(path.join(worktree, 'leaf.txt'), 'utf8'), 'uncommitted leaf work\n');
+    assert.equal(fs.existsSync(path.join(worktree, 'leaf.txt')), false, 'salvaged untracked edits must not remain in the relaunched worktree');
+    const patchPath = path.join(dir, 'wt-salvage-test-1-unknown-run.patch');
+    const patch = fs.readFileSync(patchPath, 'utf8');
+    assert.match(patch, /tracked local edit/);
+    assert.match(patch, /uncommitted leaf work/);
+    assert.equal(fs.readFileSync(path.join(worktree, 'base.txt'), 'utf8').trim(), 'base');
     assert.match(fs.readFileSync(path.join(worktree, 'new-base-file.txt'), 'utf8'), /^new base\r?\n$/);
     assert.equal(fs.readFileSync(path.join(worktree, '.taskflow-mvp', 'base-sha.txt'), 'utf8').trim(), baseSha);
     assert.equal(fs.existsSync(path.join(worktree, '.taskflow-mvp', 'diff-cycle-1.patch')), false, 'stale diff-cycle patch must be removed by preflight');
     assert.equal(fs.existsSync(path.join(worktree, '.taskflow-mvp', 'blockers-cycle-1.json')), false, 'stale blockers-cycle file must be removed by preflight');
     assert.equal(fs.existsSync(path.join(worktree, '.taskflow-mvp', 'snapshots', 'cycle-1')), false, 'stale snapshots/cycle-N dir must be removed by preflight');
     assert.equal(fs.existsSync(path.join(worktree, '.taskflow-mvp', 'base-sha.txt')), true, 'current-run files must stay');
+
+    fs.writeFileSync(path.join(worktree, 'base.txt'), 'another local edit\n');
+    env.TF_MVP_RUN_ID = 'failure-run';
+    const failedPatch = path.join(dir, 'wt-salvage-test-1-failure-run.patch');
+    fs.mkdirSync(failedPatch);
+    const failed = runPreflight();
+    assert.notEqual(failed.status, 0, 'preflight must stop when the salvage patch cannot be written');
+    const failure = `${failed.stderr}\n${failed.stdout}`;
+    assert.match(failure, /test-1/);
+    assert.match(failure, /failure-run/);
+    assert.match(failure, new RegExp(worktree.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

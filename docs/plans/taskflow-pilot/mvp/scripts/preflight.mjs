@@ -66,8 +66,31 @@ if (fs.existsSync(worktree)) {
   if (normalizePath(actualCommonDir) !== expectedCommonDir || currentBranch.stdout.trim() !== branch) {
     fail(`Existing worktree at ${worktree} belongs to a different repository or branch (expected ${branch}); remove it and retry`);
   }
-  const moved = run(worktree, ['checkout', '-B', branch, sha.stdout.trim()]);
-  if (moved.error || moved.status !== 0) fail(`Could not move existing worktree to the new base; preserve its work, remove it and retry: ${(moved.stderr || moved.error?.message || '').trim()}`);
+  const status = run(worktree, ['status', '--porcelain', '--untracked-files=all']);
+  if (status.error || status.status !== 0) fail(`Could not inspect existing worktree at ${worktree}: ${(status.stderr || status.error?.message || '').trim()}`);
+  if (status.stdout.trim()) {
+    const runId = process.env.TF_MVP_RUN_ID || 'unknown-run';
+    const safe = (value) => String(value).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const patchPath = path.join(path.dirname(worktree), `${path.basename(worktree)}-salvage-${safe(taskId)}-${safe(runId)}.patch`);
+    const tracked = run(worktree, ['diff', '--binary', 'HEAD']);
+    if (tracked.error || tracked.status !== 0) fail(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${(tracked.stderr || tracked.error?.message || '').trim()}`);
+    let patch = tracked.stdout;
+    for (const line of status.stdout.split(/\r?\n/)) {
+      if (!line.startsWith('?? ')) continue;
+      const relative = line.slice(3);
+      const nullPath = process.platform === 'win32' ? 'NUL' : '/dev/null';
+      const untracked = run(worktree, ['diff', '--no-index', '--binary', '--', nullPath, relative]);
+      // git diff --no-index returns 1 when it successfully reports differences.
+      if (untracked.status !== 1 && untracked.status !== 0) fail(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${(untracked.stderr || untracked.error?.message || '').trim()}`);
+      patch += untracked.stdout;
+    }
+    try { fs.writeFileSync(patchPath, patch, { encoding: 'utf8', flag: 'wx' }); }
+    catch (error) { fail(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${error.message}`); }
+  }
+  const moved = run(worktree, ['checkout', '--force', '-B', branch, sha.stdout.trim()]);
+  if (moved.error || moved.status !== 0) fail(`Could not move existing worktree to the new base: ${(moved.stderr || moved.error?.message || '').trim()}`);
+  const cleaned = run(worktree, ['clean', '-fd']);
+  if (cleaned.error || cleaned.status !== 0) fail(`Could not clean reused worktree after salvage: ${(cleaned.stderr || cleaned.error?.message || '').trim()}`);
   // A reused worktree still carries the PREVIOUS run's cycle bookkeeping (diff-cycle-*.patch,
   // blockers-cycle-*.json, snapshots/cycle-*). merge-gate treats their presence as "a final cycle ran
   // but its result is missing" and fails the leaf before it starts (seen live: pi-agile-vc3 run
