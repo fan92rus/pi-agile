@@ -131,6 +131,33 @@ T("agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, d
   assert.ok(!plan.call.includes(", timeoutMs:"), plan.call);
 });
 
+T("agile_run: launchTimeoutMs input overrides the 4h default and propagates into the generated call", async () => {
+  const plan = await planLaunch({ ...BASE, launchTimeoutMs: 900000, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(fixtureData()) });
+  assert.equal(plan.timeoutMs, 900000);
+  assert.ok(plan.call.includes("options: { timeoutMs: 900000 }"), plan.call);
+});
+
+T("agile_run: PI_AGILE_LAUNCH_TIMEOUT_MS overrides the default; an explicit input wins over the env", async () => {
+  const previous = process.env.PI_AGILE_LAUNCH_TIMEOUT_MS;
+  try {
+    process.env.PI_AGILE_LAUNCH_TIMEOUT_MS = "600000";
+    const fromEnv = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(fixtureData()) });
+    assert.equal(fromEnv.timeoutMs, 600000);
+    assert.ok(fromEnv.call.includes("options: { timeoutMs: 600000 }"), fromEnv.call);
+    const fromInput = await planLaunch({ ...BASE, launchTimeoutMs: 900000, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(fixtureData()) });
+    assert.equal(fromInput.timeoutMs, 900000);
+  } finally {
+    if (previous === undefined) delete process.env.PI_AGILE_LAUNCH_TIMEOUT_MS;
+    else process.env.PI_AGILE_LAUNCH_TIMEOUT_MS = previous;
+  }
+});
+
+T("agile_run: launchTimeoutMs must be a positive integer", async () => {
+  for (const bad of [0, -1, 1.5]) {
+    await assert.rejects(planLaunch({ ...BASE, launchTimeoutMs: bad }, { cwd: "/repo", run: mockBd(fixtureData()) }), /launchTimeoutMs must be a positive integer/);
+  }
+});
+
 T("agile_run: bundleScript absent -> warning in the output, args carry no bundleScript", async () => {
   const plan = await planLaunch(BASE, { cwd: "/repo", run: mockBd(fixtureData()) });
   assert.equal(plan.args.bundleScript, undefined);

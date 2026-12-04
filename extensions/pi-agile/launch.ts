@@ -18,6 +18,7 @@ import { launchProgress } from "./status.ts";
 
 /** Absolute path of the campaign engine, resolved from this file (extensions/pi-agile -> repo root). */
 export const ENGINE_WORKFLOW = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../workflows/agile-loop.js");
+/** Default maximum campaign runtime (4 hours). Override per launch with launchTimeoutMs (input) or PI_AGILE_LAUNCH_TIMEOUT_MS (env). */
 export const LAUNCH_TIMEOUT_MS = 14400000;
 
 const DEFAULT_SPRINT_TASKS = 3;
@@ -41,6 +42,8 @@ export interface LaunchInput {
   bdBin?: string;
   /** Keep reviewer/worker session transcripts for post-mortem analysis of this campaign. */
   debug?: boolean;
+  /** Maximum campaign runtime in milliseconds; default LAUNCH_TIMEOUT_MS (4 h), env PI_AGILE_LAUNCH_TIMEOUT_MS may override. */
+  launchTimeoutMs?: number;
 }
 
 /** Leaf in the engine's bdTasks shape (normalizeLeaf fields). */
@@ -172,6 +175,10 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
     throw new Error(`workModels and reviewModels overlap on ${shared.join(", ")}: the reviewer must differ from its author model`);
   }
   const bundleScript = typeof input.bundleScript === "string" ? input.bundleScript.trim() : "";
+  // A campaign running longer than the launch timeout is killed unconditionally; operators with >4h
+  // campaigns raise it here (or via PI_AGILE_LAUNCH_TIMEOUT_MS) instead of editing source (bd pi-agile-eax.1).
+  const launchTimeoutEnv = process.env.PI_AGILE_LAUNCH_TIMEOUT_MS?.trim();
+  const launchTimeoutMs = positiveInt(input.launchTimeoutMs ?? (launchTimeoutEnv || undefined), LAUNCH_TIMEOUT_MS, "launchTimeoutMs");
   const cwd = input.cwd && String(input.cwd).trim() ? String(input.cwd).trim() : opts.cwd;
 
   const { epic, leaves, nonLeaves } = await readEpic(opts.run ?? runBd, epicId, cwd);
@@ -215,8 +222,8 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
     if (!t.files_hint) warnings.push(`leaf ${t.id}: no "Файлы:" line - files_hint left empty (paths in the prose are not used)`);
   }
 
-  const call = `subagent({ workflow: ${JSON.stringify(ENGINE_WORKFLOW)}, args: ${JSON.stringify(args)}, async: true, options: { timeoutMs: ${LAUNCH_TIMEOUT_MS} } })`;
-  return { workflow: ENGINE_WORKFLOW, args, cwd, timeoutMs: LAUNCH_TIMEOUT_MS, warnings, call };
+  const call = `subagent({ workflow: ${JSON.stringify(ENGINE_WORKFLOW)}, args: ${JSON.stringify(args)}, async: true, options: { timeoutMs: ${launchTimeoutMs} } })`;
+  return { workflow: ENGINE_WORKFLOW, args, cwd, timeoutMs: launchTimeoutMs, warnings, call };
 }
 
 export async function runLaunch(

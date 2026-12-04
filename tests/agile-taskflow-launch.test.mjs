@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getTaskflowHost, taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
+import { getTaskflowHost, taskflowLaunchTool, DEFAULT_WAIT_TIMEOUT_MS } from "../extensions/pi-agile/taskflow-launch.ts";
 import { createDetachedRunView } from "../node_modules/pi-taskflow/dist/detached-view.js";
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
 
@@ -42,15 +42,20 @@ test("does not forward untrusted inline flow definitions", async () => {
 
 test("delegates attach, status, wait and stop with a positional run id and UI", async () => {
   const fx = fixture();
-  for (const [action, result] of [["attach", { attached: true }], ["status", { status: "running" }], ["wait", { status: "completed" }], ["stop", { status: "running" }]]) {
+  // Session-owned wait is now a capped status poll (no unbounded host.wait): let the run finish at once.
+  fx.host.status = (runId) => {
+    fx.calls.push({ method: "status", args: [runId] });
+    return { runId, status: "completed" };
+  };
+  for (const [action, result] of [["attach", { attached: true }], ["status", { status: "completed" }], ["wait", { status: "completed" }], ["stop", { status: "running" }]]) {
     assert.deepEqual(await fx.run({ action, runId: "run-7" }), { ok: true, result: { runId: "run-7", ...result } });
   }
   assert.deepEqual(fx.calls, [
     { method: "status", args: ["run-7"] }, // attach validates the run before passing it to the view
     { method: "attach", args: ["run-7", "fake-ui"] },
-    { method: "status", args: ["run-7"] },
-    { method: "status", args: ["run-7"] },
-    { method: "wait", args: ["run-7"] },
+    { method: "status", args: ["run-7"] }, // status action
+    { method: "status", args: ["run-7"] }, // wait: detached check
+    { method: "status", args: ["run-7"] }, // wait: first capped poll, already finished
     { method: "stop", args: ["run-7"] },
   ]);
 });
@@ -73,16 +78,36 @@ test("wait on a detached run warns without blocking on host.wait", async () => {
   assert.deepEqual(fx.calls, [{ method: "status", args: ["run-7"] }]);
 });
 
-test("wait on a session-owned run retains the existing host wait behavior", async () => {
+test("wait on a session-owned run polls status under the default cap and returns when the run finishes", async () => {
   const fx = fixture();
+  let checks = 0;
+  fx.host.status = (runId) => {
+    fx.calls.push({ method: "status", args: [runId] });
+    return { runId, status: checks++ < 1 ? "running" : "completed" };
+  };
   assert.deepEqual(await fx.run({ action: "wait", runId: "run-7" }), {
     ok: true,
     result: { runId: "run-7", status: "completed" },
   });
   assert.deepEqual(fx.calls, [
-    { method: "status", args: ["run-7"] },
-    { method: "wait", args: ["run-7"] },
+    { method: "status", args: ["run-7"] }, // detached check
+    { method: "status", args: ["run-7"] }, // first capped poll: already finished
   ]);
+});
+
+test("wait on a session-owned run expires at the default cap with a clear error", async (t) => {
+  const fx = fixture();
+  assert.equal(DEFAULT_WAIT_TIMEOUT_MS, 14400000, "the documented default cap is four hours");
+  const previous = process.env.PI_AGILE_WAIT_TIMEOUT_MS;
+  process.env.PI_AGILE_WAIT_TIMEOUT_MS = "30";
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_AGILE_WAIT_TIMEOUT_MS;
+    else process.env.PI_AGILE_WAIT_TIMEOUT_MS = previous;
+  });
+  const result = await fx.run({ action: "wait", runId: "run-7" });
+  assert.equal(result.ok, false);
+  assert.match(result.error.message, /timed out waiting for run run-7 after 30 ms/);
+  assert.ok(fx.calls.length >= 2, "the run was polled until the cap expired");
 });
 
 test("wait with a deadline checks status without treating timeoutMs as the host poll interval", async () => {

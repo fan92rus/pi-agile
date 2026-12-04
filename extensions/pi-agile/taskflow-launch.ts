@@ -73,10 +73,27 @@ export interface TaskflowLaunchInput {
   timeoutMs?: number;
 }
 
-async function waitForRun(host: TaskflowHost, runId: string, timeoutMs?: number) {
-  if (timeoutMs === undefined) return host.wait(runId);
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 0) throw new Error("timeoutMs must be a non-negative integer");
-  // The host's second wait argument is a polling interval, not a timeout.
+/** Default cap for session-owned waits: host.wait() alone can block the tool call forever (bd pi-agile-eax.1). */
+export const DEFAULT_WAIT_TIMEOUT_MS = 14400000;
+
+function resolveWaitTimeoutMs(requested: number | undefined): number {
+  if (requested !== undefined) {
+    if (!Number.isInteger(requested) || requested < 0) throw new Error("timeoutMs must be a non-negative integer");
+    return requested;
+  }
+  const fromEnv = process.env.PI_AGILE_WAIT_TIMEOUT_MS?.trim();
+  if (fromEnv) {
+    const n = Number(fromEnv);
+    if (!Number.isInteger(n) || n < 0) throw new Error(`PI_AGILE_WAIT_TIMEOUT_MS must be a non-negative integer (got ${fromEnv})`);
+    return n;
+  }
+  return DEFAULT_WAIT_TIMEOUT_MS;
+}
+
+async function waitForRun(host: TaskflowHost, runId: string, requestedTimeoutMs?: number) {
+  const timeoutMs = resolveWaitTimeoutMs(requestedTimeoutMs);
+  // The host's wait() takes no timeout (its second argument is a poll interval), so the cap is
+  // enforced here with a status poll: expiry raises a clear error instead of blocking forever.
   const deadline = Date.now() + timeoutMs;
   while (true) {
     const state = host.status(runId);
