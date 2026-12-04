@@ -88,7 +88,8 @@
     },
     "queuePath": {"type":"string","default":"","description":"campaign queue JSON"},
     "plannerSessionId": {"type":"string","default":"tf-leaf-mvp-planner"},
-    "roundDigest": {"type":"string","default":""}
+    "roundDigest": {"type":"string","default":""},
+    "tailRunId": {"type":"string","default":"legacy","description":"campaign-launch id stamped on tail failure artifacts"}
   },
   "phases": [
     {
@@ -642,6 +643,8 @@
         "bd-export",
         "TF_MVP_REPO={args.repo}",
         "TF_MVP_BD_BIN={args.bdBin}",
+        "TF_MVP_TASK_ID={args.taskId}",
+        "TF_MVP_RUN_ID={args.tailRunId}",
         "TF_MVP_MERGE_LOCK={args.mergeLock}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-repo",
@@ -664,7 +667,8 @@
         "TF_MVP_TASK_ID={args.taskId}",
         "TF_MVP_FINAL_CYCLE_JSON={steps.final-cycles.output}",
         "TF_MVP_REVIEW_GATE_JSON={steps.review-gate.output}",
-        "TF_MVP_FLOW_PROJECT_ROOT={args.flowProjectRoot}"
+        "TF_MVP_FLOW_PROJECT_ROOT={args.flowProjectRoot}",
+        "TF_MVP_RUN_ID={args.tailRunId}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 300000,
@@ -683,6 +687,7 @@
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
         "TF_MVP_BRANCH={args.branch}",
         "TF_MVP_TASK_ID={args.taskId}",
+        "TF_MVP_RUN_ID={args.tailRunId}",
         "TF_MVP_MERGE_LOCK={args.mergeLock}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-repo",

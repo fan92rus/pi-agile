@@ -11,15 +11,23 @@ try {
   const worktree = process.env.TF_MVP_WORKTREE_CWD;
   const branch = process.env.TF_MVP_BRANCH;
   const taskId = process.env.TF_MVP_TASK_ID || 'leaf';
+  const runId = process.env.TF_MVP_RUN_ID || 'legacy';
   if (!repo || !worktree || !branch) throw new Error('TF_MVP_REPO, TF_MVP_WORKTREE_CWD and TF_MVP_BRANCH are required');
   if (!/^(?!\.\.?$)[A-Za-z0-9._-]+$/.test(taskId)) throw new Error(`unsafe task id: ${taskId}`);
+  if (!/^(?!\.\.?$)[A-Za-z0-9._-]+$/.test(runId)) throw new Error(`unsafe run id: ${runId}`);
 
-  const result = path.join(worktree, '.taskflow-mvp', 'result.json');
-  const copied = path.join(repo, '.pi', 'taskflows', 'results', `${taskId}.json`);
+  const sharedResult = path.join(worktree, '.taskflow-mvp', 'result.json');
+  const runResult = path.join(worktree, '.taskflow-mvp', `result.${runId}.json`);
+  const result = runId === 'legacy' ? sharedResult : runResult;
+  const resultsDir = path.join(repo, '.pi', 'taskflows', 'results');
+  const copied = path.join(resultsDir, `${taskId}.json`);
+  const copiedForRun = path.join(resultsDir, `${taskId}.${runId}.json`);
   if (fs.existsSync(result)) {
     fs.mkdirSync(path.dirname(copied), { recursive: true });
     fs.copyFileSync(result, copied);
+    fs.copyFileSync(result, copiedForRun);
     if (!fs.readFileSync(copied).equals(fs.readFileSync(result))) throw new Error('result artifact copy verification failed');
+    if (!fs.readFileSync(copiedForRun).equals(fs.readFileSync(result))) throw new Error('run-scoped result artifact copy verification failed');
   } else {
     // A retry after a failed attempt must not inherit the PREVIOUS attempt's merged result:
     // the campaign report reads ${taskId}.json and would exit 0 reporting "merged" for a leaf
@@ -30,6 +38,10 @@ try {
       console.log(`CLEANUP: result artifact absent; removed stale repo copy (${copied})`);
     } else {
       console.log(`CLEANUP: result artifact absent; skipping copy (${result})`);
+    }
+    if (fs.existsSync(copiedForRun)) {
+      fs.rmSync(copiedForRun);
+      console.log(`CLEANUP: result artifact absent; removed stale run-scoped copy (${copiedForRun})`);
     }
   }
 

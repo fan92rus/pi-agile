@@ -39,6 +39,10 @@ try {
   const taskId = process.env.TF_MVP_TASK_ID || artifact(join(dir, 'task.json'))?.id || '';
   const repo = process.env.TF_MVP_REPO || root;
   const flowRoot = process.env.TF_MVP_FLOW_PROJECT_ROOT || repo;
+  const commit = process.env.TF_MVP_COMMIT || (existsSync(join(dir, 'merge-commit.txt')) ? readFileSync(join(dir, 'merge-commit.txt'), 'utf8').trim() : '');
+  const runId = process.env.TF_MVP_RUN_ID || 'legacy';
+  if (!/^[A-Za-z0-9._-]+$/.test(runId)) throw new Error('unsafe TF_MVP_RUN_ID');
+  const tailFailure = artifact(join(repo, '.pi', 'taskflows', 'tail-failures', `${taskId}.${runId}.json`));
   const repoUsage = usageFromRunState(newestRunState(repo, `tf-leaf-mvp-${taskId}`));
   const hostUsage = usageFromRunState(newestRunState(flowRoot, `tf-leaf-mvp-${taskId}`));
   const usage = repoUsage.input || repoUsage.output || repoUsage.cacheRead ? repoUsage : hostUsage;
@@ -48,7 +52,6 @@ try {
   const blockersData = finalCycle || reviewGate || artifact(join(dir, 'blockers-final.json')) || artifact(join(dir, 'blockers.json'));
   const gates = process.env.TF_MVP_GATES_OUTPUT || artifact(join(dir, 'gates.log')) || '';
   const recheck = process.env.TF_MVP_RECHECK_OUTPUT || '';
-  const commit = process.env.TF_MVP_COMMIT || (existsSync(join(dir, 'merge-commit.txt')) ? readFileSync(join(dir, 'merge-commit.txt'), 'utf8').trim() : '');
   const blockers = Array.isArray(blockersData?.blockers) ? blockersData.blockers : [];
   const needsAttentionFromCycle = finalCycle?.needsAttention || null;
   let mergeVerified = false;
@@ -63,7 +66,7 @@ try {
       && owner?.closed === true
       && owner?.commit === commit;
   }
-  const status = mergeVerified ? 'merged' : blockersData?.needsFix ? 'blocked' : 'failed';
+  const status = tailFailure ? 'failed' : mergeVerified ? 'merged' : blockersData?.needsFix ? 'blocked' : 'failed';
   // Operator WIP that the merge could not restore (conflicted stash pop) is surfaced in the leaf
   // result and then in the campaign summary: a retained stash must never be silent.
   const operatorStash = artifact(join(dir, 'operator-stash.json'));
@@ -75,12 +78,17 @@ try {
     bdClosed: Boolean(artifact(join(dir, 'bd-owner.json'))?.closed) && mergeVerified,
     blockers,
     planning: artifact(join(dir, 'planning-result.json')),
-    needsAttention: status === 'merged' ? null : (needsAttentionFromCycle || blockers.join('; ') || worker?.error || String(gates || recheck || 'Taskflow did not complete successfully')),
+    needsAttention: status === 'merged' ? null : (tailFailure?.error || needsAttentionFromCycle || blockers.join('; ') || worker?.error || String(gates || recheck || 'Taskflow did not complete successfully')),
+    ...(tailFailure ? { tailFailure } : {}),
     ...(operatorStash ? { operatorStash } : {}),
     freshTokens: Number(process.env.TF_MVP_FRESH_TOKENS || usage.input + usage.output),
     cacheReadTokens: Number(process.env.TF_MVP_CACHE_READ_TOKENS || usage.cacheRead)
   };
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'result.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  const output = `${JSON.stringify(report, null, 2)}\n`;
+  writeFileSync(join(dir, 'result.json'), output, 'utf8');
+  // The cleanup phase copies this run-owned source, never the shared file another
+  // launch may have rewritten between this report and cleanup (adversarial review 2026-12-04).
+  writeFileSync(join(dir, `result.${runId}.json`), output, 'utf8');
   console.log(JSON.stringify(report));
 } catch (e) { console.error(`REPORT FAIL: ${e.message}`); process.exit(1); }

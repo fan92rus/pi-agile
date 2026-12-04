@@ -13,10 +13,15 @@ function tempRepo() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'campaign-report-'));
 }
 
-function run(repo, taskList, campaignName, flowRoot) {
+function run(repo, taskList, campaignName, flowRoot, runId) {
   const args = [script, repo, taskList];
-  if (campaignName) args.push(campaignName);
-  if (flowRoot) args.push(flowRoot);
+  if (runId) {
+    args.push(campaignName || '', flowRoot || '');
+    args.push(runId);
+  } else {
+    if (campaignName) args.push(campaignName);
+    if (flowRoot) args.push(flowRoot);
+  }
   return spawnSync(process.execPath, args, { cwd: repo, encoding: 'utf8', windowsHide: true });
 }
 
@@ -50,6 +55,30 @@ test('campaign report prints a merged summary and writes the campaign artifact',
 
     const artifact = JSON.parse(fs.readFileSync(path.join(results, 'campaign-wave-ok.json'), 'utf8'));
     assert.deepEqual(artifact, printed);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('campaign report reads the result stamped for this campaign only', () => {
+  const repo = tempRepo();
+  try {
+    const results = path.join(repo, '.pi', 'taskflows', 'results');
+    fs.mkdirSync(results, { recursive: true });
+    fs.writeFileSync(path.join(results, 'T.run-a.json'), JSON.stringify(result('failed')));
+    fs.writeFileSync(path.join(results, 'T.run-b.json'), JSON.stringify(result('merged')));
+    fs.writeFileSync(path.join(results, 'T.json'), JSON.stringify(result('failed')));
+
+    const b = run(repo, 'T', 'wave', undefined, 'run-b');
+    assert.equal(b.status, 0, b.stderr);
+    assert.equal(JSON.parse(b.stdout).status, 'merged');
+    assert.equal(JSON.parse(b.stdout).tasks[0].file.endsWith('T.run-b.json'), true);
+    const scopedSummary = path.join(results, 'campaign-wave.run-b.json');
+    assert.deepEqual(JSON.parse(fs.readFileSync(scopedSummary, 'utf8')), JSON.parse(b.stdout));
+
+    const a = run(repo, 'T', undefined, undefined, 'run-a');
+    assert.equal(JSON.parse(a.stdout).status, 'failed');
+    assert.equal(JSON.parse(a.stdout).tasks[0].file.endsWith('T.run-a.json'), true);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

@@ -33,7 +33,7 @@ function cleanupFixture() {
   };
   return {
     dir, repo, worktree, env, git,
-    run: () => spawnSync(process.execPath, [path.join(scripts, 'cleanup.mjs')], { cwd: repo, env, encoding: 'utf8' }),
+    run: (extraEnv = {}) => spawnSync(process.execPath, [path.join(scripts, 'cleanup.mjs')], { cwd: repo, env: { ...env, ...extraEnv }, encoding: 'utf8' }),
   };
 }
 
@@ -135,6 +135,50 @@ test('bd-owner rejects fast-forward, squash, and rebase commits as unverified', 
     } finally {
       fs.rmSync(f.dir, { recursive: true, force: true });
     }
+  }
+});
+
+test('cleanup writes a run-scoped result copy beside the shared one', () => {
+  const f = cleanupFixture();
+  try {
+    fs.mkdirSync(path.join(f.worktree, '.taskflow-mvp'), { recursive: true });
+    const payload = { taskId: 'leaf-test', status: 'failed', merged: false, commit: 'def5678' };
+    fs.writeFileSync(path.join(f.worktree, '.taskflow-mvp', 'result.run-a.json'), JSON.stringify(payload));
+    fs.writeFileSync(path.join(f.worktree, '.taskflow-mvp', 'result.json'), JSON.stringify({ ...payload, status: 'merged', merged: true }));
+    const result = f.run({ TF_MVP_RUN_ID: 'run-a' });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const scoped = path.join(f.repo, '.pi', 'taskflows', 'results', 'leaf-test.run-a.json');
+    assert.deepEqual(JSON.parse(fs.readFileSync(scoped, 'utf8')), payload);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.repo, '.pi', 'taskflows', 'results', 'leaf-test.json'), 'utf8')), payload);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('cleanup never copies a shared result into a run-scoped destination', () => {
+  const f = cleanupFixture();
+  try {
+    fs.mkdirSync(path.join(f.worktree, '.taskflow-mvp'), { recursive: true });
+    fs.writeFileSync(path.join(f.worktree, '.taskflow-mvp', 'result.json'), JSON.stringify({ taskId: 'leaf-test', status: 'merged', merged: true }));
+    const result = f.run({ TF_MVP_RUN_ID: 'run-a' });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(fs.existsSync(path.join(f.repo, '.pi', 'taskflows', 'results', 'leaf-test.run-a.json')), false);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('bd-owner uses the current-run merge-commit file when the env var is absent', () => {
+  const f = bdOwnerFixture('closed', 0);
+  try {
+    fs.writeFileSync(path.join(f.dir, '.taskflow-mvp', 'merge-commit.txt'), `${f.commit}\n`);
+    const env = { ...f.env };
+    delete env.TF_MVP_COMMIT;
+    const result = spawnSync(process.execPath, [path.join(scripts, 'bd-owner.mjs')], { cwd: f.dir, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(f.dir, '.taskflow-mvp', 'bd-owner.json'), 'utf8')).commit, f.commit);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
   }
 });
 

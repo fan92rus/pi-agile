@@ -61,6 +61,22 @@ test('epic selects open code leaves in dependency order and wires only blocking 
   assert.ok(notes.some((note) => note.includes('T-no-files')));
 });
 
+test('campaign builds get distinct tail run ids even under a frozen clock', async () => {
+  const fx = fixture([row('T-a')]);
+  const now = Date.now;
+  Date.now = () => 1_700_000_000_000;
+  try {
+    const a = await fx.build({ tasks: ['T-a'] });
+    const b = await fx.build({ tasks: ['T-a'] });
+    const idA = a.def.phases.find((phase) => phase.type === 'flow').def.args.tailRunId.default;
+    const idB = b.def.phases.find((phase) => phase.type === 'flow').def.args.tailRunId.default;
+    assert.match(idA, /^[a-f0-9]{32}$/);
+    assert.notEqual(idA, idB);
+  } finally {
+    Date.now = now;
+  }
+});
+
 test('explicit task ids are deduplicated and parents are not scheduled', async () => {
   const fx = fixture([row('T-a'), row('T-b'), row('T-parent')], { 'T-parent': ['T-b'] });
   const { leafIds } = await fx.build({ tasks: ['T-b', 'T-parent', 'T-b', 'T-a'] });

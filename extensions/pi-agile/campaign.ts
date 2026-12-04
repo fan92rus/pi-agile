@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -120,6 +120,9 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
   const leafIds = ordered.map((leaf) => leaf.id);
   const name = `agile-campaign-${epic ?? hash(leafIds.join(","))}`;
   const repoKey = hash(repo);
+  // Tail diagnostics are keyed by campaign launch, so a later rerun cannot erase or
+  // inherit an earlier run's failure artifact for the same bd id.
+  const tailRunId = randomUUID().replaceAll("-", "");
   const root = path.resolve(input.worktreeRoot ?? path.join(tmpdir(), `pi-agile-worktrees-${repoKey}`));
   const mergeLock = slash(path.resolve(input.mergeLock ?? path.join(tmpdir(), `tf-leaf-mvp-merge-${repoKey}.lock`)));
   const templates = await loadTemplates();
@@ -134,7 +137,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
       worktreeCwd: slash(path.join(root, leaf.id)), branch: `tf-campaign/${leaf.id}`,
       acceptanceFile: `${packetDir}/acceptance.md`, criteriaFile: `${packetDir}/criteria.md`,
       testCommand: input.testCommand, sessionId: `${sessionId}-worker`, plannerSessionId: `${sessionId}-planner`,
-      queueParent: epic ?? "", plannerModel: model, flowProjectRoot: repo,
+      queueParent: epic ?? "", plannerModel: model, flowProjectRoot: repo, tailRunId,
     }, model, reviewerModel, false, input.debug === true);
     return { id: phaseId(leaf.id), type: "flow", def, defTrusted: true, output: "json", dependsOn: blockers.get(leaf.id)!.map(phaseId) };
   });
@@ -159,7 +162,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
   });
   phases.push({
     id: "campaign-report", type: "script", cwd: repo, final: true, timeout: Math.min(1_800_000, Math.max(60_000, leafIds.length * 30_000)),
-    run: ["node", slash(path.join(pilotDir, "campaign", "report.mjs")), repo, leafIds.join(","), name, repo],
+    run: ["node", slash(path.join(pilotDir, "campaign", "report.mjs")), repo, leafIds.join(","), name, repo, tailRunId],
     join: "any",
     dependsOn: [...new Set([...phases.map((phase) => phase.id), "campaign-guard"])],
   });

@@ -1,11 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 const bdCmd = ((process.env.TF_MVP_BD_BIN || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 try {
   const id = process.env.TF_MVP_TASK_ID;
-  const commit = process.env.TF_MVP_COMMIT || '';
+  // The merge phase writes this file into the same worktree immediately before this phase.
+  // Dropping the fallback made every bd-close fail with 'TF_MVP_COMMIT is not set' (mx8nmkxl).
+  const commitFile = join(process.env.TF_MVP_WORKTREE_CWD || process.cwd(), '.taskflow-mvp', 'merge-commit.txt');
+  const commit = process.env.TF_MVP_COMMIT || (existsSync(commitFile) ? readFileSync(commitFile, 'utf8').trim() : '');
   if (!id) throw new Error('TF_MVP_TASK_ID is required');
   if (!commit) throw new Error('TF_MVP_COMMIT is not set; refusing to close before merge');
   const repo = process.env.TF_MVP_REPO || process.cwd();

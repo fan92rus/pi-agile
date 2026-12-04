@@ -22,7 +22,7 @@ function tokensOf(result, usage) {
 }
 
 /** Write the campaign summary artifact and return it. usageMap maps taskId -> run-state phase id. */
-export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usageMap = {} }) {
+export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usageMap = {}, runId = '' }) {
   const tasks = Array.isArray(taskIds) ? taskIds : String(taskIds || '').split(',').map((id) => id.trim()).filter(Boolean);
   if (campaignName && !SAFE_ID.test(campaignName)) throw new Error('campaignName must contain only letters, digits, dot, underscore or dash');
   if (tasks.some((taskId) => !SAFE_ID.test(taskId))) throw new Error('task ids must contain only letters, digits, dot, underscore or dash');
@@ -33,7 +33,7 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
   let failed = tasks.length === 0;
   if (failed) rows.push({ status: 'invalid-task-list', reason: 'task list must contain at least one task' });
   for (const taskId of tasks) {
-    const file = path.join(resultsDir, `${taskId}.json`);
+    const file = runId ? path.join(resultsDir, `${taskId}.${runId}.json`) : path.join(resultsDir, `${taskId}.json`);
     if (!fs.existsSync(file)) {
       const phaseId = usageMap[taskId] || `leaf-${taskId}`;
       const phase = runState?.phases?.[phaseId] || {};
@@ -73,6 +73,7 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
     rows.push({
       taskId,
       phaseId,
+      file,
       status: result.status,
       ...(ok ? {} : {
         error: phase.error || result.error || null,
@@ -107,19 +108,21 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
   const output = JSON.stringify(summary, null, 2);
   if (campaignName) {
     fs.mkdirSync(resultsDir, { recursive: true });
-    fs.writeFileSync(path.join(resultsDir, `campaign-${campaignName}.json`), `${output}\n`);
+    const shared = path.join(resultsDir, `campaign-${campaignName}.json`);
+    fs.writeFileSync(shared, `${output}\n`);
+    if (runId) fs.writeFileSync(path.join(resultsDir, `campaign-${campaignName}.${runId}.json`), `${output}\n`);
   }
   return { summary, failed };
 }
 
 function main() {
-  const [repo, taskList, campaignName, flowRoot] = process.argv.slice(2);
+  const [repo, taskList, campaignName, flowRoot, runId] = process.argv.slice(2);
   if (!repo || !taskList) {
     console.error('usage: node report.mjs <repo> <taskId,taskId,...> [campaignName] [flowRoot]');
     process.exit(1);
   }
   try {
-    const { summary, failed } = writeCampaignReport({ repo, taskIds: taskList, campaignName, flowRoot });
+    const { summary, failed } = writeCampaignReport({ repo, taskIds: taskList, campaignName, flowRoot, runId });
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
     if (failed) process.exit(1);
   } catch (e) {
