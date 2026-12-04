@@ -133,6 +133,11 @@ test('builds trusted inline leaf and repair defs from plugin assets without writ
   assert.equal(path.normalize(reportPhase.run[1]), report);
   const integrationPhase = def.phases.find((phase) => phase.id === 'campaign-integration');
   assert.ok(integrationPhase, 'integration is its own phase, not a side effect of the report');
+  const tailRunId = def.phases.find((phase) => phase.type === 'flow').def.args.tailRunId.default;
+  assert.ok(
+    integrationPhase.run.includes(`TF_MVP_RUN_ID=${tailRunId}`),
+    'the integration artifact must be stamped with this campaign run id, not legacy',
+  );
   assert.deepEqual(integrationPhase.dependsOn, [a.id, b.id]);
   assert.equal(integrationPhase.join, 'any', 'a failed leaf must not hide the integration result');
   const guardPhase = def.phases.find((phase) => phase.id === 'campaign-guard');

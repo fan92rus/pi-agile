@@ -151,7 +151,9 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
   // before it as an ordinary phase whose outcome the report reads from its JSON artifact.
   phases.push({
     id: "campaign-integration", type: "script", cwd: repo, timeout: 1_500_000,
-    run: ["node", slash(path.join(pilotDir, "campaign", "integration.mjs")), repo],
+    // The run-scoped report check requires the artifact to carry THIS run's id; without the
+    // pair the integration script wrote 'legacy' and the report lied about a green suite.
+    run: ["node", slash(path.join(pilotDir, "campaign", "integration.mjs")), repo, `TF_MVP_RUN_ID=${tailRunId}`],
     // `join: any` — run whenever at least one leaf merged. A campaign where one leaf failed is exactly
     // when the merged result most needs testing, and a skipped integration proves nothing.
     join: "any",

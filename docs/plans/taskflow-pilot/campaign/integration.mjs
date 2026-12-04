@@ -21,8 +21,14 @@ import { withLock } from '../mvp/scripts/merge-lock.mjs';
 import { parseCommand } from '../mvp/scripts/lib/test-command.mjs';
 import { suiteEnv } from '../mvp/scripts/lib/suite-env.mjs';
 
-const repo = process.argv[2] || process.cwd();
-const runId = process.env.TF_MVP_RUN_ID || 'legacy';
+const [repoArg, ...pairs] = process.argv.slice(2);
+const repo = repoArg || process.cwd();
+// Script phases cannot set env without a shell; leaf phases use phase-runner.mjs, but this
+// campaign-level phase runs the script directly. Accept the same KEY=value convention as an
+// argument so the report can match the artifact to this run (observed: a green integration
+// phase written as runId 'legacy' was reported as 'phase did not complete successfully').
+const pairRunId = pairs.find((pair) => pair.startsWith('TF_MVP_RUN_ID='))?.slice('TF_MVP_RUN_ID='.length);
+const runId = process.env.TF_MVP_RUN_ID || pairRunId || 'legacy';
 const record = join(repo, '.pi', 'taskflows', 'results', 'campaign-integration.json');
 const lock = process.env.TF_MVP_TEST_LOCK || join(os.tmpdir(), 'pi-agile-test-suite.lock');
 const waitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 1_800_000);
