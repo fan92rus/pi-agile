@@ -176,6 +176,25 @@ test('script phases stay inside the engine cap and gates holds the suite lock', 
   }
 });
 
+test('leaf token budget survives the observed repeated-final-cycle spend', () => {
+  // eax.3 in mx8iiykz-ef2cd8: the nested mvp-loop spent 1010049 input+output tokens,
+  // leaving 189951 of the 1200000 leaf cap; the next cycle asked for 192923 and was
+  // halted AFTER the work was done. Doubling the cap gives repeated reviews room.
+  const flow = JSON.parse(fs.readFileSync(path.join(mvp, 'flow.json'), 'utf8'));
+  const observedSpend = 1_010_049;
+  const observedNextCycle = 192_923;
+  assert.ok(flow.budget && typeof flow.budget.maxTokens === 'number', 'leaf flow must declare a token budget');
+  assert.ok(
+    flow.budget.maxTokens >= 2_400_000,
+    `leaf budget ${flow.budget.maxTokens} must be >= 2400000; the 1200000 cap died mid-cycle`,
+  );
+  assert.ok(
+    flow.budget.maxTokens - observedSpend > 4 * observedNextCycle,
+    `leaf budget must leave room for four more cycles after the observed ${observedSpend}-token spend`,
+  );
+  assert.ok(flow.budget.maxUSD >= 1.5, 'the USD budget must not become the new binding cap');
+});
+
 test('two concurrent full suites serialize behind the machine-wide suite lock', async () => {
   const dir = tempDir();
   const repo = path.join(dir, 'repo');

@@ -3,7 +3,7 @@
   "description": "One-task Taskflow MVP: bd leaf → isolated worktree → work/review/gates → merge → bd close/export → JSON report",
   "budget": {
     "maxUSD": 1.5,
-    "maxTokens": 1200000
+    "maxTokens": 2400000
   },
   "concurrency": 2,
   "strictInterpolation": false,
