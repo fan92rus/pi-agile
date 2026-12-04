@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { readEpic, runBd, type BdIssue, type BdRunner } from "./bd.ts";
 import { buildCampaignDef } from "./campaign.ts";
+import { codeFields } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 import { launchTaskflow, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
 import { checkModels, cliModelProbe, describeModelProblem, type ModelListProbe } from "./model-check.ts";
 import { launchProgress } from "./status.ts";
@@ -74,13 +75,10 @@ export interface LaunchOptions {
   modelProbe?: ModelListProbe;
 }
 
-// No caps on rationale/acceptance/measure: the leaf text is trusted bd data and workers
-// read it verbatim (прецедент pi-agile-ocd: a 300-char cap silently dropped multi-part
-// acceptance items and cut rationales mid-sentence). Only files_hint stays bounded.
-const FILES_HINT_MAX = 200;
-const FILES_LINE_RE = /^[ \t]*Файлы[ \t]*:(.*)$/m;
-const MEASURE_LINE_RE = /^[ \t]*Метод измерения[ \t]*:(.*)$/m;
-const ACCEPTANCE_RE = /acceptance\s*:/i;
+// No caps anywhere: the leaf text is trusted bd data and workers read it verbatim
+// (прецедент pi-agile-ocd: a 300-char cap silently dropped multi-part acceptance items and cut
+// rationales mid-sentence). files_hint is the literal CSV from the shared parser and is NEVER cut
+// either: a mid-path truncation points gates at a file that does not exist (pi-agile-7c6.1 item 5).
 const REVIEW_RE = /\breview\s*:\s*(full|lite|none)\b/i;
 
 function positiveInt(value: unknown, fallback: number, name: string): number {
@@ -97,44 +95,29 @@ function modelList(value: unknown, name: string): string[] {
 }
 
 /**
- * files_hint = the value of the "Файлы:" line, up to the sentence end ("a.js, b.js. prose" -> "a.js, b.js").
- * No such line -> '' (the planner warns); paths in the prose are never used.
- */
-function filesHint(desc: string): string {
-  const line = FILES_LINE_RE.exec(desc);
-  if (!line) return "";
-  const value = line[1].split(/\.(?:\s|$)/)[0].trim();
-  return value.slice(0, FILES_HINT_MAX).trim();
-}
-
-/**
- * measure = the whole value of the "Метод измерения:" line (no sentence-end cut: a method
- * legitimately holds dots, e.g. thresholds). No such line -> '' - the engine then withholds
- * a visual-criterion leaf from work (П6: CRITERION-NOT-MEASURABLE).
- */
-function measureHint(desc: string): string {
-  const line = MEASURE_LINE_RE.exec(desc);
-  if (!line) return "";
-  return line[1].trim();
-}
-
-/**
  * Maps a bd leaf to the engine snapshot. Deps on closed leaves are dropped: already satisfied.
- * Every text cut at a limit is reported into warnings (leaf id + original length): no silent truncation.
+ * The field forms are read by the SAME parser the campaign uses (inline-leaf.mjs codeFields):
+ * identical filesHint/acceptance for the same description on every path. Near-miss markers, two
+ * different field lines and unparseable Files tokens fail the launch HERE, naming the leaf -
+ * gates compare hints literally, and a late failure costs a full leaf run (pi-agile-7c6.1).
  */
-function toEngineLeaf(issue: BdIssue, closedIds: Set<string>, warnings: string[]): EngineLeaf {
+function toEngineLeaf(issue: BdIssue, closedIds: Set<string>): EngineLeaf {
   const desc = issue.description;
-  const acc = ACCEPTANCE_RE.exec(desc);
+  const parsed = codeFields(desc);
+  if (parsed.fieldProblems?.length) throw new Error(`leaf ${issue.id}: ${parsed.fieldProblems.join("; ")}`);
+  if (parsed.filesProblems?.length) {
+    throw new Error(
+      `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(", ")}; gates compare hints literally - use literal CSV paths (no glob wildcards '*' or '?'), brace groups like dir/{a,b}.ts, or a markdown list`,
+    );
+  }
   const tier = REVIEW_RE.exec(desc);
-  const accText = acc ? desc.slice(acc.index + acc[0].length).trim() : "";
-  const measure = measureHint(desc);
   return {
     id: issue.id,
     title: issue.title,
     rationale: desc,
-    acceptance: accText,
-    files_hint: filesHint(desc),
-    measure,
+    acceptance: parsed.acceptance,
+    files_hint: parsed.filesHint,
+    measure: parsed.measure,
     deps: issue.dependencies
       .filter((d) => d.dependency_type === "blocks" && !closedIds.has(d.id))
       .map((d) => d.id),
@@ -198,7 +181,7 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   if (nonLeaves.length) {
     warnings.push(`epic ${epicId}: children with their own children are NOT campaign leaves (closed placeholders do this): ${nonLeaves.join(", ")}. If one of them is real work, clean up its children and relaunch.`);
   }
-  const bdTasks = open.map((l) => toEngineLeaf(l, closedIds, warnings));
+  const bdTasks = open.map((l) => toEngineLeaf(l, closedIds));
   const args: Record<string, unknown> = {
     description: `Close bd epic ${epicId} (${epic.title}): every open leaf merged and closed in bd`,
     testCommand,
@@ -219,7 +202,7 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
     warnings.push("bundleScript not set: the campaign runs without the STEP 0 context bundle (children discover context themselves)");
   }
   for (const t of bdTasks) {
-    if (!t.files_hint) warnings.push(`leaf ${t.id}: no "Файлы:" line - files_hint left empty (paths in the prose are not used)`);
+    if (!t.files_hint) warnings.push(`leaf ${t.id}: no "Files:/Файлы:" line - files_hint left empty (paths in the prose are not used)`);
   }
 
   const call = `subagent({ workflow: ${JSON.stringify(ENGINE_WORKFLOW)}, args: ${JSON.stringify(args)}, async: true, options: { timeoutMs: ${launchTimeoutMs} } })`;

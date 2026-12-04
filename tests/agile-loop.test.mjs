@@ -23,22 +23,30 @@ import { mergeBranch } from "../workflows/merge-branch.mjs";
 
 const T = (name, fn) => test(name, { timeout: 15000 }, fn);
 
-T("bd files_hint prefers the Файлы: path and falls back to the first prose path", async () => {
-  async function hintFor(id, rationale) {
+T("bd files_hint comes from the shared field parser: the Files:/Файлы: field wins, prose paths never do", async () => {
+  async function hintFor(id, rationale, over = {}) {
     const routes = makeRuns([
       { match: K.work, handle: ok(workOut()) },
       { match: K.review, handle: ok(reviewOk()) },
       { match: K.merge, handle: ok(mergeOut()) },
     ]);
-    const leaf = { id, title: id, rationale, acceptance: "gate", files_hint: "", deps: [], open: true };
+    const leaf = { id, title: id, rationale, acceptance: "gate", files_hint: "", deps: [], open: true, ...over };
     const out = await runCampaign(baseArgs({ taskSource: "bd-epic", bdEpic: "hint-epic", doneWhen: "bd-epic-closed", bdTasks: [leaf], maxSprints: 1 }), routes, makeState());
     assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
     return routes.spec(K.work).spec.task;
   }
   const preferred = await hintFor("preferred", "Prose: src/prose.ts\nФайлы: lib/actual.js\nMore: src/after.ts");
   assert.match(preferred, /Expected files \(hint(?:, not a straitjacket)?\): lib\/actual\.js/);
-  const fallback = await hintFor("fallback", "Prose: src/legacy.ts\nNo Файлы line here.");
-  assert.match(fallback, /Expected files \(hint(?:, not a straitjacket)?\): src\/legacy\.ts/);
+  // The prose fallback is gone (pi-agile-7c6.1): normalizeLeaf reads the field line through the
+  // shared parser only - a description without a field line gets no hint, never a prose path.
+  const fallback = await hintFor("fallback", "Prose: src/legacy.ts\nNo field line here.");
+  assert.match(fallback, /as the code dictates/);
+  // The same shared code (verbatim copy, pinned byte-identical by leaf-fields-parser.test.mjs)
+  // reads the English spelling, a markdown-wrapped Acceptance and the measure line: the engine
+  // and the campaign launch agree on the same description.
+  const english = await hintFor("english", "Goal.\nFiles: lib/eng.js\n**Acceptance:** gate green\nМетод измерения: npm test", { acceptance: "", measure: "" });
+  assert.match(english, /Expected files \(hint(?:, not a straitjacket)?\): lib\/eng\.js/);
+  assert.match(english, /Acceptance criteria: gate green/);
 });
 
 // A git MUTATION command silently continued with `|| true` - the ban targets real

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { codeFields } from './inline-leaf.mjs';
 
 export function checkFilesHint(filesValue, hintValue) {
   if (hintValue === undefined) return { added: [], removed: [], skipped: true, message: 'PREFLIGHT: drift check skipped (TF_MVP_FILES_HINT not set)' };
@@ -33,7 +34,11 @@ for (const [label, file] of [['taskId', taskId], ['acceptanceFile', acceptance],
     if (result.status !== 0) fail(`Task does not exist: ${file}`);
     let task;
     try { task = JSON.parse(result.stdout); } catch { fail('Could not parse bd task JSON'); }
-    const filesValue = task.Files ?? task.files ?? task.issue?.Files ?? task.issue?.files ?? '';
+    // bd show --json returns the issue with a description and NO Files field (the old
+    // task.Files lookup was dead code): parse the Files:/Файлы: field through the SAME parser
+    // the campaign launch uses (pi-agile-7c6.1), so drift compares like with like.
+    const shown = Array.isArray(task) ? task[0] : task;
+    const filesValue = codeFields(String(shown?.description ?? '')).filesHint;
     const drift = checkFilesHint(filesValue, process.env.TF_MVP_FILES_HINT);
     if (drift.skipped) console.log(drift.message);
     if (drift.added.length) fail(`filesHint drift: bd added ${drift.added.join(', ')}; regenerate the campaign`);

@@ -6,25 +6,49 @@ import { fileURLToPath } from 'node:url';
 /** @typedef {{name: string, args?: Record<string, {type: 'string', default?: string, description?: string}>, phases: LeafPhase[], concurrency?: number}} LeafDef */
 
 export const safeId = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
-const fields = ['Files:', 'Файлы:', 'Acceptance:', 'Метод измерения:'];
 const phaseRunner = fileURLToPath(new URL('./phase-runner.mjs', import.meta.url)).replaceAll('\\', '/');
 
-/** @param {string} description @param {string[]} markers */
-function field(description, markers) {
-  // Match the legacy generator: the last spelling wins, and same-line fields work.
-  const start = Math.max(...markers.map((marker) => {
-    const index = description.lastIndexOf(marker);
-    return index < 0 ? -1 : index + marker.length;
-  }));
-  if (start < 0) return '';
-  const end = Math.min(description.length, ...fields.map((marker) => description.indexOf(marker, start)).filter((index) => index >= 0));
-  // bd descriptions written through JSON tooling may carry literal "\n" two-char sequences instead of
-  // real newlines (issue text was escaped at creation time). Unescape so field boundaries and the
-  // filesHint CSV never carry the literal backslash-n: trim() does not remove it, and gates then
-  // reports the leaf's own hint files as out-of-scope (seen live: three runs of pi-agile-vc3 failed
-  // with "file outside filesHint: docs/CAMPAIGN.md\n").
-  return description.slice(start, end).replace(/\\n/g, '\n').trim();
-}
+// === SHARED LEAF-FIELDS PARSER: BEGIN ===
+// The single owner of the bd leaf field forms (pi-agile-7c6.1): campaign.ts, launch.ts and the
+// engine's normalizeLeaf (workflows/agile-loop.js) all read a description through THIS code, so
+// the same description can never yield different filesHint/acceptance on different paths. The
+// workflow compiles through new AsyncFunction and cannot import: agile-loop.js carries a VERBATIM
+// copy of this region; tests/leaf-fields-parser.test.mjs pins the two copies byte-identical.
+//
+// Recognized markers - case-insensitive, optional markdown decoration (**, __, *, _, `), found
+// anywhere in the text (the legacy generator emits same-line fields, so a marker is not required
+// to start a line):
+//   Files: / Файлы:     the leaf's file scope (CSV, semicolons, brace groups, markdown lists)
+//   Acceptance:         the test/contract clause
+//   Метод измерения:    the measurement method (П6 visual-criterion gate)
+// Near-miss acceptance aliases (Критерии: and friends) are NOT parsed: they are reported as
+// fieldProblems so the launch fails naming the leaf instead of silently skipping it. Two field
+// lines with DIFFERENT values are a fieldProblem too (no silent last-wins); identical values are
+// one field. Glob wildcards are rejected by parseFilesHint because gates compare hints literally.
+const LEAF_FILES_MARKERS = ['files', 'файлы'];
+const LEAF_ACCEPTANCE_MARKERS = ['acceptance'];
+const LEAF_MEASURE_MARKERS = ['метод измерения'];
+const LEAF_NEAR_MISS_MARKERS = ['критерии', 'критерий приёмки', 'критерий приемки'];
+
+const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Markdown decoration around a marker: **bold**, __bold__, *em*, _em_, `code`.
+const DECOR = '(?:\\*\\*|__|\\*|_|`)';
+// One marker occurrence: optional decoration, the word, optional decoration, then the colon.
+// The lookbehind keeps 'reAcceptance:'-style prose from matching. Group 1 = leading decoration.
+const markerOccurrenceRe = (words) => new RegExp(
+  '(?<![\\p{L}\\p{N}_])(' + DECOR + ')?[ \\t]*(' + words.map(escapeRe).join('|') + ')[ \\t]*(?:' + DECOR + ')?[ \\t]*:',
+  'giu',
+);
+const FILES_MARKER_RE = markerOccurrenceRe(LEAF_FILES_MARKERS);
+const ACCEPTANCE_MARKER_RE = markerOccurrenceRe(LEAF_ACCEPTANCE_MARKERS);
+const MEASURE_MARKER_RE = markerOccurrenceRe(LEAF_MEASURE_MARKERS);
+const NEAR_MISS_MARKER_RE = markerOccurrenceRe(LEAF_NEAR_MISS_MARKERS);
+// A bullet/quote belongs to the PREVIOUS field's value tail once the next marker line is bulleted
+// ("Файлы: a.ts\n- **Acceptance:** x" would otherwise leave a trailing "- " on the files value).
+const stripBulletTail = (value) => value.replace(/\n[ \t]*(?:[-*+][ \t]+|>[ \t]?)+[ \t]*$/, '');
+// gates compare hints literally: a glob wildcard ('*' or '?') in a hint matches nothing at the
+// gate and kills the leaf 26 phases later, so the parser rejects it HERE (pi-agile-7c6.1 item 2).
+const PATH_TOKEN_RE = /^[A-Za-z0-9._\/-]+$/;
 
 /**
  * Normalize a Files:/Файлы: field into a literal CSV of relative paths.
@@ -37,9 +61,11 @@ function field(description, markers) {
  *   Файлы: `src/a.ts`, "tests/"           — quoted / backticked tokens
  * Anything that still looks like prose after normalization is returned in `problems`;
  * campaign.ts refuses to launch instead of letting the leaf die 26 phases later at gates.
+ * Glob wildcards ('*' and '?') are problems too: gates compare hints literally, so a
+ * 'tests/*.test.mjs' hint would pass launch validation and then match nothing at the gate.
  * @param {string} raw
  */
-export function parseFilesHint(raw) {
+function parseFilesHint(raw) {
   const tokens = [];
   const problems = [];
   const add = (value) => {
@@ -51,12 +77,12 @@ export function parseFilesHint(raw) {
       const [, prefix, group, suffix] = brace;
       for (const part of group.split(/[,;]/)) {
         const expanded = `${prefix}${part.trim()}${suffix}`;
-        if (/^[A-Za-z0-9._*?\/-]+$/.test(expanded)) tokens.push(expanded);
+        if (PATH_TOKEN_RE.test(expanded)) tokens.push(expanded);
         else problems.push(expanded);
       }
       return;
     }
-    if (/^[A-Za-z0-9._*?\/-]+$/.test(token)) tokens.push(token);
+    if (PATH_TOKEN_RE.test(token)) tokens.push(token);
     else problems.push(token);
   };
   // Split on commas/semicolons OUTSIDE braces first, otherwise 'dir/{a,b}.ts' is destroyed
@@ -80,16 +106,77 @@ export function parseFilesHint(raw) {
   return { filesHint: [...new Set(tokens)].join(','), problems };
 }
 
-/** @param {string} description */
-export function codeFields(description) {
-  const parsed = parseFilesHint(field(description, fields.slice(0, 2)));
+/**
+ * Read every leaf field of a bd description through the shared marker machinery.
+ * @typedef {{filesHint: string, filesProblems: string[], acceptance: string, measure: string, fieldProblems: string[]}} CodeFields
+ * @param {string} description
+ * @returns {CodeFields}
+ */
+function codeFields(description) {
+  // bd descriptions written through JSON tooling may carry literal "\n" two-char sequences instead of
+  // real newlines (issue text was escaped at creation time). Unescape so field boundaries and the
+  // filesHint CSV never carry the literal backslash-n: trim() does not remove it, and gates then
+  // reports the leaf's own hint files as out-of-scope (seen live: three runs of pi-agile-vc3 failed
+  // with "file outside filesHint: docs/CAMPAIGN.md\n").
+  const text = String(description || '').replace(/\\n/g, '\n');
+  /** @type {{kind: string, start: number, end: number, decor: string, alias: string}[]} */
+  const marks = [];
+  const collect = (kind, re, isAlias) => {
+    for (const m of text.matchAll(re)) {
+      marks.push({ kind, start: m.index, end: m.index + m[0].length, decor: m[1] || '', alias: isAlias ? m[2] : '' });
+    }
+  };
+  collect('files', FILES_MARKER_RE, false);
+  collect('acceptance', ACCEPTANCE_MARKER_RE, false);
+  collect('measure', MEASURE_MARKER_RE, false);
+  collect('near-miss', NEAR_MISS_MARKER_RE, true);
+  marks.sort((a, b) => a.start - b.start || a.end - b.end);
+  // A field's value runs from its marker to the NEXT marker occurrence of any kind (a near-miss
+  // alias terminates the previous value too: its text must not leak into an earlier field).
+  const sections = [];
+  for (let i = 0; i < marks.length; i += 1) {
+    const mark = marks[i];
+    if (mark.kind === 'near-miss') {
+      sections.push({ kind: 'near-miss', alias: mark.alias });
+      continue;
+    }
+    const next = marks[i + 1];
+    let value = stripBulletTail(text.slice(mark.end, next ? next.start : text.length)).trim();
+    if (mark.decor) value = value.replace(new RegExp('^' + escapeRe(mark.decor) + '[ \\t]*'), '');
+    sections.push({ kind: mark.kind, value });
+  }
+  const fieldProblems = [];
+  for (const section of sections) {
+    if (section.kind === 'near-miss') {
+      fieldProblems.push(`near-miss acceptance marker "${section.alias}:" - aliases are not parsed; write the literal "Acceptance:" marker for the acceptance clause`);
+    }
+  }
+  const filesSections = sections.filter((section) => section.kind === 'files');
+  const parsedFiles = filesSections.map((section) => parseFilesHint(section.value));
+  const filesProblems = [...new Set(parsedFiles.flatMap((parsed) => parsed.problems))];
+  const filesHints = [...new Set(parsedFiles.map((parsed) => parsed.filesHint))];
+  if (filesSections.length > 1 && filesHints.length > 1) {
+    fieldProblems.push(`duplicate Files:/Файлы: fields with different values (${filesHints.map((hint) => JSON.stringify(hint)).join(' vs ')}) - keep exactly one`);
+  }
+  const pick = (kind, label) => {
+    const list = sections.filter((section) => section.kind === kind);
+    const values = [...new Set(list.map((section) => section.value))];
+    if (list.length > 1 && values.length > 1) {
+      fieldProblems.push(`duplicate ${label} fields with different values - keep exactly one`);
+    }
+    return values[0] ?? '';
+  };
   return {
-    filesHint: parsed.filesHint,
-    filesProblems: parsed.problems,
-    acceptance: field(description, ['Acceptance:']),
-    measure: field(description, ['Метод измерения:']),
+    filesHint: filesHints[0] ?? '',
+    filesProblems,
+    acceptance: pick('acceptance', 'Acceptance:'),
+    measure: pick('measure', 'Метод измерения:'),
+    fieldProblems,
   };
 }
+// === SHARED LEAF-FIELDS PARSER: END ===
+
+export { parseFilesHint, codeFields };
 
 const preparePacket = `
 const fs = require('node:fs');
@@ -210,7 +297,12 @@ export async function buildQueuedLeafDef(issue, {
   if ([workerModel, reviewerModel, values.plannerModel ?? workerModel].some((model) => !/^\S+$/.test(model))) {
     throw new Error('worker, reviewer and planner models must be non-empty model ids without whitespace');
   }
-  const leaf = { ...issue, ...codeFields(issue.description) };
+  const parsed = codeFields(issue.description);
+  // The same boundary contract as campaign.ts/launch.ts: bad fields fail HERE, naming the leaf.
+  if (parsed.fieldProblems.length) throw new Error(`leaf ${issue.id}: ${parsed.fieldProblems.join('; ')}`);
+  if (parsed.filesProblems.length) throw new Error(
+    `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(', ')}; gates compare hints literally - use literal CSV paths (no glob wildcards '*' or '?'), brace groups like dir/{a,b}.ts, or a markdown list`);
+  const leaf = { ...issue, ...parsed };
   const def = buildLeaf(leaf, await loadTemplates(), {
     ...values, taskId: leaf.id, filesHint: leaf.filesHint, maxCycles: String(maxCycles),
   }, workerModel, reviewerModel, reuseReviewerSession, debug);

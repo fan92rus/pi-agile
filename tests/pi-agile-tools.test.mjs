@@ -166,15 +166,52 @@ T("agile_run: bundleScript absent -> warning in the output, args carry no bundle
   assert.match(plan.warnings[1], /bundleScript/);
 });
 
-T("agile_run: files_hint is the Файлы: line up to the sentence end; a path after that dot stays out, length capped", async () => {
+T("agile_run: files_hint is the literal CSV from the shared parser - no 200-char cut, no mid-path truncation (pi-agile-7c6.1 item 5)", async () => {
   const data = fixtureData();
-  data.issues.L4.description = "Docs only\nФайлы: a/b.js, c/d.mjs. Прочее: см. D:/tmp/notes.md";
+  data.issues.L4.description = "Docs only\nФайлы: a/b.js, c/d.mjs";
   data.issues.L2.description = "Wire launch\nФайлы: " + "x/".repeat(120) + "y.js";
   const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) });
   const byId = Object.fromEntries(plan.args.bdTasks.map((t) => [t.id, t]));
-  assert.equal(byId.L4.files_hint, "a/b.js, c/d.mjs");
-  assert.equal(byId.L2.files_hint, ("x/".repeat(120) + "y.js").slice(0, 200));
-  assert.equal(byId.L2.files_hint.length, 200);
+  assert.equal(byId.L4.files_hint, "a/b.js,c/d.mjs");
+  const long = "x/".repeat(120) + "y.js";
+  assert.equal(byId.L2.files_hint, long, "the hint survives whole: the 200-char cut is gone");
+  assert.ok(byId.L2.files_hint.length > 200);
+  assert.ok(byId.L2.files_hint.endsWith("y.js"), "no mid-path truncation");
+});
+
+T("agile_run: a wildcard or a prose Files token fails the launch naming the leaf (pi-agile-7c6.1 item 2)", async () => {
+  // gates compare hints literally: 'tests/*.test.mjs' used to pass launch validation and then
+  // match nothing at the gate; now the parser rejects it at the boundary.
+  const wild = fixtureData();
+  wild.issues.L4.description = "Docs only\nФайлы: tests/*.test.mjs\nAcceptance: gate green";
+  await assert.rejects(
+    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(wild) }),
+    /leaf L4 has unparseable Files: tokens tests\/\*\.test\.mjs/,
+  );
+  const prose = fixtureData();
+  prose.issues.L2.description = "Wire launch\nФайлы: extensions/pi-agile/launch.ts. trailing prose here\nAcceptance: gate green";
+  await assert.rejects(
+    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(prose) }),
+    /leaf L2 has unparseable Files: tokens/,
+  );
+});
+
+T("agile_run: a near-miss acceptance alias fails the launch naming the leaf (pi-agile-7c6.1 item 3)", async () => {
+  const data = fixtureData();
+  data.issues.L4.description = "Docs only\nФайлы: README.md\nКритерии: gate green";
+  await assert.rejects(
+    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) }),
+    /leaf L4: near-miss acceptance marker "критерии:"/i,
+  );
+});
+
+T("agile_run: two different Files field lines fail the launch - no silent last-wins (pi-agile-7c6.1 item 4)", async () => {
+  const data = fixtureData();
+  data.issues.L4.description = "Docs only\nФайлы: README.md\nFiles: other.md\nAcceptance: gate green";
+  await assert.rejects(
+    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) }),
+    /leaf L4: duplicate Files:\/Файлы: fields with different values/,
+  );
 });
 
 T("agile_run: leaf without a Файлы: line -> empty files_hint and a warning; prose paths never used", async () => {
@@ -200,7 +237,9 @@ T("agile_run: Метод измерения: line -> measure (whole line, uncapp
   const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) });
   const byId = Object.fromEntries(plan.args.bdTasks.map((t) => [t.id, t]));
   assert.equal(byId.L4.measure, "попиксельное сравнение с design/banner.png, порог 0.02");
-  assert.ok(byId.L4.acceptance.includes("Метод измерения:"), "acceptance text is untouched by the measure extraction");
+  // The shared parser stops the acceptance value at the next field marker: the Метод измерения:
+  // line no longer rides inside the acceptance text (identical across campaign/launch/engine).
+  assert.equal(byId.L4.acceptance, "баннер визуально совпадает с макетом");
   assert.equal(byId.L2.measure, "");
   assert.equal(byId.L2.acceptance, "gate green");
   assert.equal(byId.L1.measure, longMeasure, "measure passes through uncapped (pi-agile-ocd)");
@@ -209,7 +248,9 @@ T("agile_run: Метод измерения: line -> measure (whole line, uncapp
 
 T("agile_run: rationale/acceptance pass through uncapped (pi-agile-ocd: no silent cut)", async () => {
   const data = fixtureData();
-  const longDesc = "Файлы: extensions/pi-agile/launch.ts. review: lite\nAcceptance: " + "a".repeat(350) + " and every clause survives";
+  // 'review: lite' rides on its own line: a trailing-prose Files value is an unparseable token
+  // now (the shared parser does not sentence-cut), and the review tier is read from anywhere.
+  const longDesc = "review: lite\nФайлы: extensions/pi-agile/launch.ts\nAcceptance: " + "a".repeat(350) + " and every clause survives";
   data.issues.L1 = issue("L1", "open", longDesc);
   data.issues.L4 = issue("L4", "open", "c".repeat(310) + " tail", ["L3"]); // rationale only, no acceptance marker
   const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) });

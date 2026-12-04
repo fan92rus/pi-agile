@@ -165,7 +165,10 @@ test('bdBin opt-in reaches every leaf def args and stays off by default', async 
 test('runtime packet phase materializes the snapshotted criteria only when executed', async (t) => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-campaign-packet-'));
   t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));
-  const description = 'Файлы: ignored.ts\nFiles: a.ts; b.ts.\nAcceptance: preserve {args.example} and \"quotes\"\nМетод измерения: npm test';
+  // One Files field only: two different field lines are a launch failure now (no silent
+  // last-wins, pi-agile-7c6.1 item 4) - the old 'Файлы: ignored.ts' + 'Files: a.ts; b.ts.' pair
+  // pinned last-wins and would fail the launch as a duplicate.
+  const description = 'Files: a.ts; b.ts.\nAcceptance: preserve {args.example} and \"quotes\"\nМетод измерения: npm test';
   const fx = fixture([row('T-a', { description })]);
   const { def } = await fx.build({ tasks: ['T-a'] });
   const leaf = leaves(def)[0].def;

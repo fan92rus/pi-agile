@@ -96,10 +96,13 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
       continue;
     }
     const parsed = codeFields(issue.description);
+    // One parser owns the field forms (inline-leaf.mjs): a near-miss marker or two different
+    // field lines fails the launch HERE, naming the leaf - never a silent skip or last-wins.
+    if (parsed.fieldProblems?.length) throw new Error(`leaf ${issue.id}: ${parsed.fieldProblems.join('; ')}`);
     // Bad paths must fail even when NO token survived as a path: otherwise the leaf is
     // silently skipped and the caller sees only 'no eligible leaves' instead of the typo.
     if (parsed.filesProblems?.length) throw new Error(
-      `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(', ')}; use literal CSV paths, brace groups like dir/{a,b}.ts, or a markdown list`);
+      `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(', ')}; gates compare hints literally - use literal CSV paths (no glob wildcards '*' or '?'), brace groups like dir/{a,b}.ts, or a markdown list`);
     if (parsed.filesHint && parsed.acceptance) {
       leaves.set(issue.id, { ...issue, ...parsed });
     } else notes.push(`skipped ${issue.id}: missing a non-empty Files:/Файлы: or Acceptance: field`);
