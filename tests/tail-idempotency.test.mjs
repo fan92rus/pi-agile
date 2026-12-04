@@ -182,6 +182,32 @@ test('bd-owner uses the current-run merge-commit file when the env var is absent
   }
 });
 
+test('tail scripts receive required environment values or produce them in-run', () => {
+  const flow = JSON.parse(fs.readFileSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'flow.json'), 'utf8'));
+  const contracts = [
+    { script: 'bd-owner', phase: 'bd-owner', required: ['TF_MVP_TASK_ID'], produced: ['TF_MVP_COMMIT'] },
+    { script: 'bd-export', phase: 'bd-export', required: ['TF_MVP_REPO', 'TF_MVP_TASK_ID'] },
+    { script: 'report', phase: 'report', required: ['TF_MVP_WORKTREE_CWD', 'TF_MVP_TASK_ID'] },
+    { script: 'merge', phase: 'merge', required: ['TF_MVP_REPO', 'TF_MVP_WORKTREE_CWD', 'TF_MVP_BRANCH', 'TF_MVP_FILES_HINT'] },
+  ];
+  const phaseById = new Map(flow.phases.map((phase) => [phase.id, phase]));
+  for (const contract of contracts) {
+    const source = fs.readFileSync(path.join(scripts, `${contract.script}.mjs`), 'utf8');
+    const reads = new Set([...source.matchAll(/process\.env\.(TF_MVP_[A-Z0-9_]+)/g)].map((match) => match[1]));
+    const phase = phaseById.get(contract.phase);
+    assert.ok(phase, `missing flow phase ${contract.phase}`);
+    const args = new Set(phase.run.flatMap((part) => [...part.matchAll(/\b(TF_MVP_[A-Z0-9_]+)=/g)].map((match) => match[1])));
+    for (const variable of contract.required) {
+      assert.ok(reads.has(variable), `${contract.script} no longer reads ${variable}; update the contract`);
+      assert.ok(args.has(variable) || contract.produced?.includes(variable), `${contract.script}: ${variable} has neither a flow arg nor an in-run producer`);
+    }
+  }
+  const owner = fs.readFileSync(path.join(scripts, 'bd-owner.mjs'), 'utf8');
+  const merge = fs.readFileSync(path.join(scripts, 'merge.mjs'), 'utf8');
+  assert.match(owner, /process\.env\.TF_MVP_COMMIT\s*\|\|\s*\(existsSync\(commitFile\)\s*\?\s*readFileSync\(commitFile,\s*'utf8'\)/, 'bd-owner must read the in-run merge commit when TF_MVP_COMMIT is absent');
+  assert.ok(merge.includes("writeFileSync(join(worktree, '.taskflow-mvp', 'merge-commit.txt')"), 'merge must produce merge-commit.txt before bd-owner');
+});
+
 test('bd-owner bounds the close subprocess and reports timeout errors', () => {
   const source = fs.readFileSync(path.join(scripts, 'bd-owner.mjs'), 'utf8');
   assert.match(source, /spawnSync\(bdCmd\[0\],[\s\S]*?timeout:\s*30_000/);
