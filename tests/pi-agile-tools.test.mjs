@@ -264,6 +264,22 @@ T("agile_status: unknown runId -> 'not found' (no crash)", () => {
   }
 });
 
+T("agile_status warns on equally fresh runs and selects by stable identity", () => {
+  const tmp = tmpRoot();
+  try {
+    for (const [root, runId] of [['pi-subagents-z', 'z-run'], ['pi-subagents-a', 'a-run']]) {
+      const dir = path.join(tmp, root, 'async-subagent-runs', runId);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify({ cwd: '/repo', state: runId }));
+      const fixed = new Date(1_700_000_000_000);
+      fs.utimesSync(dir, fixed, fixed);
+    }
+    const report = JSON.parse(statusReport({ cwd: '/repo' }, { tmpDir: tmp }));
+    assert.equal(report.runId, 'a-run');
+    assert.match(report.warning, /ambiguous freshest run/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 T("agile_status: freshest run dir -> workflow result, checkpoint and last child_settled (read-only)", () => {
   const tmp = tmpRoot();
   try {

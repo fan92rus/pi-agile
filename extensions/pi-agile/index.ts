@@ -73,10 +73,19 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   }
   pi.on("session_start", (_event, ctx) => {
     liveCtx = ctx;
+    const diagnose = (message: string) => {
+      console.error(message);
+      ctx.ui.notify(message, "error");
+    };
+    const restoreAssets = () => {
+      const result = installTaskflowAssets({ sourceRoot: root, projectRoot: ctx.cwd, version });
+      if (result.reason === "source-missing") throw new Error(`taskflow asset source missing: ${(result.missing ?? []).join(", ")}`);
+    };
     try {
-      installTaskflowAssets({ sourceRoot: root, projectRoot: ctx.cwd, version });
+      try { restoreAssets(); }
+      catch { restoreAssets(); }
     } catch (e) {
-      console.warn(`pi-agile: taskflow asset install skipped: ${e instanceof Error ? e.message : String(e)}`);
+      diagnose(`pi-agile: session_start asset restore failed after retry: ${e instanceof Error ? e.message : String(e)}`);
     }
     void (async () => {
       try {
@@ -88,8 +97,17 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
           && resolve(run.cwd) === cwd);
         for (const run of active) campaignCwds.set(run.runId, cwd);
         if (active.length > 0) await bindFailureWatcher(cwd);
-      } catch (e) {
-        console.warn(`pi-agile: leaf-failure watcher restore skipped: ${e instanceof Error ? e.message : String(e)}`);
+      } catch (firstError) {
+        try {
+          const cwd = resolve(ctx.cwd);
+          const host = await getTaskflowHost(pi, cwd, wakeSurfaces());
+          const runs = host.listRuns?.() ?? host.list?.() ?? [];
+          if (runs.some((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && resolve(run.cwd) === cwd)) {
+            await bindFailureWatcher(cwd);
+          }
+        } catch (e) {
+          diagnose(`pi-agile: session_start watcher restore failed after retry (initial: ${firstError instanceof Error ? firstError.message : String(firstError)}): ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
     })();
   });

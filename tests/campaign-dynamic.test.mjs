@@ -182,6 +182,24 @@ test('dynamic report fails for applied id lost from queue without merged result'
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
 });
 
+test('invalid active result JSON fails and durably releases its queue slot', () => {
+  const fx = fixture('dyninvalid');
+  try {
+    const { config } = fx;
+    fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
+    fs.writeFileSync(config.queuePath, JSON.stringify({ pending: [], active: ['D-1'], completed: [], skipped: [] }));
+    fs.mkdirSync(path.join(fx.dir, '.pi', 'taskflows', 'results'), { recursive: true });
+    fs.writeFileSync(path.join(fx.dir, '.pi', 'taskflows', 'results', 'D-1.json'), '{broken');
+    fs.writeFileSync(path.join(config.slotArtifactDir, 'slot-0.json'), JSON.stringify({ taskId: 'D-1', slot: 0 }));
+    const report = fx.run('dynamic-report.mjs');
+    assert.notEqual(report.status, 0);
+    const queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
+    assert.deepEqual(queue.active, []);
+    assert.deepEqual(queue.failed, ['D-1']);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fx.dir, '.pi', 'taskflows', 'results', 'D-1.json'), 'utf8')).status, 'failed');
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
 test('unusable queued ids are recorded as skipped instead of silently lost', () => {
   const fx = fixture('dynskip');
   try {

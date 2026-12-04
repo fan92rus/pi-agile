@@ -105,7 +105,7 @@ function listRunDirs(tmpDir: string): RunDir[] {
       }
     }
   }
-  return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return out.sort((a, b) => b.mtimeMs - a.mtimeMs || a.runId.localeCompare(b.runId) || a.dir.localeCompare(b.dir));
 }
 
 function sameCwd(a: string, b: string): boolean {
@@ -187,5 +187,15 @@ export function statusReport(params: StatusParams, opts: StatusOptions = {}): st
     }
     if (!target) return `no runs found under ${where}${params.cwd ? ` for cwd ${params.cwd}` : ""}`;
   }
-  return JSON.stringify(buildReport(target), null, 2);
+  const report = buildReport(target) as Record<string, unknown>;
+  if (!params.runId) {
+    const candidates = runs.filter((run) => {
+      if (!params.cwd) return true;
+      const st = readJson(path.join(run.dir, "status.json"));
+      return st && typeof st.cwd === "string" && sameCwd(st.cwd, params.cwd);
+    });
+    const tied = candidates.filter((run) => run.mtimeMs === target!.mtimeMs);
+    if (tied.length > 1) report.warning = `ambiguous freshest run (${tied.map((run) => run.runId).join(", ")}); selected ${target.runId} deterministically`;
+  }
+  return JSON.stringify(report, null, 2);
 }

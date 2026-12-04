@@ -66,6 +66,18 @@ test('the work brief does not ask the worker to run the full suite that gates ow
   );
 });
 
+test('campaign report timeout scales with leaf count and remains capped', () => {
+  const source = fs.readFileSync(path.join(repoRoot, 'extensions', 'pi-agile', 'campaign.ts'), 'utf8');
+  assert.match(source, /timeout:\s*Math\.min\(1_800_000,\s*Math\.max\(60_000,\s*leafIds\.length\s*\*\s*30_000\)\)/);
+});
+
+test('session_start retries asset and watcher restoration and reports hard failures', () => {
+  const source = fs.readFileSync(path.join(repoRoot, 'extensions', 'pi-agile', 'index.ts'), 'utf8');
+  assert.match(source, /const restoreAssets = \(\) => \{[\s\S]*?result\.reason === "source-missing"[\s\S]*?try \{ restoreAssets\(\); \}\s*catch \{ restoreAssets\(\); \}\s*\} catch \(e\) \{\s*diagnose\(`pi-agile: session_start asset restore failed after retry/);
+  assert.match(source, /ctx\.ui\.notify\(message, "error"\)/);
+  assert.match(source, /session_start watcher restore failed after retry/);
+});
+
 test('script phases stay inside the engine cap and gates holds the suite lock', () => {
   // taskflow-core validates a script timeout against MAX_SCRIPT_TIMEOUT_MS
   // (1800000). Staying inside the cap keeps a campaign from failing to START
