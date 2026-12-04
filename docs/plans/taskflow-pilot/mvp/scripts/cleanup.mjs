@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import process from 'node:process';
+// The workspace boundary (preflight.mjs) owns every git worktree/branch mutation (pi-agile-y0x.1):
+// cleanup keeps the result-artifact bookkeeping and delegates the workspace release, so the
+// success path and the campaign's fatal-path onFail hook (extensions/pi-agile/campaign.ts) run
+// the exact same release code.
+import { releaseWorkspace } from './preflight.mjs';
 
 const fail = (message) => { console.error(`CLEANUP FAIL: ${message}`); process.exit(1); };
-const run = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
 
 try {
   const repo = process.env.TF_MVP_REPO;
@@ -45,41 +48,12 @@ try {
     }
   }
 
-  if (fs.existsSync(worktree)) {
-    // preflight links the base repo's node_modules into the worktree (a worktree has none of its
-    // own). A recursive delete on a directory link can follow it into the TARGET, and
-    // `git worktree remove --force` is such a delete: measured 2026-12-01, removing two campaign
-    // worktrees emptied the base repo's node_modules. Unlink the link first — that is just the
-    // link, never the target — and verify the base tree still has its dependencies.
-    const linkedDeps = path.join(worktree, 'node_modules');
-    try {
-      if (fs.lstatSync(linkedDeps).isSymbolicLink()) {
-        fs.unlinkSync(linkedDeps);
-        console.log('CLEANUP: unlinked the worktree node_modules link before removal');
-      }
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw new Error(`could not unlink the worktree node_modules link: ${error.message}`);
-    }
-    const baseDeps = path.join(repo, 'node_modules');
-    const baseDepsBefore = fs.existsSync(baseDeps) ? fs.readdirSync(baseDeps).length : 0;
-    const removed = run(repo, ['worktree', 'remove', '--force', worktree]);
-    if (removed.error || removed.status !== 0) {
-      throw new Error((removed.stderr || removed.error?.message || `git worktree remove exited ${removed.status}`).trim());
-    }
-    const baseDepsAfter = fs.existsSync(baseDeps) ? fs.readdirSync(baseDeps).length : 0;
-    if (baseDepsBefore > 0 && baseDepsAfter === 0) {
-      throw new Error('worktree removal emptied the base repo node_modules: dependencies were linked, not copied');
-    }
-  }
-  const pruned = run(repo, ['worktree', 'prune']);
-  if (pruned.error || pruned.status !== 0) {
-    throw new Error((pruned.stderr || pruned.error?.message || `git worktree prune exited ${pruned.status}`).trim());
-  }
-  const dropped = run(repo, ['branch', '-D', branch]);
-  if (dropped.error || dropped.status !== 0) {
-    const message = (dropped.stderr || dropped.error?.message || '').trim();
-    if (!/not found|no such branch/i.test(message)) throw new Error(message || `git branch -D exited ${dropped.status}`);
-  }
+  // The boundary releases the workspace: unlink the node_modules junction BEFORE
+  // `git worktree remove --force` (a recursive delete walks the link into the base repo's
+  // node_modules on Windows), remove the worktree (unlocking a locked one first), prune and
+  // delete the branch, tolerating already-absent worktree/branch. The fatal-path hook runs
+  // this same code after a failed leaf, where an earlier step may have removed things already.
+  releaseWorkspace({ repo, worktree, branch });
   console.log('CLEANUP OK');
 } catch (e) {
   fail(e.message);

@@ -24,6 +24,7 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
 
 const pilotDir = fileURLToPath(new URL("../../docs/plans/taskflow-pilot/", import.meta.url));
 const slash = (value: string) => value.replaceAll("\\", "/");
+const phaseRunnerScript = slash(path.join(pilotDir, "mvp", "scripts", "phase-runner.mjs"));
 
 type Leaf = Pick<BdIssue, "id" | "title"> & ReturnType<typeof codeFields>;
 
@@ -134,14 +135,37 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
     const model = workModels[index % workModels.length];
     const packetDir = slash(path.join(tmpdir(), `pi-agile-packets-${repoKey}`, leaf.id));
     const sessionId = `tf-leaf-mvp-${leaf.id}`;
+    const worktreeCwd = slash(path.join(root, leaf.id));
+    const branch = `tf-campaign/${leaf.id}`;
     const def = buildLeaf(leaf, templates, {
       repo, mergeLock, taskId: leaf.id, filesHint: leaf.filesHint,
       ...(input.bdBin?.trim() ? { bdBin: input.bdBin.trim() } : {}),
-      worktreeCwd: slash(path.join(root, leaf.id)), branch: `tf-campaign/${leaf.id}`,
+      worktreeCwd, branch,
       acceptanceFile: `${packetDir}/acceptance.md`, criteriaFile: `${packetDir}/criteria.md`,
       testCommand: input.testCommand, sessionId: `${sessionId}-worker`, plannerSessionId: `${sessionId}-planner`,
       queueParent: epic ?? "", plannerModel: model, flowProjectRoot: repo, tailRunId,
     }, model, reviewerModel, false, input.debug === true);
+    // The engine's finally for a fatal leaf (pi-agile-y0x.1): a terminal onFail hook fires when
+    // the leaf run ends failed, and its command re-runs the SAME cleanup entry the success path
+    // uses (phase-runner -> cleanup.mjs -> releaseWorkspace), so a phase that dies mid-leaf can
+    // no longer leak a locked worktree + tf-campaign branch that kills the next run with
+    // 'branch already exists' (pi-agile-9mm / pi-agile-vae, 2026-12-04). Hook failures never change
+    // the run status, releaseWorkspace tolerates already-absent state, and when the success path
+    // already released, the second release is a no-op.
+    (def as LeafDef & { hooks?: { onFail: { type: "command"; run: string[] }[] } }).hooks = {
+      onFail: [{
+        type: "command",
+        run: [
+          "node", phaseRunnerScript, "cleanup",
+          `TF_MVP_REPO=${repo}`,
+          `TF_MVP_WORKTREE_CWD=${worktreeCwd}`,
+          `TF_MVP_BRANCH=${branch}`,
+          `TF_MVP_TASK_ID=${leaf.id}`,
+          `TF_MVP_RUN_ID=${tailRunId}`,
+          `TF_MVP_MERGE_LOCK=${mergeLock}`,
+        ],
+      }],
+    };
     return { id: phaseId(leaf.id), type: "flow", def, defTrusted: true, output: "json", dependsOn: blockers.get(leaf.id)!.map(phaseId) };
   });
   // Integration runs once, after every leaf merged: the RPC/live-campaign tests spawn real pi

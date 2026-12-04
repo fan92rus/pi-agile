@@ -16,6 +16,312 @@ export function checkFilesHint(filesValue, hintValue) {
   return { added, removed, skipped: false };
 }
 
+// === WORKSPACE BOUNDARY (pi-agile-y0x.1) ===
+// One owner for every git worktree/branch mutation of a leaf workspace. The 2026-12-04 failures
+// (pi-agile-vae, pi-agile-9mm) were one gap: acquisition was a single `git worktree add` whose
+// failure surfaced only a progress line, and release ran only on the success path - so a killed
+// run leaked a locked worktree + branch and the next run died on 'branch already exists'.
+// preflight.mjs (acquire), cleanup.mjs (release) and the campaign's fatal-path hook
+// (extensions/pi-agile/campaign.ts onFail -> cleanup) all go through this boundary; nothing else
+// may call `git worktree ...` or delete the campaign branch directly.
+
+export const WORKTREE_ADD_ATTEMPTS = 3;
+// Backoff after each failed `git worktree add`, in ms: 0.5 s, 2 s, 5 s. The final entry also
+// elapses after the LAST failure, before the throw: an immediate manual retry then starts with
+// the Windows file locks (antivirus/indexer) already released - the pi-agile-vae retry passed
+// 100% with zero changes minutes later.
+export const WORKTREE_ADD_BACKOFF_MS = [500, 2_000, 5_000];
+
+export const spawnGit = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+
+const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
+// git prints worktree paths with forward slashes and lowercases them on case-insensitive
+// filesystems; comparisons normalize both sides so one path never reads as two worktrees.
+const normalizePath = (value) => {
+  const normalized = String(value ?? '').replaceAll('\\', '/');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+};
+const samePath = (a, b) => normalizePath(a) === normalizePath(b);
+
+// `git worktree list --porcelain` -> [{ path, head, branch?, locked?, detached?, prunable?, bare? }].
+// Entries are blank-line separated; `branch` loses its refs/heads/ prefix; a quoted path (control
+// characters, quotes or backslashes inside) is C-unquoted.
+function parseWorktreeList(stdout) {
+  const unquote = (value) => {
+    if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) return value;
+    return value.slice(1, -1).replace(/\\(.)/g, (match, ch) => {
+      if (ch === 'n') return '\n';
+      if (ch === 't') return '\t';
+      if (ch === 'r') return '\r';
+      if (ch === '"' || ch === '\\') return ch;
+      return match;
+    });
+  };
+  const entries = [];
+  let current = null;
+  for (const line of String(stdout ?? '').split(/\r?\n/)) {
+    if (!line.trim()) { if (current) { entries.push(current); current = null; } continue; }
+    const space = line.indexOf(' ');
+    const key = space === -1 ? line : line.slice(0, space);
+    const value = space === -1 ? '' : line.slice(space + 1);
+    if (key === 'worktree') {
+      if (current) entries.push(current);
+      current = { path: unquote(value) };
+      continue;
+    }
+    if (!current) continue;
+    if (key === 'HEAD') current.head = value;
+    else if (key === 'branch') current.branch = value.replace(/^refs\/heads\//, '');
+    else if (key === 'locked') current.locked = value || true;
+    else if (key === 'detached') current.detached = true;
+    else if (key === 'prunable') current.prunable = value || true;
+    else if (key === 'bare') current.bare = true;
+  }
+  if (current) entries.push(current);
+  return entries;
+}
+
+// Full diagnostics per failure: exit code AND the complete git stderr. The old error carried only
+// whatever survived in stderr, and on Windows the progress line ("Updating files: 10% ...") was
+// often all that reached the campaign error, hiding the real cause (pi-agile-vae).
+const gitFailure = (args, result) => [
+  `git ${args.join(' ')}`,
+  result.error ? `spawn error: ${result.error.message}` : `exit code: ${result.status}`,
+  `stderr: ${(result.stderr || '').trim() || '(empty)'}`,
+  (result.stdout || '').trim() ? `stdout: ${result.stdout.trim()}` : null,
+].filter(Boolean).join('; ');
+
+function addWorktreeWithRetry({ repo, worktree, branch, git, sleep, log }) {
+  const failures = [];
+  for (let attempt = 1; attempt <= WORKTREE_ADD_ATTEMPTS; attempt += 1) {
+    const args = ['worktree', 'add', '-b', branch, worktree, 'HEAD'];
+    const result = git(repo, args);
+    if (!result.error && result.status === 0) {
+      if (failures.length) log(`WORKSPACE: git worktree add succeeded on attempt ${attempt}/${WORKTREE_ADD_ATTEMPTS} after ${failures.length} transient failure(s)`);
+      return;
+    }
+    const detail = gitFailure(args, result);
+    failures.push(detail);
+    log(`WORKSPACE: ${detail}`);
+    // One backoff step per failure (0.5 s, 2 s, 5 s): a transient Windows file lock clears in
+    // seconds; the wait after the final failure lets an immediate manual retry start clean.
+    sleep(WORKTREE_ADD_BACKOFF_MS[Math.min(attempt - 1, WORKTREE_ADD_BACKOFF_MS.length - 1)]);
+  }
+  throw new Error(`Could not create worktree after ${WORKTREE_ADD_ATTEMPTS} attempts:\n- ${failures.join('\n- ')}`);
+}
+
+// Removes the worktree directory AND its registration. The node_modules junction is unlinked
+// FIRST: `git worktree remove --force` is a recursive delete and on Windows walks a directory
+// link into its TARGET - measured 2026-12-01, removing campaign worktrees emptied the base
+// repo's node_modules (cleanup-deps.test.mjs pins this).
+function removeWorktreeWorkspace({ repo, worktree, git, log, locked = false }) {
+  const linkedDeps = path.join(worktree, 'node_modules');
+  try {
+    if (fs.lstatSync(linkedDeps).isSymbolicLink()) {
+      fs.unlinkSync(linkedDeps);
+      log('WORKSPACE: unlinked the worktree node_modules link before removal');
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw new Error(`could not unlink the worktree node_modules link: ${error.message}`);
+  }
+  if (locked) {
+    const unlocked = git(repo, ['worktree', 'unlock', worktree]);
+    if (unlocked.error) throw new Error(`git worktree unlock failed for ${worktree}: ${unlocked.error.message}`);
+    if (unlocked.status !== 0 && !/not locked/i.test(unlocked.stderr || '')) {
+      throw new Error(`could not unlock the worktree at ${worktree}: ${(unlocked.stderr || '').trim() || `exit ${unlocked.status}`}`);
+    }
+  }
+  const baseDeps = path.join(repo, 'node_modules');
+  const baseDepsBefore = fs.existsSync(baseDeps) ? fs.readdirSync(baseDeps).length : 0;
+  const removed = git(repo, ['worktree', 'remove', '--force', worktree]);
+  if (removed.error) throw new Error(`git worktree remove failed for ${worktree}: ${removed.error.message}`);
+  if (removed.status !== 0) {
+    // A corrupted registration must not strand the workspace on a fatal path: drop the
+    // directory and prune. The junction is already unlinked, so this never touches the base
+    // repo's dependencies.
+    log(`WORKSPACE: git worktree remove failed (${(removed.stderr || '').trim()}); falling back to directory removal + prune`);
+    fs.rmSync(worktree, { recursive: true, force: true });
+    const pruned = git(repo, ['worktree', 'prune']);
+    if (pruned.error || pruned.status !== 0) {
+      throw new Error(`could not prune after a failed worktree removal: ${(pruned.stderr || pruned.error?.message || '').trim()}`);
+    }
+  }
+  if (fs.existsSync(worktree)) throw new Error(`the worktree at ${worktree} still exists after removal`);
+  const baseDepsAfter = fs.existsSync(baseDeps) ? fs.readdirSync(baseDeps).length : 0;
+  if (baseDepsBefore > 0 && baseDepsAfter === 0) {
+    throw new Error('worktree removal emptied the base repo node_modules: dependencies were linked, not copied');
+  }
+}
+
+// Reuse path of acquisition: a healthy worktree already sitting at the target path on the
+// target branch. Dirty work is preserved as a salvage patch, the branch is re-pointed at the
+// fresh base, and the PREVIOUS run's cycle bookkeeping is cleared.
+function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, git, log }) {
+  const run = (cwd, args) => {
+    const result = git(cwd, args);
+    if (result.error) throw new Error(`git ${args.join(' ')} timed out or failed in ${cwd}: ${result.error.message}`);
+    return result;
+  };
+  const resolvedRepo = run(repo, ['rev-parse', '--show-toplevel']);
+  if (resolvedRepo.status !== 0) throw new Error('Could not resolve base repository root');
+  const commonDir = (cwd) => {
+    const result = git(cwd, ['rev-parse', '--git-common-dir']);
+    if (result.error) throw new Error(`git rev-parse --git-common-dir timed out or failed in ${cwd}: ${result.error.message}`);
+    if (result.status !== 0) throw new Error(`git rev-parse --git-common-dir failed in ${cwd}: ${(result.stderr || '').trim()}`);
+    return path.resolve(cwd, result.stdout.trim());
+  };
+  const actualCommonDir = normalizePath(commonDir(worktree) || '');
+  const currentBranch = git(worktree, ['branch', '--show-current']);
+  if (currentBranch.error) throw new Error(`git branch --show-current timed out or failed in ${worktree}: ${currentBranch.error.message}`);
+  if (currentBranch.status !== 0) throw new Error(`git branch --show-current failed in ${worktree}: ${(currentBranch.stderr || '').trim()}`);
+  if (!actualCommonDir) throw new Error(`Could not resolve git common directory for ${worktree}`);
+  const expectedCommonDir = normalizePath(commonDir(repo) || '');
+  const worktreeRoot = git(worktree, ['rev-parse', '--show-toplevel']);
+  if (worktreeRoot.error || worktreeRoot.status !== 0) {
+    throw new Error(`Could not resolve worktree root at ${worktree}: ${worktreeRoot.stderr || worktreeRoot.error?.message || ''}`);
+  }
+  if (samePath(path.resolve(worktreeRoot.stdout.trim()), path.resolve(resolvedRepo.stdout.trim()))) {
+    throw new Error(`Worktree path resolves to the base repository; refusing to modify ${repo}`);
+  }
+  if (actualCommonDir !== expectedCommonDir || currentBranch.stdout.trim() !== branch) {
+    throw new Error(`Existing worktree at ${worktree} belongs to a different repository or branch (expected ${branch}); remove it and retry`);
+  }
+  const status = run(worktree, ['status', '--porcelain', '--untracked-files=all']);
+  if (status.status !== 0) throw new Error(`Could not inspect existing worktree at ${worktree}: ${(status.stderr || '').trim()}`);
+  if (status.stdout.trim()) {
+    const safe = (value) => String(value).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const patchPath = path.join(path.dirname(worktree), `${path.basename(worktree)}-salvage-${safe(taskId)}-${safe(runId)}.patch`);
+    const tracked = run(worktree, ['diff', '--binary', 'HEAD']);
+    if (tracked.status !== 0) throw new Error(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${(tracked.stderr || '').trim()}`);
+    let patch = tracked.stdout;
+    for (const line of status.stdout.split(/\r?\n/)) {
+      if (!line.startsWith('?? ')) continue;
+      const relative = line.slice(3);
+      const nullPath = process.platform === 'win32' ? 'NUL' : '/dev/null';
+      const untracked = run(worktree, ['diff', '--no-index', '--binary', '--', nullPath, relative]);
+      // git diff --no-index returns 1 when it successfully reports differences.
+      if (untracked.status !== 1 && untracked.status !== 0) throw new Error(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${(untracked.stderr || '').trim()}`);
+      patch += untracked.stdout;
+    }
+    try { fs.writeFileSync(patchPath, patch, { encoding: 'utf8', flag: 'wx' }); }
+    catch (error) { throw new Error(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${error.message}`); }
+  }
+  const baseSha = head ?? run(repo, ['rev-parse', 'HEAD']).stdout.trim();
+  const moved = run(worktree, ['checkout', '--force', '-B', branch, baseSha]);
+  if (moved.status !== 0) throw new Error(`Could not move existing worktree to the new base: ${(moved.stderr || '').trim()}`);
+  const cleaned = run(worktree, ['clean', '-fd']);
+  if (cleaned.status !== 0) throw new Error(`Could not clean reused worktree after salvage: ${(cleaned.stderr || '').trim()}`);
+  // A reused worktree still carries the PREVIOUS run's cycle bookkeeping (diff-cycle-*.patch,
+  // blockers-cycle-*.json, snapshots/cycle-*). merge-gate treats their presence as "a final cycle ran
+  // but its result is missing" and fails the leaf before it starts (seen live: pi-agile-vc3 run
+  // mx6anz2p died with SNAPSHOT OK cycle-0 then that exact error). Stale cycle artifacts must not
+  // survive a preflight; current-run files (base-sha.txt, task.json, acceptance/criteria) are
+  // rewritten or harmless.
+  // readdirSync returns bare names, so directory entries never contain '/': the previous
+  // 'snapshots[/]cycle-' alternative was dead code and stale snapshots/cycle-N dirs survived
+  // preflight, killing merge-gate with 'final cycle artifacts exist but its result is missing'
+  // (seen live: pi-agile-24h.1 run mx7olwna, stale cycle-1 from 19:40 of run mx7hytcn).
+  const metadataDir = path.join(worktree, '.taskflow-mvp');
+  if (fs.existsSync(metadataDir)) {
+    for (const entry of fs.readdirSync(metadataDir)) {
+      if (/^(diff|blockers)-cycle-/.test(entry)
+          || ['diff-final.patch', 'diff-final-sha256.txt', 'review-fingerprint-final.txt', 'review-gate.json', 'reviewed-sha.txt'].includes(entry)) {
+        fs.rmSync(path.join(metadataDir, entry), { recursive: true, force: true });
+      } else if (entry === 'snapshots') {
+        for (const snap of fs.readdirSync(path.join(metadataDir, 'snapshots')))
+          if (/^cycle-/.test(snap)) fs.rmSync(path.join(metadataDir, 'snapshots', snap), { recursive: true, force: true });
+      }
+    }
+  }
+  log(`WORKSPACE: reusing the existing worktree at ${worktree} on branch ${branch}`);
+  return { mode: 'reused' };
+}
+
+/**
+ * Idempotent acquisition of the leaf workspace: one boundary owns every worktree/branch mutation.
+ * A stale LOCKED worktree is unlocked and removed; an existing branch checked out nowhere is
+ * deleted; a branch checked out in ANOTHER worktree is refused with the owning path; the fresh
+ * `git worktree add` retries transient failures (2-3 attempts, 0.5/2/5 s backoff) while recording
+ * full git stderr + exit code per attempt. Returns { mode: 'created' | 'reused' } so the caller
+ * can release only what it created on a fatal step.
+ */
+export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf', runId = 'unknown-run', git = spawnGit, sleep = sleepSync, log = (message) => console.log(message) }) {
+  if (!repo || !worktree || !branch) throw new Error('acquireWorkspace: repo, worktree and branch are required');
+  const run = (cwd, args) => {
+    const result = git(cwd, args);
+    if (result.error) throw new Error(`git ${args.join(' ')} timed out or failed in ${cwd}: ${result.error.message}`);
+    return result;
+  };
+  const list = run(repo, ['worktree', 'list', '--porcelain']);
+  if (list.status !== 0) throw new Error(`git worktree list failed in ${repo}: ${(list.stderr || '').trim()}`);
+  const entries = parseWorktreeList(list.stdout);
+
+  // 1. The branch checked out in ANOTHER worktree is refused with the owning path: deleting or
+  //    re-creating it would corrupt that worktree.
+  const owner = entries.find((entry) => entry.branch === branch && !samePath(entry.path, worktree));
+  if (owner) throw new Error(`branch ${branch} is checked out in another worktree: ${owner.path}; finish or remove it before relaunching`);
+
+  const entry = entries.find((candidate) => samePath(candidate.path, worktree));
+  if (fs.existsSync(worktree) && !entry) {
+    throw new Error(`path ${worktree} exists but is not a registered git worktree; remove it and retry`);
+  }
+  if (entry && !entry.locked) {
+    return reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, git, log });
+  }
+  if (entry?.locked) {
+    // A killed `git worktree add` leaves the worktree locked (reason 'initializing',
+    // pi-agile-9mm): unlock + remove, then re-acquire fresh. A partial checkout holds no
+    // mergeable work, so the salvage-patch path does not apply here.
+    log(`WORKSPACE: stale locked worktree at ${worktree}; unlocking and removing before re-acquire`);
+    removeWorktreeWorkspace({ repo, worktree, git, log, locked: true });
+  }
+
+  // 2. A branch that exists but is checked out nowhere is stale bookkeeping from a killed run:
+  //    delete it so the fresh `worktree add -b` below is idempotent across retries.
+  const branchRef = git(repo, ['rev-parse', '--verify', `refs/heads/${branch}`]);
+  if (branchRef.error) throw new Error(`git rev-parse --verify failed: ${branchRef.error.message}`);
+  if (branchRef.status === 0) {
+    log(`WORKSPACE: branch ${branch} exists but is checked out nowhere; deleting it before re-acquire`);
+    const dropped = git(repo, ['branch', '-D', branch]);
+    if (dropped.error) throw new Error(`git branch -D ${branch} failed: ${dropped.error.message}`);
+    if (dropped.status !== 0 && !/not found|no such branch/i.test(dropped.stderr || '')) {
+      throw new Error(`could not delete the stale branch ${branch}: ${(dropped.stderr || '').trim() || `exit ${dropped.status}`}`);
+    }
+  }
+
+  // 3. Fresh acquisition: retry + full diagnostics live in the boundary, not in the caller.
+  addWorktreeWithRetry({ repo, worktree, branch, git, sleep, log });
+  return { mode: 'created' };
+}
+
+/**
+ * Release of the leaf workspace: unlink the node_modules junction, remove the worktree
+ * (unlocking a locked one first), prune, delete the branch. Tolerates already-absent
+ * worktree/branch - it runs in `finally` on fatal leaf/campaign paths where an earlier step
+ * may have removed them already.
+ */
+export function releaseWorkspace({ repo, worktree, branch, git = spawnGit, log = (message) => console.log(message) }) {
+  if (!repo || !worktree || !branch) throw new Error('releaseWorkspace: repo, worktree and branch are required');
+  const run = (cwd, args) => {
+    const result = git(cwd, args);
+    if (result.error) throw new Error(`git ${args.join(' ')} timed out or failed in ${cwd}: ${result.error.message}`);
+    return result;
+  };
+  const list = run(repo, ['worktree', 'list', '--porcelain']);
+  if (list.status !== 0) throw new Error(`git worktree list failed in ${repo}: ${(list.stderr || '').trim()}`);
+  const entry = parseWorktreeList(list.stdout).find((candidate) => samePath(candidate.path, worktree));
+  if (entry || fs.existsSync(worktree)) {
+    removeWorktreeWorkspace({ repo, worktree, git, log, locked: Boolean(entry?.locked) });
+  }
+  const pruned = run(repo, ['worktree', 'prune']);
+  if (pruned.status !== 0) throw new Error(`git worktree prune failed in ${repo}: ${(pruned.stderr || '').trim()}`);
+  const dropped = run(repo, ['branch', '-D', branch]);
+  if (dropped.status !== 0 && !/not found|no such branch/i.test(dropped.stderr || '')) {
+    throw new Error((dropped.stderr || '').trim() || `git branch -D exited ${dropped.status}`);
+  }
+}
+
 const fail = (message) => { console.error(message); process.exit(1); };
 const { TF_MVP_REPO: repo, TF_MVP_WORKTREE_CWD: worktree, TF_MVP_BRANCH: branch, TF_MVP_TASK_ID: taskId, TF_MVP_ACCEPTANCE_FILE: acceptance, TF_MVP_CRITERIA_FILE: criteria } = process.env;
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
@@ -60,105 +366,50 @@ for (const [label, file] of [['taskId', taskId], ['acceptanceFile', acceptance],
     if (drift.removed.length) console.warn(`filesHint drift: bd removed ${drift.removed.join(', ')}; continuing with narrower scope`);
   } else if (!fs.existsSync(file)) fail(`${label} does not exist: ${file}`);
 }
-const resolvedRepo = run(repo, ['rev-parse', '--show-toplevel']);
-if (resolvedRepo.error || resolvedRepo.status !== 0) fail('Could not resolve base repository root');
-const commonDir = (cwd) => {
-  const result = run(cwd, ['rev-parse', '--git-common-dir']);
-  if (result.error) fail(`git rev-parse --git-common-dir timed out or failed in ${cwd}: ${result.error.message}`);
-  if (result.status !== 0) fail(`git rev-parse --git-common-dir failed in ${cwd}: ${(result.stderr || '').trim()}`);
-  return path.resolve(cwd, result.stdout.trim());
-};
-const normalizePath = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
-const expectedCommonDir = normalizePath(commonDir(repo) || '');
 const sha = run(repo, ['rev-parse', 'HEAD']);
 if (sha.error || sha.status !== 0) fail('Could not resolve base HEAD');
-if (fs.existsSync(worktree)) {
-  const actualCommonDir = commonDir(worktree);
-  const currentBranch = run(worktree, ['branch', '--show-current']);
-  if (currentBranch.error) fail(`git branch --show-current timed out or failed in ${worktree}: ${currentBranch.error.message}`);
-  if (currentBranch.status !== 0) fail(`git branch --show-current failed in ${worktree}: ${(currentBranch.stderr || '').trim()}`);
-  if (!actualCommonDir) fail(`Could not resolve git common directory for ${worktree}`);
-  const worktreeRoot = run(worktree, ['rev-parse', '--show-toplevel']);
-  if (worktreeRoot.error || worktreeRoot.status !== 0) fail(`Could not resolve worktree root at ${worktree}: ${worktreeRoot.stderr || worktreeRoot.error?.message || ''}`);
-  if (normalizePath(path.resolve(worktreeRoot.stdout.trim())) === normalizePath(path.resolve(resolvedRepo.stdout.trim()))) {
-    fail(`Worktree path resolves to the base repository; refusing to modify ${repo}`);
-  }
-  if (normalizePath(actualCommonDir) !== expectedCommonDir || currentBranch.stdout.trim() !== branch) {
-    fail(`Existing worktree at ${worktree} belongs to a different repository or branch (expected ${branch}); remove it and retry`);
-  }
-  const status = run(worktree, ['status', '--porcelain', '--untracked-files=all']);
-  if (status.error || status.status !== 0) fail(`Could not inspect existing worktree at ${worktree}: ${(status.stderr || status.error?.message || '').trim()}`);
-  if (status.stdout.trim()) {
-    const runId = process.env.TF_MVP_RUN_ID || 'unknown-run';
-    const safe = (value) => String(value).replace(/[^a-zA-Z0-9._-]/g, '_');
-    const patchPath = path.join(path.dirname(worktree), `${path.basename(worktree)}-salvage-${safe(taskId)}-${safe(runId)}.patch`);
-    const tracked = run(worktree, ['diff', '--binary', 'HEAD']);
-    if (tracked.error || tracked.status !== 0) fail(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${(tracked.stderr || tracked.error?.message || '').trim()}`);
-    let patch = tracked.stdout;
-    for (const line of status.stdout.split(/\r?\n/)) {
-      if (!line.startsWith('?? ')) continue;
-      const relative = line.slice(3);
-      const nullPath = process.platform === 'win32' ? 'NUL' : '/dev/null';
-      const untracked = run(worktree, ['diff', '--no-index', '--binary', '--', nullPath, relative]);
-      // git diff --no-index returns 1 when it successfully reports differences.
-      if (untracked.status !== 1 && untracked.status !== 0) fail(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${(untracked.stderr || untracked.error?.message || '').trim()}`);
-      patch += untracked.stdout;
-    }
-    try { fs.writeFileSync(patchPath, patch, { encoding: 'utf8', flag: 'wx' }); }
-    catch (error) { fail(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${error.message}`); }
-  }
-  const moved = run(worktree, ['checkout', '--force', '-B', branch, sha.stdout.trim()]);
-  if (moved.error || moved.status !== 0) fail(`Could not move existing worktree to the new base: ${(moved.stderr || moved.error?.message || '').trim()}`);
-  const cleaned = run(worktree, ['clean', '-fd']);
-  if (cleaned.error || cleaned.status !== 0) fail(`Could not clean reused worktree after salvage: ${(cleaned.stderr || cleaned.error?.message || '').trim()}`);
-  // A reused worktree still carries the PREVIOUS run's cycle bookkeeping (diff-cycle-*.patch,
-  // blockers-cycle-*.json, snapshots/cycle-*). merge-gate treats their presence as "a final cycle ran
-  // but its result is missing" and fails the leaf before it starts (seen live: pi-agile-vc3 run
-  // mx6anz2p died with SNAPSHOT OK cycle-0 then that exact error). Stale cycle artifacts must not
-  // survive a preflight; current-run files (base-sha.txt, task.json, acceptance/criteria) are
-  // rewritten or harmless.
-  // readdirSync returns bare names, so directory entries never contain '/': the previous
-  // 'snapshots[/]cycle-' alternative was dead code and stale snapshots/cycle-N dirs survived
-  // preflight, killing merge-gate with 'final cycle artifacts exist but its result is missing'
-  // (seen live: pi-agile-24h.1 run mx7olwna, stale cycle-1 from 19:40 of run mx7hytcn).
-  const metadataDir = path.join(worktree, '.taskflow-mvp');
-  if (fs.existsSync(metadataDir)) {
-    for (const entry of fs.readdirSync(metadataDir)) {
-      if (/^(diff|blockers)-cycle-/.test(entry)
-          || ['diff-final.patch', 'diff-final-sha256.txt', 'review-fingerprint-final.txt', 'review-gate.json', 'reviewed-sha.txt'].includes(entry)) {
-        fs.rmSync(path.join(metadataDir, entry), { recursive: true, force: true });
-      } else if (entry === 'snapshots') {
-        for (const snap of fs.readdirSync(path.join(metadataDir, 'snapshots')))
-          if (/^cycle-/.test(snap)) fs.rmSync(path.join(metadataDir, 'snapshots', snap), { recursive: true, force: true });
+// The workspace boundary owns every worktree/branch mutation (pi-agile-y0x.1): acquisition is
+// idempotent (stale locked worktree removed, orphan branch deleted, foreign checkout refused
+// with the owning path) and `git worktree add` retries transient Windows file locks while
+// recording full git stderr + exit code per attempt. A fatal step AFTER acquisition releases
+// what THIS run created - never a reused worktree, whose unsaved work only a salvage patch
+// could have preserved.
+let created = false;
+try {
+  const outcome = acquireWorkspace({
+    repo, worktree, branch, head: sha.stdout.trim(),
+    taskId, runId: process.env.TF_MVP_RUN_ID || 'unknown-run',
+  });
+  created = outcome.mode === 'created';
+  // A fresh worktree has no dependencies, and `gates` runs the real suite inside it: without this
+  // every leaf dies at gates on the first bare import ("Cannot find package 'fast-check'") —
+  // measured on the ic2 campaign 2026-12-01, three leaves in a row. A junction to the base
+  // repository's node_modules costs nothing and keeps the leaf on the same dependency graph.
+  const deps = path.join(worktree, 'node_modules');
+  if (!fs.existsSync(deps)) {
+    const baseDeps = path.join(repo, 'node_modules');
+    if (!fs.existsSync(baseDeps)) {
+      // A fixture repo may have no dependencies at all (its testCommand needs none): warn, do not
+      // fail. A real repo whose npm install was forgotten shows up at gates with the same message.
+      console.log('PREFLIGHT: no node_modules in the base repo; the worktree suite will not resolve dependencies');
+    } else {
+      try {
+        fs.symlinkSync(baseDeps, deps, process.platform === 'win32' ? 'junction' : 'dir');
+      } catch (error) {
+        throw new Error(`Could not link node_modules into the worktree: ${error.message}`);
       }
+      console.log('PREFLIGHT: linked node_modules from the base repo (a worktree has no dependencies of its own)');
     }
   }
-} else {
-  const added = run(repo, ['worktree', 'add', '-b', branch, worktree, 'HEAD']);
-  if (added.error || added.status !== 0) fail(`Could not create worktree: ${(added.stderr || added.error?.message || '').trim()}`);
-}
-// A fresh worktree has no dependencies, and `gates` runs the real suite inside it: without this
-// every leaf dies at gates on the first bare import ("Cannot find package 'fast-check'") —
-// measured on the ic2 campaign 2026-12-01, three leaves in a row. A junction to the base
-// repository's node_modules costs nothing and keeps the leaf on the same dependency graph.
-const deps = path.join(worktree, 'node_modules');
-if (!fs.existsSync(deps)) {
-  const baseDeps = path.join(repo, 'node_modules');
-  if (!fs.existsSync(baseDeps)) {
-    // A fixture repo may have no dependencies at all (its testCommand needs none): warn, do not
-    // fail. A real repo whose npm install was forgotten shows up at gates with the same message.
-    console.log('PREFLIGHT: no node_modules in the base repo; the worktree suite will not resolve dependencies');
-  } else {
-    try {
-      fs.symlinkSync(baseDeps, deps, process.platform === 'win32' ? 'junction' : 'dir');
-    } catch (error) {
-      fail(`Could not link node_modules into the worktree: ${error.message}`);
-    }
-    console.log('PREFLIGHT: linked node_modules from the base repo (a worktree has no dependencies of its own)');
+  const metadata = path.join(worktree, '.taskflow-mvp');
+  fs.mkdirSync(metadata, { recursive: true });
+  fs.writeFileSync(path.join(metadata, 'base-sha.txt'), `${sha.stdout.trim()}\n`, 'utf8');
+  console.log('PREFLIGHT OK');
+} catch (error) {
+  if (created) {
+    try { releaseWorkspace({ repo, worktree, branch }); }
+    catch (releaseError) { console.error(`PREFLIGHT: workspace release after the fatal step failed: ${releaseError.message}`); }
   }
+  fail(error.message);
 }
-const metadata = path.join(worktree, '.taskflow-mvp');
-fs.mkdirSync(metadata, { recursive: true });
-fs.writeFileSync(path.join(metadata, 'base-sha.txt'), `${sha.stdout.trim()}\n`, 'utf8');
-console.log('PREFLIGHT OK');
 }
