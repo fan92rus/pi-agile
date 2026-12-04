@@ -119,6 +119,54 @@ test('epic-context writes a read-only planning artifact', (t) => {
   assert.deepEqual(fx.calls().map((args) => args[0]), ['show', 'children', 'ready']);
 });
 
+test('epic-context carries child and backlog descriptions verbatim past char 1200', (t) => {
+  const dir = temp(t, 'epic-context-full-desc-');
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
+  const shimDir = path.join(dir, 'shim dir');
+  fs.mkdirSync(shimDir);
+  const shim = path.join(shimDir, 'bd.mjs');
+  const criterion = 'Acceptance: CRITERION-BEYOND-CHAR-1200-VERBATIM';
+  const longDescription = `Files: a.mjs\n${'detail '.repeat(400)}\n${criterion}`;
+  assert.ok(longDescription.length > 1200, 'fixture description must exceed the old 1200-char slice');
+  assert.ok(longDescription.indexOf(criterion) > 1200, 'criterion must sit past char 1200 so slice(0, 1200) reds this test');
+  const rows = [
+    { id: 'E-LONG', title: 'E-LONG', description: 'goal', status: 'open', dependencies: [] },
+    { id: 'C-LONG', title: 'C-LONG', description: longDescription, status: 'open', dependencies: [{ id: 'E-LONG', type: 'parent-child' }] },
+    { id: 'B-LONG', title: 'B-LONG', description: longDescription, status: 'open', dependencies: [] },
+  ];
+  fs.writeFileSync(shim, `
+    const rows = ${JSON.stringify(rows)};
+    const [cmd, id] = process.argv.slice(2);
+    const write = (value) => process.stdout.write(JSON.stringify(value));
+    if (cmd === 'show') {
+      const issue = rows.find((row) => row.id === id);
+      if (!issue) process.exit(1);
+      write(issue);
+    } else if (cmd === 'children') write(rows.filter((row) => row.dependencies.some((dep) => dep.id === id)));
+    else if (cmd === 'ready') write(rows.filter((row) => row.status === 'open'));
+    else process.exit(1);
+  `);
+  const configPath = path.join(dir, 'config.json');
+  const epicContextPath = path.join(dir, 'epic-context.json');
+  writeJson(configPath, {
+    epicId: 'E-LONG', repo: dir, bdBin: `node "${shim.replaceAll('\\', '/')}"`, epicContextPath,
+  });
+  const run = spawnSync(process.execPath, [path.join(campaignDir, 'epic-context.mjs'), configPath], {
+    cwd: dir, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const context = readJson(epicContextPath);
+  const child = context.openChildren.find((row) => row.id === 'C-LONG');
+  assert.ok(child, 'open child must be summarized');
+  assert.equal(child.description, longDescription);
+  assert.ok(child.description.includes(criterion));
+  const backlog = context.backlog.find((row) => row.id === 'B-LONG');
+  assert.ok(backlog, 'eligible ready row must reach the backlog');
+  assert.equal(backlog.description, longDescription);
+  assert.ok(backlog.description.includes(criterion));
+  assert.deepEqual(context.eligibleIds, ['C-LONG']);
+});
+
 test('epic-plan-apply rejects over-limit plans and label failures before queue insertion', (t) => {
   const fx = fixture(t);
   const defaultLimit = fx.run('epic-plan-apply.mjs', [Array.from({ length: 9 }, (_, i) => `NEW-${i}`).join(',')]);

@@ -31,7 +31,9 @@ const summarize = (row) => ({
   id: String(row.id),
   title: String(row.title || ''),
   status: String(row.status || ''),
-  description: String(row.description || '').slice(0, 1200),
+  // Full bd description verbatim (pi-agile-7c6.6): the planner must see the whole
+  // Files:/Acceptance: text; any future size guard must be explicit (truncated:true + reason), never silent.
+  description: String(row.description || ''),
 });
 const epic = json(['show', epicId, '--json'], `bd show ${epicId}`)[0];
 if (!epic) fail(`epic ${epicId} not found`);
