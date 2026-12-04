@@ -20,7 +20,14 @@ for (const id of [...(queue.active || [])]) {
   const resultFile = path.join(resultsDir, `${id}.json`);
   if (!fs.existsSync(resultFile)) continue;
   let result;
-  try { result = JSON.parse(fs.readFileSync(resultFile, 'utf8')); } catch { continue; }
+  try { result = JSON.parse(fs.readFileSync(resultFile, 'utf8')); } catch (error) {
+    const failed = { status: 'failed', taskId: id, error: 'invalid result JSON', details: String(error), invalidResult: fs.readFileSync(resultFile, 'utf8') };
+    fs.writeFileSync(resultFile, `${JSON.stringify(failed, null, 2)}\n`, 'utf8');
+    queue.active = (queue.active || []).filter((active) => active !== id);
+    queue.failed = queue.failed || [];
+    if (!queue.failed.includes(id)) queue.failed.push(id);
+    continue;
+  }
   if (!isMerged(result)) continue;
   queue.active = (queue.active || []).filter((active) => active !== id);
   queue.completed = queue.completed || [];

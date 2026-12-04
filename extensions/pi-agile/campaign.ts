@@ -158,7 +158,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
     run: ["node", "-e", "process.stdout.write('campaign-guard ok')"],
   });
   phases.push({
-    id: "campaign-report", type: "script", cwd: repo, final: true, timeout: 60000,
+    id: "campaign-report", type: "script", cwd: repo, final: true, timeout: Math.min(1_800_000, Math.max(60_000, leafIds.length * 30_000)),
     run: ["node", slash(path.join(pilotDir, "campaign", "report.mjs")), repo, leafIds.join(","), name, repo],
     join: "any",
     dependsOn: [...new Set([...phases.map((phase) => phase.id), "campaign-guard"])],
