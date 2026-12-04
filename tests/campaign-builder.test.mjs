@@ -77,6 +77,26 @@ test('campaign builds get distinct tail run ids even under a frozen clock', asyn
   }
 });
 
+test('reviewer phases stay text-bound so fenced JSON reaches the shared parser', async () => {
+  const fx = fixture([row('T-a')]);
+  const { def } = await fx.build({ tasks: ['T-a'] });
+  const leaf = leaves(def)[0];
+  for (const id of ['review-correctness', 'review-guardrails']) {
+    const phase = leaf.def.phases.find((candidate) => candidate.id === id);
+    assert.equal(phase.output, undefined, `${id} must not validate raw agent output`);
+    assert.equal(phase.expect, undefined, `${id} must not declare an expect contract`);
+  }
+  const gate = leaf.def.phases.find((phase) => phase.id === 'review-gate');
+  assert.ok(gate.run.includes('TF_MVP_REVIEW_CORRECTNESS_JSON={steps.review-correctness.output}'));
+  const finalCyclePath = fileURLToPath(new URL('../docs/plans/taskflow-pilot/mvp/final-cycle.json', import.meta.url));
+  const finalCycle = JSON.parse(await fs.readFile(finalCyclePath, 'utf8'));
+  for (const phase of finalCycle.phases) {
+    if (!phase.id.startsWith('review-')) continue;
+    assert.equal(phase.output, undefined, `${phase.id} must not validate raw agent output`);
+    assert.equal(phase.expect, undefined, `${phase.id} must not declare an expect contract`);
+  }
+});
+
 test('explicit task ids are deduplicated and parents are not scheduled', async () => {
   const fx = fixture([row('T-a'), row('T-b'), row('T-parent')], { 'T-parent': ['T-b'] });
   const { leafIds } = await fx.build({ tasks: ['T-b', 'T-parent', 'T-b', 'T-a'] });

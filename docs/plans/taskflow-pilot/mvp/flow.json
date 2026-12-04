@@ -283,36 +283,6 @@
         "ls"
       ],
       "session": { "key": "review-correctness", "mode": "fresh", "cleanup": "run" },
-      "output": "json",
-      "expect": {
-        "type": "object",
-        "required": [
-          "verdict",
-          "blockers",
-          "evidence"
-        ],
-        "properties": {
-          "verdict": {
-            "type": "string",
-            "enum": [
-              "pass",
-              "block"
-            ]
-          },
-          "blockers": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "evidence": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
       "cache": {
         "scope": "cross-run",
         "ttl": "30m",
@@ -340,36 +310,6 @@
         "ls"
       ],
       "session": { "key": "review-guardrails", "mode": "fresh", "cleanup": "run" },
-      "output": "json",
-      "expect": {
-        "type": "object",
-        "required": [
-          "verdict",
-          "blockers",
-          "evidence"
-        ],
-        "properties": {
-          "verdict": {
-            "type": "string",
-            "enum": [
-              "pass",
-              "block"
-            ]
-          },
-          "blockers": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "evidence": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
       "cache": {
         "scope": "cross-run",
         "ttl": "30m",
