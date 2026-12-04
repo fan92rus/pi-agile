@@ -8,9 +8,9 @@ const fail = (message) => { console.error(`QUEUE INIT FAIL: ${message}`); proces
 const [configPath] = process.argv.slice(2);
 if (!configPath) fail('usage: node queue-init.mjs <config.json>');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-const [bin, ...prefix] = String(config.bdBin || 'bd').match(/\S+/g) || ['bd'];
+const [bin, ...prefix] = (String(config.bdBin || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 const bd = (args) => spawnSync(bin, [...prefix, ...args], {
-  cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true,
+  cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,
 });
 for (const taskId of config.initialTasks || []) {
   if (!/^[A-Za-z0-9._-]+$/.test(String(taskId))) fail(`unsafe task id ${taskId}`);

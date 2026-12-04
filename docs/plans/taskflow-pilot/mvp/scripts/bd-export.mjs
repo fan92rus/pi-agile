@@ -2,12 +2,12 @@ import { spawnSync } from 'node:child_process';
 import process from 'node:process';
 
 function run(command, args, cwd) {
-  const r = spawnSync(command, args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  const r = spawnSync(command, args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error((r.stderr || r.stdout || `${command} exited ${r.status}`).trim());
   return r.stdout.trim();
 }
-const bdCmd = (process.env.TF_MVP_BD_BIN || 'bd').match(/\S+/g) || ['bd'];
+const bdCmd = ((process.env.TF_MVP_BD_BIN || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 const allowedBeadsPath = (p) => p === '.beads/issues.jsonl';
 try {
   const repo = process.env.TF_MVP_REPO;

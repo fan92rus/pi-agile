@@ -24,9 +24,9 @@ fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
 const releaseQueueLock = acquireQueueLock(config.queuePath);
 process.once('exit', releaseQueueLock);
 const queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
-const [bin, ...prefix] = String(config.bdBin || 'bd').match(/\S+/g) || ['bd'];
+const [bin, ...prefix] = (String(config.bdBin || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 const bd = (args) => spawnSync(bin, [...prefix, ...args], {
-  cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true,
+  cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,
 });
 
 // Resolve lead decisions before selecting work. A parked task stays invisible
