@@ -72,6 +72,9 @@ test('plan-backlog writes a read-only context artifact', () => {
       },
     });
     assert.equal(result.status, 0, result.stderr);
+    // pi-agile-y0x.4: the healthy-run stdout contract is exactly one JSON line; the boundary's
+    // success line goes to stderr. Drop the log routing and this goes red.
+    assert.equal(result.stdout, '{"count":1,"currentTaskId":"parent-1"}\n', 'the stdout contract is one JSON line');
     const context = JSON.parse(fs.readFileSync(path.join(worktree, '.taskflow-mvp', 'planning-context.json'), 'utf8'));
     assert.equal(context.currentTaskId, 'parent-1');
     assert.deepEqual(context.backlog.map((row) => row.id), ['leaf-1']);

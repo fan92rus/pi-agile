@@ -2,24 +2,15 @@
 /** Read-only backlog snapshot for the leaf planning phase. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-
-function commandParts(value) {
-  const parts = (String(value || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
-  return [parts[0], parts.slice(1)];
-}
-
-const bdBin = process.env.TF_MVP_BD_BIN || 'bd';
+// The bd read goes through the one boundary (pi-agile-y0x.4): the bd binary and its quoting rules
+// live inside the boundary, and a read never normalizes -- normalize: false is explicit because
+// 'ready' is not in the boundary's read-action set. The success line goes to stderr so the stdout
+// contract (one JSON line) is unchanged for healthy runs.
+import { runBd } from './lib/bd-boundary.mjs';
 const repo = process.env.TF_MVP_REPO || process.env.TF_MVP_WORKTREE_CWD || process.cwd();
 const worktree = process.env.TF_MVP_WORKTREE_CWD || repo;
 const currentId = process.env.TF_MVP_TASK_ID || '';
-const [bin, prefix] = commandParts(bdBin);
-const result = spawnSync(bin, [...prefix, 'ready', '--json'], {
-  cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,
-});
-if (result.error || result.status !== 0) {
-  throw new Error(`bd ready failed: ${result.stderr || result.error?.message || 'unknown error'}`);
-}
+const result = runBd(['ready', '--json'], { repo, normalize: false, log: (line) => process.stderr.write(`${line}\n`) });
 let rows;
 try { rows = JSON.parse(result.stdout); } catch { throw new Error('bd ready returned invalid JSON'); }
 const eligible = (row) => {

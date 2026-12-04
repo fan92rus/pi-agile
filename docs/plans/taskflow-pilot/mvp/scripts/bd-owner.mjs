@@ -1,8 +1,12 @@
+// The tail's only bd WRITE goes through the one boundary (pi-agile-y0x.4): bd close is validated,
+// its success line names action and target, and post-write normalization commits .beads/** when
+// that is the sole dirt and recovers the dolt-server late write (the pi-agile-2wq / pi-agile-czm
+// dirty-.beads class). No raw bd spawn remains here.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
-const bdCmd = ((process.env.TF_MVP_BD_BIN || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
+import { BdBoundaryError, runBd } from './lib/bd-boundary.mjs';
 try {
   const id = process.env.TF_MVP_TASK_ID;
   // The merge phase writes this file into the same worktree immediately before this phase.
@@ -20,15 +24,20 @@ try {
       || ancestor.error || ancestor.status !== 0) {
     throw new Error('merge commit is not a valid merged commit; refusing to close issue');
   }
-  const r = spawnSync(bdCmd[0], [...bdCmd.slice(1), 'close', id, '--comment', `taskflow MVP: ${commit}`], { cwd: process.env.TF_MVP_REPO || process.cwd(), encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
-  if (r.error) throw r.error;
-  if (r.status !== 0) {
-    const output = (r.stderr || r.stdout || `bd exited ${r.status}`).trim();
-    // Match the id we asked to close, not just any 'already closed' text: a stale message
-    // about a DIFFERENT issue must not be mistaken for success (adversarial review 2026-12-04).
+  try {
+    runBd(['close', id, '--comment', `taskflow MVP: ${commit}`], { repo });
+  } catch (error) {
+    // Idempotent retry: bd exits non-zero with an 'already closed' message for THIS id. The
+    // boundary reports the failed spawn as BdBoundaryError(BD_EXIT) whose message embeds bd's
+    // raw output; strip its prefix and apply the same id-matching guard the raw spawn used: a
+    // stale message about a DIFFERENT issue must not be mistaken for success (adversarial
+    // review 2026-12-04). The already-closed path wrote nothing, so there is no write to
+    // normalize; leftover .beads dirt belongs to the next boundary call (preflight/bd-export).
+    if (!(error instanceof BdBoundaryError) || error.code !== 'BD_EXIT') throw error;
+    const output = error.message.replace(/^bd close exited \d+:\s*/, '');
     const idPattern = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (!new RegExp(`(?:issue\\s+${idPattern}|\\b${idPattern}\\b)[^\\n]*\\b(?:already\\s+closed|closed)\\b`, 'i').test(output)
-        && !/^(?:issue\s+)?already\s+closed\b/i.test(output)) throw new Error(output);
+        && !/^(?:issue\s+)?already\s+closed\b/i.test(output)) throw error;
   }
   const dir = join(process.env.TF_MVP_WORKTREE_CWD || process.cwd(), '.taskflow-mvp');
   mkdirSync(dir, { recursive: true });

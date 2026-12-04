@@ -209,9 +209,15 @@ test('tail scripts receive required environment values or produce them in-run', 
 });
 
 test('bd-owner bounds the close subprocess and reports timeout errors', () => {
-  const source = fs.readFileSync(path.join(scripts, 'bd-owner.mjs'), 'utf8');
-  assert.match(source, /spawnSync\(bdCmd\[0\],[\s\S]*?timeout:\s*30_000/);
-  assert.match(source, /if \(r\.error\) throw r\.error/);
+  // pi-agile-y0x.4: the close goes through the bd boundary; the 30s bound and the spawn-failure
+  // report live there now, so the pin follows the call instead of the removed raw spawn.
+  const owner = fs.readFileSync(path.join(scripts, 'bd-owner.mjs'), 'utf8');
+  assert.match(owner, /from '\.\/lib\/bd-boundary\.mjs'/, 'the close goes through the bd boundary');
+  assert.doesNotMatch(owner, /spawnSync\(\s*bdCmd/, 'no raw bd spawn remains in bd-owner');
+  const boundary = fs.readFileSync(path.join(scripts, 'lib', 'bd-boundary.mjs'), 'utf8');
+  assert.match(boundary, /timeoutMs\s*=\s*30_000/, 'the boundary bounds every bd spawn at 30s');
+  assert.match(boundary, /timeout:\s*timeoutMs/);
+  assert.match(boundary, /'SPAWN_FAILED'/, 'a failed bd spawn is reported through the boundary');
 });
 
 test('bd-owner treats an already-closed message for THIS id as success', () => {

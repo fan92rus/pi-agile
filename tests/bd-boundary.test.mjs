@@ -250,8 +250,8 @@ test('preflight still fails on unrelated dirt, naming the paths', () => {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('no raw bd spawn remains in preflight or bd-export, and the clean check keeps full status', () => {
-  for (const script of ['preflight.mjs', 'bd-export.mjs']) {
+test('no raw bd spawn remains in preflight, bd-export, bd-owner, plan-backlog or task-packet, and the clean check keeps full status', () => {
+  for (const script of ['preflight.mjs', 'bd-export.mjs', 'bd-owner.mjs', 'plan-backlog.mjs', 'task-packet.mjs']) {
     const source = fs.readFileSync(path.join(scripts, script), 'utf8');
     assert.doesNotMatch(source, /spawnSync\(\s*bdCmd/, `${script} must not spawn bd directly`);
     assert.doesNotMatch(source, /TF_MVP_BD_BIN/, `${script} must leave the bd binary to the boundary`);
@@ -261,4 +261,125 @@ test('no raw bd spawn remains in preflight or bd-export, and the clean check kee
   // Acceptance (3): the clean check stays a full `git status --porcelain` — no pathspec allowlist.
   assert.match(preflight, /\['status', '--porcelain'\]/);
   assert.doesNotMatch(preflight, /:\(exclude/, 'a blanket .beads exclusion would hide real changes');
+});
+
+/** A bd-owner close fixture (pi-agile-y0x.4): a real repo with a committed .beads/issues.jsonl,
+ * a valid no-ff merge commit, and a bd shim that appends to the issues file -- the write the
+ * boundary must normalize after the close. */
+function bdOwnerFixture(dir) {
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(path.join(repo, '.beads'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'base.txt'), 'base\n');
+  fs.writeFileSync(path.join(repo, '.beads', 'issues.jsonl'), 'initial\n');
+  assert.equal(git(repo, 'init', '-q').status, 0);
+  assert.equal(git(repo, 'config', 'user.email', 't@example.test').status, 0);
+  assert.equal(git(repo, 'config', 'user.name', 'Test').status, 0);
+  assert.equal(git(repo, 'add', '.').status, 0);
+  assert.equal(git(repo, 'commit', '-qm', 'base').status, 0);
+  assert.equal(git(repo, 'checkout', '-q', '-b', 'leaf').status, 0);
+  fs.writeFileSync(path.join(repo, 'leaf.txt'), 'leaf\n');
+  assert.equal(git(repo, 'add', '.').status, 0);
+  assert.equal(git(repo, 'commit', '-qm', 'leaf').status, 0);
+  assert.equal(git(repo, 'checkout', '-q', '-').status, 0);
+  assert.equal(git(repo, 'merge', '--no-ff', '-q', '-m', 'merge leaf', 'leaf').status, 0);
+  const commit = git(repo, 'rev-parse', 'HEAD').stdout.trim();
+  const worktree = path.join(dir, 'wt');
+  fs.mkdirSync(worktree, { recursive: true });
+  const shim = path.join(dir, 'bd-shim.mjs');
+  fs.writeFileSync(shim, [
+    'import fs from "node:fs";',
+    `fs.appendFileSync(${JSON.stringify(path.join(repo, '.beads', 'issues.jsonl'))}, 'closed\\n');`,
+    'process.exit(0);',
+  ].join('\n'));
+  const env = {
+    ...process.env,
+    TF_MVP_REPO: repo,
+    TF_MVP_WORKTREE_CWD: worktree,
+    TF_MVP_TASK_ID: 'leaf-close',
+    TF_MVP_COMMIT: commit,
+    TF_MVP_BD_BIN: `"${process.execPath}" "${shim}"`,
+  };
+  return {
+    repo, worktree, commit, env,
+    run: (extraEnv = {}) => spawnSync(process.execPath, [path.join(scripts, 'bd-owner.mjs')], { cwd: repo, env: { ...env, ...extraEnv }, encoding: 'utf8' }),
+  };
+}
+
+test('bd-owner close normalizes .beads dirt and recovers the dolt-server late rewrite', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-boundary-owner-late-'));
+  try {
+    const f = bdOwnerFixture(dir);
+    // The dolt-server stand-in: the FIRST bd-owned commit re-dirties .beads/issues.jsonl once
+    // (gated by a marker outside the repo), so the boundary must recover it with a retry commit.
+    const marker = path.join(dir, 'hook-fired');
+    fs.writeFileSync(path.join(f.repo, '.git', 'hooks', 'post-commit'),
+      `#!/bin/sh\nif [ ! -f "${marker.replaceAll('\\', '/')}" ]; then echo fired > "${marker.replaceAll('\\', '/')}"; printf 'late\\n' >> ".beads/issues.jsonl"; fi\n`);
+    fs.chmodSync(path.join(f.repo, '.git', 'hooks', 'post-commit'), 0o755);
+    const result = f.run();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.match(result.stdout, /BD OK: close leaf-close/, 'the boundary success line names action and target');
+    assert.match(result.stdout, /BD CLOSE OK/);
+    const owner = JSON.parse(fs.readFileSync(path.join(f.worktree, '.taskflow-mvp', 'bd-owner.json'), 'utf8'));
+    assert.deepEqual(owner, { closed: true, id: 'leaf-close', commit: f.commit });
+    assert.equal(git(f.repo, 'status', '--porcelain').stdout.trim(), '', 'the repository ends clean for the next run');
+    const head = git(f.repo, 'show', 'HEAD:.beads/issues.jsonl').stdout;
+    assert.match(head, /closed/, 'the bd write is committed');
+    assert.match(head, /late/, 'the late rewrite is recovered by a retry commit');
+    const subjects = git(f.repo, 'log', '--format=%s').stdout.trim().split('\n');
+    assert.deepEqual(subjects.slice(0, 2), ['chore(bd): commit bd state', 'chore(bd): commit bd state'], 'both bd-owned commits carry the boundary message');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('bd-owner close fails naming unrelated dirt and commits nothing', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-boundary-owner-dirt-'));
+  try {
+    const f = bdOwnerFixture(dir);
+    const headBefore = git(f.repo, 'rev-parse', 'HEAD').stdout.trim();
+    fs.appendFileSync(path.join(f.repo, 'base.txt'), 'unrelated\n');
+    const result = f.run();
+    assert.notEqual(result.status, 0, 'unrelated dirt around the close must fail the phase');
+    assert.match(result.stderr, /unrelated repository dirt around bd write: base\.txt/);
+    assert.equal(git(f.repo, 'rev-parse', 'HEAD').stdout.trim(), headBefore, 'nothing is committed while unrelated dirt exists');
+    assert.match(git(f.repo, 'status', '--porcelain').stdout, /\.beads\/issues\.jsonl/, 'the .beads write is left alone, not swept into a commit');
+    assert.equal(fs.existsSync(path.join(f.worktree, '.taskflow-mvp', 'bd-owner.json')), false, 'no success artifact on failure');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('task-packet routes its read through the boundary and keeps its stdout contract', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-boundary-packet-'));
+  try {
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(repo);
+    const worktree = path.join(dir, 'wt');
+    fs.mkdirSync(worktree);
+    const callsFile = path.join(dir, 'calls.log');
+    const shim = path.join(dir, 'bd-shim.mjs');
+    const task = { id: 'packet-1', title: 'Packet leaf', description: 'Files: a.mjs\nAcceptance: ok' };
+    fs.writeFileSync(shim, [
+      'import fs from "node:fs";',
+      `fs.appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(process.argv.slice(2)) + '\\n');`,
+      `process.stdout.write(${JSON.stringify(JSON.stringify(task))});`,
+    ].join('\n'));
+    const acceptance = path.join(dir, 'acceptance.md');
+    fs.writeFileSync(acceptance, 'acceptance text\n');
+    const result = spawnSync(process.execPath, [path.join(scripts, 'task-packet.mjs')], {
+      cwd: repo, encoding: 'utf8',
+      env: {
+        ...process.env,
+        TF_MVP_REPO: repo,
+        TF_MVP_WORKTREE_CWD: worktree,
+        TF_MVP_TASK_ID: 'packet-1',
+        TF_MVP_ACCEPTANCE_FILE: acceptance,
+        TF_MVP_BD_BIN: `"${process.execPath}" "${shim}"`,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(result.stdout, 'TASK PACKET OK\n', 'the healthy-run stdout contract is exactly one line');
+    assert.match(result.stderr, /BD OK: show packet-1/, 'the boundary success line goes to stderr, not stdout');
+    const calls = fs.readFileSync(callsFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(calls, [['show', 'packet-1', '--json']], 'the read arguments are preserved');
+    const written = JSON.parse(fs.readFileSync(path.join(worktree, '.taskflow-mvp', 'task.json'), 'utf8'));
+    assert.deepEqual(written, task);
+    assert.equal(fs.readFileSync(path.join(worktree, '.taskflow-mvp', 'acceptance.txt'), 'utf8'), 'acceptance text\n');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
