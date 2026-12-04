@@ -129,7 +129,7 @@ function mergeGateFixture() {
   return cwd;
 }
 
-function runMergeGate(cwd, gate, finalRaw) {
+function runMergeGate(cwd, gate, finalRaw, reviewGateJson = JSON.stringify(gate)) {
   const dir = path.join(cwd, '.taskflow-mvp');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'review-gate.json'), `${JSON.stringify(gate, null, 2)}\n`);
@@ -145,7 +145,7 @@ function runMergeGate(cwd, gate, finalRaw) {
       TF_MVP_GATES_OUTPUT: 'GATES OK',
       TF_MVP_RECHECK_OUTPUT: 'RECHECK OK (no diff)',
       TF_MVP_FINAL_CYCLE_JSON: finalRaw,
-      TF_MVP_REVIEW_GATE_JSON: JSON.stringify(gate),
+      TF_MVP_REVIEW_GATE_JSON: reviewGateJson,
     },
   });
 }
@@ -170,6 +170,18 @@ test('merge gate accepts unrelated operator WIP: only .beads dirt is fatal (2026
     const result = runMergeGate(cwd, gate, '{steps.final-cycles.output}');
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /MERGE GATE OK/);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('merge gate rejects a stale on-disk review gate when current-run evidence is absent', () => {
+  const cwd = mergeGateFixture();
+  try {
+    const stale = { initialPass: true, skipFinal: true, finalCycleNeeded: false, blockers: [], needsAttention: null };
+    const result = runMergeGate(cwd, stale, '{steps.final-cycles.output}', '');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /final cycle was skipped without an initial-pass review gate/);
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
