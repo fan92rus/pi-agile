@@ -178,3 +178,22 @@ test('literal backslash-n in bd descriptions does not leak into filesHint', asyn
   assert.match(packet.acceptance, /- Acceptance: one run is recorded where a gate goes red/);
   assert.match(packet.criteria, /Diff stays within: docs\/CAMPAIGN\.md\./);
 });
+
+test('Files: brace groups, markdown lists and quoted tokens normalize to literal paths', async () => {
+  const description = [
+    'Implement a leaf.',
+    'Files: docs/{preflight,merge-gate}.mjs,`tests/`; "extensions/pi-agile/index.ts"',
+    'Acceptance: paths are literal and usable by gates',
+  ].join('\n');
+  const fx = fixture([row('T-brace', { description })]);
+  const { def } = await fx.build({ tasks: ['T-brace'] });
+  assert.equal(leaves(def)[0].def.args.filesHint.default,
+    'docs/preflight.mjs,docs/merge-gate.mjs,tests/,extensions/pi-agile/index.ts');
+});
+
+test('Files: prose that cannot be a path fails the launch, not the leaf gates', async () => {
+  const description = 'Files: extensions/pi-agile/{index,status}.ts + tests. Use the normal pipeline.\nAcceptance: still builds';
+  const fx = fixture([row('T-prose', { description })]);
+  await assert.rejects(() => fx.build({ tasks: ['T-prose'] }),
+    /unparseable Files: tokens .*Use the normal pipeline/);
+});

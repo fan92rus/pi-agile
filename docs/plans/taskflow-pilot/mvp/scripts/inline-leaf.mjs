@@ -26,10 +26,66 @@ function field(description, markers) {
   return description.slice(start, end).replace(/\\n/g, '\n').trim();
 }
 
+/**
+ * Normalize a Files:/Файлы: field into a literal CSV of relative paths.
+ * Supported forms (all seen or plausible in real bd descriptions):
+ *   Files: a.ts, b.ts; tests/             — CSV / semicolon separated
+ *   Files: docs/{preflight,merge-gate}.mjs — brace group with a shared prefix/suffix
+ *   Files:
+ *     - src/a.ts
+ *     - tests/                          — markdown list on following lines
+ *   Файлы: `src/a.ts`, "tests/"           — quoted / backticked tokens
+ * Anything that still looks like prose after normalization is returned in `problems`;
+ * campaign.ts refuses to launch instead of letting the leaf die 26 phases later at gates.
+ * @param {string} raw
+ */
+export function parseFilesHint(raw) {
+  const tokens = [];
+  const problems = [];
+  const add = (value) => {
+    let token = value.trim().replace(/^[`"']|[`"']$/g, '').replace(/\.$/, '').trim();
+    if (!token) return;
+    // Brace expansion: prefix/{a,b}/suffix or prefix/{a,b}.ext; no nesting.
+    const brace = /^([^{}]*)\{([^{}]+)\}([^{}]*)$/.exec(token);
+    if (brace) {
+      const [, prefix, group, suffix] = brace;
+      for (const part of group.split(/[,;]/)) {
+        const expanded = `${prefix}${part.trim()}${suffix}`;
+        if (/^[A-Za-z0-9._*?\/-]+$/.test(expanded)) tokens.push(expanded);
+        else problems.push(expanded);
+      }
+      return;
+    }
+    if (/^[A-Za-z0-9._*?\/-]+$/.test(token)) tokens.push(token);
+    else problems.push(token);
+  };
+  // Split on commas/semicolons OUTSIDE braces first, otherwise 'dir/{a,b}.ts' is destroyed
+  // before brace expansion can run (the exact defect that killed the eax leaves).
+  const lines = raw.replace(/\\n/g, '\n').split(/[\r\n]+/);
+  const pieces = [];
+  for (const line of lines) {
+    const stripped = line.replace(/^\s*[-*+]\s+/, '').trim();
+    if (!stripped) continue;
+    let depth = 0;
+    let current = '';
+    for (const ch of stripped) {
+      if (ch === '{') depth += 1;
+      if (ch === '}') depth = Math.max(0, depth - 1);
+      if ((ch === ',' || ch === ';') && depth === 0) { pieces.push(current); current = ''; }
+      else current += ch;
+    }
+    pieces.push(current);
+  }
+  for (const piece of pieces) add(piece);
+  return { filesHint: [...new Set(tokens)].join(','), problems };
+}
+
 /** @param {string} description */
 export function codeFields(description) {
+  const parsed = parseFilesHint(field(description, fields.slice(0, 2)));
   return {
-    filesHint: field(description, fields.slice(0, 2)).replace(/\.$/, '').split(/[,;]/).map((name) => name.trim()).filter(Boolean).join(','),
+    filesHint: parsed.filesHint,
+    filesProblems: parsed.problems,
     acceptance: field(description, ['Acceptance:']),
     measure: field(description, ['Метод измерения:']),
   };
