@@ -149,7 +149,7 @@
       ],
       "session": {
         "id": "{args.sessionId}",
-        "cleanup": "keep"
+        "cleanup": "run"
       },
       "supervisor": {
         "target": "parent",
@@ -212,7 +212,7 @@
       "timeout": 3600000,
       "idleTimeout": 1500000,
       "tools": ["read", "grep", "find", "ls", "edit", "write", "bash"],
-      "session": { "id": "{args.sessionId}", "cleanup": "keep" },
+      "session": { "id": "{args.sessionId}", "cleanup": "run" },
       "supervisor": { "target": "parent", "timeoutMs": 600000 },
       "output": "json",
       "expect": { "type": "object", "required": ["summary", "filesChanged"], "properties": { "summary": { "type": "string" }, "filesChanged": { "type": "array", "items": { "type": "string" } }, "decisions": { "type": "array", "items": { "type": "string" } } } },
@@ -244,7 +244,7 @@
       "timeout": 3600000,
       "idleTimeout": 1500000,
       "tools": ["read", "grep", "find", "ls", "bash"],
-      "session": {"id":"{args.plannerSessionId}","cleanup":"keep"},
+      "session": {"id":"{args.plannerSessionId}","cleanup":"run"},
       "supervisor": {"target": "parent", "timeoutMs": 600000},
       "idempotent": false,
       "output": "json",
@@ -281,6 +281,7 @@
         "find",
         "ls"
       ],
+      "session": { "key": "review-correctness", "mode": "fresh", "cleanup": "run" },
       "output": "json",
       "expect": {
         "type": "object",
@@ -337,6 +338,7 @@
         "find",
         "ls"
       ],
+      "session": { "key": "review-guardrails", "mode": "fresh", "cleanup": "run" },
       "output": "json",
       "expect": {
         "type": "object",
@@ -433,7 +435,7 @@
       ],
       "session": {
         "id": "{args.sessionId}",
-        "cleanup": "keep"
+        "cleanup": "run"
       },
       "supervisor": {
         "target": "parent",

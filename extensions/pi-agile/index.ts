@@ -112,6 +112,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       reviewModels: Type.Optional(Type.Array(Type.String(), { description: "Review models; start uses only the first" })),
       bdBin: Type.Optional(Type.String({ description: "bd command line for leaf phases (e.g. 'bd --db <path>' when the campaign repo has no .beads database)" })),
       bundleScript: Type.Optional(Type.String({ description: "Dry-run snapshot only: STEP 0 context bundle script" })),
+      debug: Type.Optional(Type.Boolean({ description: "Diagnostic run: keep Pi session transcripts for analysis (default false; normal runs delete them)" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const result = await runLaunch(params, { cwd: ctx.cwd, ui: ctx.ui, getHost: (cwd) => getTaskflowHost(pi, cwd, wakeSurfaces()) });

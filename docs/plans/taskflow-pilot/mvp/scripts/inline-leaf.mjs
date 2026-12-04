@@ -135,9 +135,10 @@ const workPhases = new Set(['work', 'fix', 'final-fix', 'plan', 'gates-repair'])
  * @param {string} workerModel
  * @param {string} reviewerModel
  * @param {boolean} [reuseReviewerSession]
+ * @param {boolean} [debug] keep reviewer transcripts for a diagnostic run
  * @returns {LeafDef}
  */
-export function buildLeaf(leaf, templates, values, workerModel, reviewerModel, reuseReviewerSession = false) {
+export function buildLeaf(leaf, templates, values, workerModel, reviewerModel, reuseReviewerSession = false, debug = false) {
   const [main, loop, cycle] = structuredClone(templates);
   for (const flow of [main, loop, cycle]) {
     flow.name = `${flow.name}-${leaf.id}`;
@@ -157,8 +158,16 @@ export function buildLeaf(leaf, templates, values, workerModel, reviewerModel, r
       }
       if (phase.type === 'agent' && phase.id.startsWith('review-')) {
         phase.model = reviewerModel;
-        if (reuseReviewerSession && phase.session) delete phase.cache;
-        else delete phase.session; // Fresh by default, including in final repair cycles.
+        if ((debug || reuseReviewerSession) && phase.session) {
+          // Diagnostic runs record tool-by-tool reviewer work; explicit reuse keeps
+          // the template's id. Both are run-scoped and deleted at terminal state
+          // unless TASKFLOW_DEBUG is set for a diagnostic campaign.
+          if (debug) phase.session.mode = 'fresh';
+          phase.session.cleanup = 'run';
+          delete phase.cache;
+        } else {
+          delete phase.session; // No transcript at all in normal runs.
+        }
       }
     }
   }
@@ -188,11 +197,11 @@ export const loadTemplates = () => Promise.all([
 /**
  * Build the same leaf DAG for a task already selected by the legacy queue script.
  * @param {{id: string, title: string, description: string}} issue
- * @param {{values: Record<string, string>, workerModel?: string, reviewerModel?: string, maxCycles?: number, reuseReviewerSession?: boolean}} options
+ * @param {{values: Record<string, string>, workerModel?: string, reviewerModel?: string, maxCycles?: number, reuseReviewerSession?: boolean, debug?: boolean}} options
  */
 export async function buildQueuedLeafDef(issue, {
   values, workerModel = 'openai-codex/gpt-6-luna', reviewerModel = 'openai-codex/gpt-5.6-luna',
-  maxCycles = 10, reuseReviewerSession = false,
+  maxCycles = 10, reuseReviewerSession = false, debug = false,
 }) {
   if (!safeId.test(issue.id)) throw new Error(`unsafe bd id: ${issue.id}`);
   if (!Number.isInteger(maxCycles) || maxCycles < 1 || maxCycles > 20) {
@@ -204,7 +213,7 @@ export async function buildQueuedLeafDef(issue, {
   const leaf = { ...issue, ...codeFields(issue.description) };
   const def = buildLeaf(leaf, await loadTemplates(), {
     ...values, taskId: leaf.id, filesHint: leaf.filesHint, maxCycles: String(maxCycles),
-  }, workerModel, reviewerModel, reuseReviewerSession);
+  }, workerModel, reviewerModel, reuseReviewerSession, debug);
   const repeat = def.phases.find((phase) => phase.id === 'final-cycles')?.def?.phases[0]?.repeat;
   if (!repeat) throw new Error('Leaf loop template is missing its repeat configuration');
   repeat.max = maxCycles;

@@ -218,7 +218,7 @@ test('property: inline planner flow preserves per-round contract', async (t) => 
       assert.equal(plan.session.id, '{args.plannerSessionId}');
       assert.equal(flow.args.plannerSessionId.default, plannerSessionId);
       assert.equal(flow.args.roundDigest.default, roundDigest);
-      assert.equal(plan.session.cleanup, 'keep');
+      assert.equal(plan.session.cleanup, 'run');
       assert.deepEqual(plan.supervisor, { target: 'parent', timeoutMs: 600000 });
       assert.ok(plan.task.includes('contact_supervisor') && plan.task.includes('need_decision'));
       assert.equal(plan.idempotent, false);

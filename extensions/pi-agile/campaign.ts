@@ -18,6 +18,8 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
   mergeLock?: string;
   /** bd command line for leaf phases (TF_MVP_BD_BIN); multi-token, e.g. "bd --db <path>" for campaigns whose repo has no .beads database. */
   bdBin?: string;
+  /** Diagnostic run: record reviewer tool calls in Pi session transcripts. */
+  debug?: boolean;
 };
 
 const pilotDir = fileURLToPath(new URL("../../docs/plans/taskflow-pilot/", import.meta.url));
@@ -133,7 +135,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
       acceptanceFile: `${packetDir}/acceptance.md`, criteriaFile: `${packetDir}/criteria.md`,
       testCommand: input.testCommand, sessionId: `${sessionId}-worker`, plannerSessionId: `${sessionId}-planner`,
       queueParent: epic ?? "", plannerModel: model, flowProjectRoot: repo,
-    }, model, reviewerModel);
+    }, model, reviewerModel, false, input.debug === true);
     return { id: phaseId(leaf.id), type: "flow", def, defTrusted: true, output: "json", dependsOn: blockers.get(leaf.id)!.map(phaseId) };
   });
   // Integration runs once, after every leaf merged: the RPC/live-campaign tests spawn real pi

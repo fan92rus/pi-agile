@@ -37,7 +37,7 @@ test('generated leaf passes planner wiring without mutating the current task', (
   assert.ok(context.run.includes('plan-backlog'));
   assert.deepEqual(plan.tools, ['read', 'grep', 'find', 'ls', 'bash']);
   assert.equal(plan.session.id, '{args.plannerSessionId}');
-  assert.equal(plan.session.cleanup, 'keep');
+  assert.equal(plan.session.cleanup, 'run');
   assert.equal(plan.idempotent, false);
   assert.deepEqual(plan.expect.properties.action.enum, ['ready', 'needsLeadDecision']);
   assert.match(plan.task, /ROUND DIGEST/);

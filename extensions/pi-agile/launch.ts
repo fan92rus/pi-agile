@@ -39,6 +39,8 @@ export interface LaunchInput {
   bundleScript?: string;
   /** bd command line forwarded to leaf phases (e.g. "bd --db <path>" when the campaign repo has no .beads database). */
   bdBin?: string;
+  /** Keep reviewer/worker session transcripts for post-mortem analysis of this campaign. */
+  debug?: boolean;
 }
 
 /** Leaf in the engine's bdTasks shape (normalizeLeaf fields). */
@@ -252,15 +254,29 @@ export async function runLaunch(
     const problem = describeModelProblem(check, "reviewer");
     if (problem) throw new Error(problem);
   }
-  const { def, leafIds, notes } = await buildCampaignDef({
-    epic, repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel, concurrency: input.maxParallel,
-    ...(input.bdBin?.trim() ? { bdBin: input.bdBin.trim() } : {}),
-  }, { run: opts.run });
-  const host = await opts.getHost(cwd);
-  const live = (host.listRuns?.() ?? host.list?.() ?? []).find((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && path.resolve(run.cwd) === cwd);
-  if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${cwd}`);
-  const { runId, state } = await launchTaskflow(host, {
-    define: def, ownership: "detached", attachUi: input.attachUi === false ? undefined : opts.ui,
-  });
-  return { action: "start" as const, cwd, runId, ...launchProgress(state, leafIds), leafIds, notes };
+  const debug = input.debug === true;
+  const previousDebug = process.env.TASKFLOW_DEBUG;
+  // The detached host snapshots process.env when it spawns the runner. Setting the
+  // flag only around launch keeps diagnostics scoped to this campaign; normal runs
+  // still delete their sessions at terminal state.
+  if (debug) process.env.TASKFLOW_DEBUG = "1";
+  try {
+    const { def, leafIds, notes } = await buildCampaignDef({
+      epic, repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel, concurrency: input.maxParallel,
+      ...(input.bdBin?.trim() ? { bdBin: input.bdBin.trim() } : {}),
+      debug,
+    }, { run: opts.run });
+    const host = await opts.getHost(cwd);
+    const live = (host.listRuns?.() ?? host.list?.() ?? []).find((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && path.resolve(run.cwd) === cwd);
+    if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${cwd}`);
+    const { runId, state } = await launchTaskflow(host, {
+      define: def, ownership: "detached", attachUi: input.attachUi === false ? undefined : opts.ui,
+    });
+    return { action: "start" as const, cwd, runId, ...launchProgress(state, leafIds), leafIds, notes };
+  } finally {
+    if (debug) {
+      if (previousDebug === undefined) delete process.env.TASKFLOW_DEBUG;
+      else process.env.TASKFLOW_DEBUG = previousDebug;
+    }
+  }
 }

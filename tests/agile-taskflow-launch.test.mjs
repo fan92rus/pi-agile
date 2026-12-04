@@ -149,6 +149,39 @@ test("agile_taskflow launch respects the shared idle-wake reservation", async (t
   }
 });
 
+test("agile_run debug sets TASKFLOW_DEBUG only for the detached launch window", async () => {
+  const original = process.env.TASKFLOW_DEBUG;
+  try {
+    const fx = fixture();
+    const rows = {
+      EPIC: { id: "EPIC", status: "open" },
+      "TASK-1": { id: "TASK-1", status: "open", description: "Files: one.mjs\nAcceptance: passes" },
+    };
+    const run = async ([cmd, ...args]) => JSON.stringify(cmd === "show"
+      ? args.slice(0, -1).map((id) => rows[id])
+      : args[1] === "EPIC" ? [{ id: "TASK-1" }] : []);
+    let seen;
+    fx.host.launch = async () => {
+      seen = process.env.TASKFLOW_DEBUG;
+      return { runId: "run-1", state: { status: "running" } };
+    };
+    const opts = { cwd: process.cwd(), ui: "fake-ui", run, getHost: () => fx.host };
+    await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test", debug: true }, opts);
+    assert.equal(seen, "1", "host.launch must see the debug flag when the detached child is spawned");
+    assert.equal(process.env.TASKFLOW_DEBUG, original, "the flag must not leak past launch");
+
+    fx.host.launch = async () => {
+      seen = process.env.TASKFLOW_DEBUG;
+      return { runId: "run-1", state: { status: "running" } };
+    };
+    await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test" }, opts);
+    assert.equal(seen, original, "normal campaigns must not inherit retention");
+  } finally {
+    if (original === undefined) delete process.env.TASKFLOW_DEBUG;
+    else process.env.TASKFLOW_DEBUG = original;
+  }
+});
+
 test("campaign start sends the trusted inline definition directly to host.launch", async () => {
   const fx = fixture();
   const rows = {
