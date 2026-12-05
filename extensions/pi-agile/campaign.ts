@@ -152,9 +152,13 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
     // 'branch already exists' (pi-agile-9mm / pi-agile-vae, 2026-12-04). Hook failures never change
     // the run status, releaseWorkspace tolerates already-absent state, and when the success path
     // already released, the second release is a no-op.
-    (def as LeafDef & { hooks?: { onFail: { type: "command"; run: string[] }[] } }).hooks = {
+    // timeoutMs: 60000 (pi-agile-y0x.5): command hooks default to a 30 s kill (fork hooks.ts,
+    // DEFAULT_COMMAND_TIMEOUT_MS), and a Windows AV/file-lock stall can keep releaseWorkspace past
+    // that — exactly the pi-agile-9mm scenario — so the cleanup gets the validated cap (100–60000 ms).
+    (def as LeafDef & { hooks?: { onFail: { type: "command"; run: string[]; timeoutMs?: number }[] } }).hooks = {
       onFail: [{
         type: "command",
+        timeoutMs: 60000,
         run: [
           "node", phaseRunnerScript, "cleanup",
           `TF_MVP_REPO=${repo}`,

@@ -335,6 +335,12 @@ test('the campaign wires the fatal leaf path to the same cleanup entry as the su
     assert.equal(env.TF_MVP_TASK_ID, 'T-hook');
     assert.match(env.TF_MVP_RUN_ID, /^[a-f0-9]{32}$/, 'the hook carries this campaign run id');
     assert.equal(path.normalize(env.TF_MVP_MERGE_LOCK), path.normalize(path.join(repo, 'lock')));
+    // pi-agile-y0x.5: the fork kills a command hook at its 30 s default (DEFAULT_COMMAND_TIMEOUT_MS)
+    // unless the action carries timeoutMs. A Windows AV/file-lock stall can keep releaseWorkspace
+    // past 30 s - the exact pi-agile-9mm scenario - so the cleanup hook gets the 60 s validated cap.
+    // Removing `timeoutMs: 60000` from campaign.ts reddens the first assert.
+    assert.equal(hook.timeoutMs, 60000, 'the cleanup hook must raise the fork 30 s command-hook default to 60 s');
+    assert.ok(hook.timeoutMs <= 60000, 'no hook value may exceed the fork validated cap (100-60000 ms)');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
