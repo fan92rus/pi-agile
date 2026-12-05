@@ -842,7 +842,10 @@ function parseFilesHint(raw) {
   const tokens = [];
   const problems = [];
   const add = (value) => {
-    let token = value.trim().replace(/^[`"']|[`"']$/g, '').replace(/\.$/, '').trim();
+    let token = value.trim().replace(/^[`"']|[`"']$/g, '').trim();
+    // Strip sentence-ending dots, but keep a terminal parent component (.., tests/../..):
+    // the campaign's shared-state guard must see the escape instead of a harmless-looking '.'.
+    if (!/(?:^|\/)\.\.$/.test(token)) token = token.replace(/\.$/, '').trim();
     if (!token) return;
     // Brace expansion: prefix/{a,b}/suffix or prefix/{a,b}.ext; no nesting.
     const brace = /^([^{}]*)\{([^{}]+)\}([^{}]*)$/.exec(token);

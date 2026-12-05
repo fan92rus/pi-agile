@@ -97,6 +97,95 @@ test('reviewer phases stay text-bound so fenced JSON reaches the shared parser',
   }
 });
 
+test('shared-state leaves are refused above maxParallel 1 and accepted serially', async () => {
+  const repo = path.join(os.tmpdir(), 'campaign-builder-fixture-repo');
+  // A rooted path into the BASE checkout is shared even when it resolves inside the repo:
+  // the leaf worktree is elsewhere (review finding on mx a456h4 cleanup).
+  const rootedBase = `/${path.relative(path.parse(repo).root, repo).replaceAll('\\', '/')}/tests/campaign-builder.test.mjs`;
+  const cases = [
+    ['T-vendor', 'Files: vendor/taskflow-core-1.0.0.tgz\nAcceptance: repack the tarball'],
+    ['T-deps', 'Files: node_modules/pi-taskflow/dist/detached-view.js\nAcceptance: rebuild dist'],
+    ['T-lock', 'Files: package-lock.json\nAcceptance: pin the lock'],
+    ['T-fork', 'Files: ../taskflow/packages/taskflow-core/src/hooks.ts\nAcceptance: patch the fork'],
+    ['T-root', `Files: ${rootedBase}\nAcceptance: patch the base checkout`],
+    ['T-dot-vendor', 'Files: ./vendor/taskflow-core-1.0.0.tgz\nAcceptance: repack through a dot alias'],
+    ['T-dot-deps', 'Files: ./node_modules/pi-taskflow/dist/detached-view.js\nAcceptance: rebuild through a dot alias'],
+    ['T-dot-lock', 'Files: ./package-lock.json\nAcceptance: pin through a dot alias'],
+    ['T-parent-vendor', 'Files: tests/../vendor/leaf.tgz\nAcceptance: repack through a parent alias'],
+    ['T-parent-deps', 'Files: tests/../node_modules/pi-taskflow/package.json\nAcceptance: rebuild through a parent alias'],
+    ['T-parent-lock', 'Files: tests/../package-lock.json\nAcceptance: pin through a parent alias'],
+    ['T-trailing-dot-lock', 'Files: package-lock.json..\nAcceptance: pin through a Windows trailing-dot alias'],
+    ['T-junction-parent', 'Files: node_modules/../only-base.txt\nAcceptance: traverse the shared junction'],
+    ['T-parent-bare', 'Files: ..\nAcceptance: escape the worktree root'],
+    ['T-parent-chain', 'Files: tests/../..\nAcceptance: escape the worktree root through tests'],
+  ];
+  for (const [id, description] of cases) {
+    const fx = fixture([row(id, { description })]);
+    await assert.rejects(fx.build({ tasks: [id], concurrency: 2 }), (error) => {
+      assert.match(error.message, /shared-state scope/);
+      assert.ok(error.message.includes(id), `${id} must be named in the diagnostic`);
+      const hint = description.slice('Files: '.length).split('\n')[0];
+      // The Files parser itself strips one trailing dot, so the diagnostic names the parsed form.
+      assert.ok(error.message.includes(hint) || error.message.includes(hint.replace(/\.+$/, "")),
+        'the offending scope must be named, not just the leaf');
+      assert.match(error.message, /maxParallel 1/);
+      return true;
+    });
+  }
+  // A relative escape into the base checkout is shared when the worktree root sits beside it.
+  const escapeHint = `../${path.basename(repo)}/tests/campaign-builder.test.mjs`;
+  const escape = fixture([row('T-escape', { description: `Files: ${escapeHint}\nAcceptance: patch the base checkout` })]);
+  await assert.rejects(escape.build({ tasks: ['T-escape'], worktreeRoot: path.dirname(repo), concurrency: 2 }), (error) => {
+    assert.match(error.message, /T-escape.*shared-state scope/);
+    assert.ok(error.message.includes(escapeHint));
+    return true;
+  });
+  // A mixed wave must be rejected under the same rule, not only two shared-state leaves.
+  const mixed = fixture([row('T-vendor', { description: cases[0][1] }), row('T-plain')]);
+  await assert.rejects(mixed.build({ tasks: ['T-plain', 'T-vendor'], concurrency: 2 }), /T-vendor.*shared-state scope/);
+  const serial = fixture([row('T-vendor', { description: cases[0][1] }), row('T-plain')]);
+  const { def, leafIds } = await serial.build({ tasks: ['T-vendor', 'T-plain'], concurrency: 1 });
+  assert.equal(def.concurrency, 1);
+  assert.deepEqual(leafIds, ['T-vendor', 'T-plain']);
+});
+
+test('a junction alias in a reused worktree is refused above maxParallel 1', { skip: process.platform !== 'win32' }, async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'xa06-build-alias-'));
+  const repo = path.join(dir, 'base');
+  const worktreeRoot = path.join(dir, 'wts');
+  const worktree = path.join(worktreeRoot, 'T-alias');
+  const alias = path.join(worktree, 'deps-alias');
+  const newWorktree = path.join(worktreeRoot, 'T-new');
+  const newAlias = path.join(newWorktree, 'deps-alias');
+  try {
+    await fs.mkdir(path.join(repo, 'node_modules'), { recursive: true });
+    await fs.writeFile(path.join(repo, 'node_modules', 'shared.txt'), 'base only');
+    await fs.mkdir(worktree, { recursive: true });
+    await fs.symlink(path.join(repo, 'node_modules'), alias, 'junction');
+    await fs.mkdir(newWorktree, { recursive: true });
+    await fs.symlink(path.join(repo, 'node_modules'), newAlias, 'junction');
+    const rows = () => [
+      row('T-alias', { description: 'Files: deps-alias/shared.txt\nAcceptance: traverse the shared junction' }),
+      row('T-new', { description: 'Files: deps-alias/new.txt\nAcceptance: create a file through the shared junction' }),
+      row('T-normal'),
+    ];
+    const parallel = fixture(rows(), {}, repo);
+    await assert.rejects(
+      parallel.build({ tasks: ['T-alias', 'T-normal'], worktreeRoot, concurrency: 2 }),
+      /T-alias.*shared-state scope.*deps-alias\/shared\.txt/);
+    await assert.rejects(
+      parallel.build({ tasks: ['T-new', 'T-normal'], worktreeRoot, concurrency: 2 }),
+      /T-new.*shared-state scope.*deps-alias\/new\.txt/);
+    const serial = fixture(rows(), {}, repo);
+    const { leafIds } = await serial.build({ tasks: ['T-new', 'T-normal'], worktreeRoot, concurrency: 1 });
+    assert.deepEqual(leafIds, ['T-new', 'T-normal']);
+  } finally {
+    try { await fs.unlink(alias); } catch { /* already gone */ }
+    try { await fs.unlink(newAlias); } catch { /* already gone */ }
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('explicit task ids are deduplicated and parents are not scheduled', async () => {
   const fx = fixture([row('T-a'), row('T-b'), row('T-parent')], { 'T-parent': ['T-b'] });
   const { leafIds } = await fx.build({ tasks: ['T-b', 'T-parent', 'T-b', 'T-a'] });

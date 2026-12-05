@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,6 +53,62 @@ function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 12);
 }
 
+/**
+ * pi-agile-xa0.6: a leaf whose file scope reaches outside its own worktree mutates state shared
+ * by every concurrent leaf (the Taskflow fork checkout, vendor/, node_modules/, package-lock.json).
+ * Two such leaves — or one of them beside an ordinary leaf — must never be scheduled in parallel:
+ * run mx9xvdm9-2b6f45 lost 7c6.8's merge gate when y0x.5 rebuilt the fork and repacked vendor.
+ * Return the offending scope entry, or null when the leaf is self-contained.
+ */
+export function sharedStateScope(leaf: { filesHint: string }, repo: string, worktree = repo): string | null {
+  const base = path.resolve(worktree);
+  for (const raw of leaf.filesHint.split(",").map((entry) => entry.trim()).filter(Boolean)) {
+    // Any rooted path is a path into a shared checkout (possibly the base repo itself), never
+    // into the per-leaf worktree. The original raw hint is kept for the diagnostic.
+    if (path.isAbsolute(raw)) return raw;
+    // Resolve BEFORE classifying: tests/../vendor/x.tgz is the shared root asset, while
+    // vendor/../tests/fixtures/x.txt is an ordinary worktree-local fixture.
+    const rel = slash(path.relative(base, path.resolve(base, raw)));
+    const rawSegments = rel.toLowerCase().split("/").filter(Boolean);
+    // A parent escape is shared before any filename normalisation (`..` must not be stripped).
+    if (rawSegments[0] === "..") return raw;
+    // node_modules is a junction into the BASE dependency tree, so any traversal through it —
+    // even node_modules/../only-base.txt — reaches shared state before path.resolve collapses it.
+    // Check the lexical hint, because path.resolve erases that traversal.
+    const lexical = slash(raw).replace(/^(?:\.\/)+/, "").toLowerCase().split("/").filter(Boolean)
+      .map((part) => part.replace(/\.+$/, ""));
+    if (lexical.includes("node_modules")) return raw;
+    // Windows ignores trailing dots in path components (fsutil confirms package-lock.json. is the
+    // same file), so normalise the remaining names before comparing; the raw hint stays in the diagnostic.
+    const segments = rawSegments.map((part) => part.replace(/\.+$/, ""));
+    if (segments[0] === "vendor" || (segments.length === 1 && segments[0] === "package-lock.json")) {
+      return raw;
+    }
+    // A reused worktree can carry a junction whose arbitrary name resolves into the shared base
+    // tree. When the path exists, realpath is the only way to see through that alias.
+    const candidate = path.resolve(base, raw);
+    let realBase: string | null = null;
+    try { realBase = fs.realpathSync(base); } catch { /* a new worktree does not exist yet */ }
+    if (realBase) {
+      // A leaf may name a file that does not exist yet. Walk to the nearest existing ancestor so
+      // a junction is still seen before the path escapes through it.
+      let probe = candidate;
+      while (true) {
+        try {
+          const realRel = path.relative(realBase, fs.realpathSync(probe));
+          if (realRel === ".." || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) return raw;
+          break;
+        } catch {
+          const parent = path.dirname(probe);
+          if (parent === probe) break;
+          probe = parent;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 /** Read bd and packaged templates, but do not generate flow files or materialize runtime artifacts. */
 export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { run?: BdRunner } = {}) {
   const epic = input.epic?.trim();
@@ -69,6 +126,8 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
   }
 
   const repo = slash(path.resolve(input.repo));
+  const repoKey = hash(repo);
+  const root = path.resolve(input.worktreeRoot ?? path.join(tmpdir(), `pi-agile-worktrees-${repoKey}`));
   const ids = [...new Set((input.tasks ?? []).map((id) => id.trim()).filter(Boolean))];
   for (const id of epic ? [epic] : ids) {
     if (!safeId.test(id)) throw new Error(`unsafe bd id: ${id}`);
@@ -111,6 +170,14 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
   if (!leaves.size) throw new Error(`${epic ? `epic ${epic}` : "task selection"} has no eligible open bd leaves`);
   if (nonLeaves?.length) notes.push(`epic ${epic}: children with their own children are NOT campaign leaves: ${nonLeaves.join(", ")}`);
 
+  if (concurrency > 1) {
+    for (const leaf of leaves.values()) {
+      const scope = sharedStateScope(leaf, repo, path.join(root, leaf.id));
+      if (scope) throw new Error(
+        `leaf ${leaf.id}: shared-state scope ${scope} cannot run with maxParallel ${concurrency}; use maxParallel 1 for this wave`);
+    }
+  }
+
   const blockers = new Map<string, string[]>();
   for (const leaf of leaves.values()) {
     const deps = [];
@@ -123,11 +190,9 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
   const ordered = orderLeaves(leaves, blockers);
   const leafIds = ordered.map((leaf) => leaf.id);
   const name = `agile-campaign-${epic ?? hash(leafIds.join(","))}`;
-  const repoKey = hash(repo);
   // Tail diagnostics are keyed by campaign launch, so a later rerun cannot erase or
   // inherit an earlier run's failure artifact for the same bd id.
   const tailRunId = randomUUID().replaceAll("-", "");
-  const root = path.resolve(input.worktreeRoot ?? path.join(tmpdir(), `pi-agile-worktrees-${repoKey}`));
   const mergeLock = slash(path.resolve(input.mergeLock ?? path.join(tmpdir(), `tf-leaf-mvp-merge-${repoKey}.lock`)));
   const templates = await loadTemplates();
   const phaseId = (id: string) => `leaf-${id}`;

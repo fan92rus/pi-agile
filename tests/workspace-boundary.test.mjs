@@ -25,7 +25,7 @@ import {
   WORKTREE_ADD_ATTEMPTS,
   WORKTREE_ADD_BACKOFF_MS,
 } from '../docs/plans/taskflow-pilot/mvp/scripts/preflight.mjs';
-import { buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
+import { buildCampaignDef, sharedStateScope } from '../extensions/pi-agile/campaign.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scriptsDir = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts');
@@ -301,6 +301,55 @@ test('releaseWorkspace removes a locked worktree and deletes the branch', () => 
     assert.equal(fs.existsSync(worktree), false, 'a locked worktree is unlocked and removed');
     assert.notEqual(git(['rev-parse', '--verify', 'refs/heads/tf-campaign/locked']).status, 0);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('shared-state scope detection names fork vendor lock paths and leaves ordinary scopes alone', () => {
+  const repo = path.resolve(os.tmpdir(), 'xa06-scope-repo');
+  const fork = path.resolve(path.dirname(repo), 'taskflow', 'packages', 'taskflow-core', 'src', 'hooks.ts');
+  assert.equal(sharedStateScope({ filesHint: 'docs/plans/taskflow-pilot/mvp/flow.json,tests/' }, repo), null);
+  assert.equal(sharedStateScope({ filesHint: 'scripts/vendor-taskflow.mjs' }, repo), null,
+    'a script whose name mentions vendor is not the vendor tree');
+  assert.equal(sharedStateScope({ filesHint: 'tests/fixtures/vendor/input.txt,tests/fixtures/package-lock.json' }, repo), null,
+    'worktree-local fixtures are ordinary scopes, not root assets');
+  assert.equal(sharedStateScope({ filesHint: './tests/fixtures/vendor/input.txt,./scripts/vendor-taskflow.mjs' }, repo), null,
+    'a ./ alias on an ordinary scope stays ordinary');
+  assert.equal(sharedStateScope({ filesHint: './vendor/taskflow-core-1.0.0.tgz' }, repo), './vendor/taskflow-core-1.0.0.tgz');
+  assert.equal(sharedStateScope({ filesHint: './package-lock.json' }, repo), './package-lock.json');
+  assert.equal(sharedStateScope({ filesHint: 'tests/../vendor/leaf.tgz' }, repo), 'tests/../vendor/leaf.tgz');
+  assert.equal(sharedStateScope({ filesHint: 'vendor/../tests/fixtures/vendor/input.txt' }, repo), null,
+    'normalisation must not turn a local fixture into a root vendor asset');
+  assert.equal(sharedStateScope({ filesHint: 'package-lock.json..' }, repo), 'package-lock.json..',
+    'Windows trailing-dot aliases name the same shared lock file');
+  assert.equal(sharedStateScope({ filesHint: 'node_modules/../only-base.txt' }, repo), 'node_modules/../only-base.txt',
+    'a junction traversal is shared even though path.resolve collapses it');
+  assert.equal(sharedStateScope({ filesHint: '..' }, repo), '..');
+  assert.equal(sharedStateScope({ filesHint: 'tests/../..' }, repo), 'tests/../..');
+  assert.equal(sharedStateScope({ filesHint: 'vendor/taskflow-core-1.0.0.tgz' }, repo), 'vendor/taskflow-core-1.0.0.tgz');
+  assert.equal(sharedStateScope({ filesHint: 'node_modules/pi-taskflow/dist/detached-view.js' }, repo),
+    'node_modules/pi-taskflow/dist/detached-view.js');
+  assert.equal(sharedStateScope({ filesHint: 'package-lock.json' }, repo), 'package-lock.json');
+  assert.equal(sharedStateScope({ filesHint: fork }, repo), fork);
+  assert.equal(sharedStateScope({ filesHint: path.resolve(repo, 'tests/campaign-builder.test.mjs') }, repo),
+    path.resolve(repo, 'tests/campaign-builder.test.mjs'), 'a rooted base-checkout path is shared too');
+});
+
+test('a reused worktree junction alias into the base tree is shared state', { skip: process.platform !== 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xa06-junction-'));
+  const base = path.join(dir, 'base');
+  const worktree = path.join(dir, 'worktree');
+  const alias = path.join(worktree, 'deps-alias');
+  try {
+    fs.mkdirSync(path.join(base, 'node_modules'), { recursive: true });
+    fs.writeFileSync(path.join(base, 'node_modules', 'shared.txt'), 'base only');
+    fs.mkdirSync(worktree, { recursive: true });
+    fs.symlinkSync(path.join(base, 'node_modules'), alias, 'junction');
+    assert.equal(sharedStateScope({ filesHint: 'deps-alias/shared.txt' }, base, worktree), 'deps-alias/shared.txt');
+    assert.equal(sharedStateScope({ filesHint: 'deps-alias/new.txt' }, base, worktree), 'deps-alias/new.txt',
+      'the nearest existing ancestor still resolves through the junction');
+  } finally {
+    if (fs.existsSync(alias)) fs.unlinkSync(alias);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
