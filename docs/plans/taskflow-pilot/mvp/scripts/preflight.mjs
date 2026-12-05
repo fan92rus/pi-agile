@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { codeFields } from './inline-leaf.mjs';
@@ -14,6 +15,107 @@ export function checkFilesHint(filesValue, hintValue) {
   const added = bdFiles.filter((file) => !inHint(file));
   const removed = hints.filter((hint) => !bdFiles.some((file) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`)));
   return { added, removed, skipped: false };
+}
+
+// === DEPENDENCY INTEGRITY (pi-agile-1vm.2) ===
+// After the pi-agile-y0x campaign `npm ls` reported five unmet dependencies (pi-taskflow,
+// taskflow-core, taskflow-mcp-core, fast-check, @stryker-mutator/core) and the first independent
+// test run failed 480 of 524 with ERR_MODULE_NOT_FOUND. A leaf worktree owns no dependencies: it
+// links the base repository's node_modules (see main() below), so a base tree that lost packages -
+// an interrupted install, a cleanup that followed a directory link, a stale vendor tarball -
+// becomes hundreds of anonymous import failures inside the gate, with no package name and no
+// remedy. The check below runs BEFORE gates, resolves every declared dependency from the
+// WORKTREE (the tree the suite really runs in), and reports the missing packages plus `npm install`
+// as the remedy instead of a stack trace. Root cause of the y0x gap is unconfirmed, so this is
+// detection only: it never installs, prunes or rewrites anything.
+
+/** Every package the suite needs: what package.json declares as a real dependency. Optional peers never gate a campaign. */
+export function requiredDependencies(manifest) {
+  const names = new Set();
+  for (const group of [manifest?.dependencies, manifest?.devDependencies]) {
+    for (const name of Object.keys(group ?? {})) {
+      const trimmed = String(name).trim();
+      if (trimmed) names.add(trimmed);
+    }
+  }
+  return [...names].sort();
+}
+
+/** The manifest gates run against: the worktree first (that is where the suite runs), then the base repo. */
+export function readDependencyManifest({ worktree, repo }) {
+  for (const root of [worktree, repo]) {
+    if (!root) continue;
+    const file = path.join(root, 'package.json');
+    if (!fs.existsSync(file)) continue;
+    try { return { manifest: JSON.parse(fs.readFileSync(file, 'utf8')), file }; }
+    catch (error) { throw new Error(`could not read the dependency manifest at ${file}: ${error.message}`); }
+  }
+  return null;
+}
+
+/**
+ * Resolve one package's entry point FROM THE WORKTREE. Node's resolver first - that is exactly what
+ * a require in the leaf does. An ESM-only package (pi-taskflow declares "exports" with no require
+ * condition) is not CJS-resolvable even when it is installed, so fall back to the installed
+ * manifest: "the package is in the tree" is all the gate's ESM imports need.
+ */
+export function resolveDependencyEntry(name, { worktree, requireFrom = createRequire }) {
+  try {
+    return { name, resolved: requireFrom(path.join(worktree, 'preflight.mjs')).resolve(name) };
+  } catch (error) {
+    const manifest = path.join(worktree, 'node_modules', ...String(name).split('/'), 'package.json');
+    if (fs.existsSync(manifest)) return { name, resolved: manifest };
+    return { name, missing: true, reason: `not installed in the worktree dependency tree (${error?.code || 'unresolvable'})` };
+  }
+}
+
+/** The operator-facing failure: every missing package by name, then the one command that fixes it. */
+export function dependencyFailure({ missing, required, worktree, repo }) {
+  return [
+    `PREFLIGHT: the worktree dependency tree is incomplete - ${missing.length} of ${required.length} declared packages do not resolve from ${worktree}`,
+    ...missing.map((entry) => `  - ${entry.name}: ${entry.reason}`),
+    `remedy: run \`npm install\` in ${repo || 'the base repository'}, then relaunch the campaign`,
+  ].join('\n');
+}
+
+/**
+ * status: 'skipped' (no manifest, or nothing declared), 'ok', or 'failed' with the message above.
+ * A fixture repository without a package.json keeps working: there is nothing to resolve.
+ */
+export function checkDependencyTree({ repo, worktree, requireFrom, log = () => {} }) {
+  const read = readDependencyManifest({ worktree, repo });
+  if (!read) return { status: 'skipped', required: [], missing: [], message: `PREFLIGHT: no package.json in ${worktree || repo}; the dependency check is skipped` };
+  const required = requiredDependencies(read.manifest);
+  if (!required.length) return { status: 'skipped', required: [], missing: [], message: `PREFLIGHT: ${read.file} declares no dependencies; the dependency check is skipped` };
+  const missing = required.map((name) => resolveDependencyEntry(name, { worktree, requireFrom })).filter((entry) => entry.missing);
+  if (missing.length) return { status: 'failed', required, missing, message: dependencyFailure({ missing, required, worktree, repo }) };
+  log(`PREFLIGHT: all ${required.length} declared dependencies resolve from the worktree (${read.file})`);
+  return { status: 'ok', required, missing: [], message: '' };
+}
+
+/** Top-level entries of a dependency tree, or null when there is no tree. One readdir, no stat. */
+export function dependencyTreeEntries(dir) {
+  const target = path.join(dir, 'node_modules');
+  try { return fs.readdirSync(target).sort(); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new Error(`could not read ${target}: ${error.message}`);
+  }
+}
+
+/**
+ * A phase that runs git or npm commands around a leaf workspace must not touch the base tree the
+ * workspace links into. Any top-level entry that disappears is that phase's damage, and it is
+ * reported by name here instead of leaving the next suite run to print anonymous
+ * ERR_MODULE_NOT_FOUND lines. Additions (a concurrent install) are not damage; content rewrites
+ * inside a package are out of scope - no phase writes into node_modules by design.
+ */
+export function assertDependencyTreeIntact({ dir, before, phase }) {
+  const after = dependencyTreeEntries(dir) ?? [];
+  const lost = (before ?? []).filter((entry) => !after.includes(entry));
+  if (!lost.length) return;
+  const shown = lost.slice(0, 5).join(', ') + (lost.length > 5 ? ', ...' : '');
+  throw new Error(`${phase} deleted ${lost.length} of ${before.length} entries from ${path.join(dir, 'node_modules')}: ${shown}; the worktree links here instead of copying, restore them with \`npm install\` in ${dir}`);
 }
 
 // === WORKSPACE BOUNDARY (pi-agile-y0x.1) ===
@@ -132,8 +234,7 @@ function removeWorktreeWorkspace({ repo, worktree, git, log, locked = false }) {
       throw new Error(`could not unlock the worktree at ${worktree}: ${(unlocked.stderr || '').trim() || `exit ${unlocked.status}`}`);
     }
   }
-  const baseDeps = path.join(repo, 'node_modules');
-  const baseDepsBefore = fs.existsSync(baseDeps) ? fs.readdirSync(baseDeps).length : 0;
+  const baseDepsBefore = dependencyTreeEntries(repo);
   const removed = git(repo, ['worktree', 'remove', '--force', worktree]);
   if (removed.error) throw new Error(`git worktree remove failed for ${worktree}: ${removed.error.message}`);
   if (removed.status !== 0) {
@@ -148,10 +249,10 @@ function removeWorktreeWorkspace({ repo, worktree, git, log, locked = false }) {
     }
   }
   if (fs.existsSync(worktree)) throw new Error(`the worktree at ${worktree} still exists after removal`);
-  const baseDepsAfter = fs.existsSync(baseDeps) ? fs.readdirSync(baseDeps).length : 0;
-  if (baseDepsBefore > 0 && baseDepsAfter === 0) {
-    throw new Error('worktree removal emptied the base repo node_modules: dependencies were linked, not copied');
-  }
+  // The old check only noticed a tree that went to ZERO entries; a partial wipe (the Windows
+  // recursive delete stops halfway, a cleanup killed mid-walk) passed it and surfaced later as
+  // missing packages inside the gate. Any lost top-level entry is now named.
+  assertDependencyTreeIntact({ dir: repo, before: baseDepsBefore, phase: 'worktree removal' });
 }
 
 // Reuse path of acquisition: a healthy worktree already sitting at the target path on the
@@ -401,6 +502,13 @@ try {
       console.log('PREFLIGHT: linked node_modules from the base repo (a worktree has no dependencies of its own)');
     }
   }
+  // The linked tree belongs to the BASE repository, so a package missing there is missing here too:
+  // resolve every declared entry point from the worktree BEFORE gates and name what is gone.
+  // The workspace is kept on this failure - nothing about the worktree is wrong, and the operator
+  // may want to inspect it; the next run reuses it through the reuse path.
+  const tree = checkDependencyTree({ repo, worktree, log: (message) => console.log(message) });
+  if (tree.status === 'failed') fail(tree.message);
+  else if (tree.status === 'skipped') console.log(tree.message);
   const metadata = path.join(worktree, '.taskflow-mvp');
   fs.mkdirSync(metadata, { recursive: true });
   fs.writeFileSync(path.join(metadata, 'base-sha.txt'), `${sha.stdout.trim()}\n`, 'utf8');

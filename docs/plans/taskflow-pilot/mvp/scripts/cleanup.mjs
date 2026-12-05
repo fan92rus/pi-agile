@@ -5,7 +5,7 @@ import process from 'node:process';
 // cleanup keeps the result-artifact bookkeeping and delegates the workspace release, so the
 // success path and the campaign's fatal-path onFail hook (extensions/pi-agile/campaign.ts) run
 // the exact same release code.
-import { releaseWorkspace } from './preflight.mjs';
+import { releaseWorkspace, dependencyTreeEntries, assertDependencyTreeIntact } from './preflight.mjs';
 
 const fail = (message) => { console.error(`CLEANUP FAIL: ${message}`); process.exit(1); };
 
@@ -53,7 +53,12 @@ try {
   // node_modules on Windows), remove the worktree (unlocking a locked one first), prune and
   // delete the branch, tolerating already-absent worktree/branch. The fatal-path hook runs
   // this same code after a failed leaf, where an earlier step may have removed things already.
+  // Cleanup owns the guarantee that a leaf release never costs the base repository its
+  // dependencies: the tree is fingerprinted here and re-checked after the release, so any entry a
+  // release path still deletes is named instead of showing up later as missing packages in a gate.
+  const baseDependencies = dependencyTreeEntries(repo);
   releaseWorkspace({ repo, worktree, branch });
+  assertDependencyTreeIntact({ dir: repo, before: baseDependencies, phase: 'cleanup' });
   console.log('CLEANUP OK');
 } catch (e) {
   fail(e.message);

@@ -9,6 +9,9 @@ import { classifyChanges, describeChangeSetProblem } from './lib/change-set.mjs'
 import { parseCommand } from './lib/test-command.mjs';
 import { suiteEnv } from './lib/suite-env.mjs';
 import { relativeImportSpecifiers } from './lib/import-specifiers.mjs';
+// The workspace boundary owns the dependency-tree rules (pi-agile-1vm.2): the worktree's
+// node_modules is a link into the base repository, so the merge window must leave that tree alone.
+import { assertDependencyTreeIntact, dependencyTreeEntries } from './preflight.mjs';
 
 function run(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
@@ -53,6 +56,11 @@ try {
   if (!repo || !worktree || !branch) throw new Error('TF_MVP_REPO, TF_MVP_WORKTREE_CWD, and TF_MVP_BRANCH are required');
   const baseSha = readFileSync(join(worktree, '.taskflow-mvp', 'base-sha.txt'), 'utf8').trim();
   if (!baseSha) throw new Error('saved base SHA is empty');
+  // Fingerprint the base dependency tree before anything runs: the merge window executes the suite
+  // through the worktree's link and merges in the base repo, and neither may cost the base
+  // repository its dependencies (pi-agile-1vm.2: five unmet packages turned 480 of 524 tests into
+  // anonymous ERR_MODULE_NOT_FOUND lines).
+  const baseDependencies = dependencyTreeEntries(repo);
   const trackedRaw = run(['diff', '--name-only', baseSha, '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
   // bd re-exports .beads/issues.jsonl on every invocation, including the plan phase's reads. That
   // is pipeline side effect, not leaf work: restore it so it never blocks a commit or a rebase
@@ -233,6 +241,9 @@ try {
       }, null, 2)}\n`, 'utf8');
     } catch { /* diagnostics must never mask the merge result */ }
   }
+  // Nothing in the merge path writes into node_modules; anything missing now was lost by it, and
+  // the operator gets the phase and the entry names instead of a broken suite on the next leaf.
+  assertDependencyTreeIntact({ dir: repo, before: baseDependencies, phase: 'merge' });
   const operatorStashRetained = Boolean(popError && operatorStash);
   mkdirSync(join(worktree, '.taskflow-mvp'), { recursive: true });
   writeFileSync(join(worktree, '.taskflow-mvp', 'merge-commit.txt'), `${sha}\n`, 'utf8');
