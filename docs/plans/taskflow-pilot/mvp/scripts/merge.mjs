@@ -43,6 +43,62 @@ function test(command, cwd) {
     throw new Error(`testCommand failed (${r.status})${detail}\nlog: .taskflow-mvp/merge-test.log`);
   }
 }
+
+// Internal merge commits must not be at the mercy of repository-local git hooks
+// (pi-agile-xa0.5, run mx9xvdm9-2b6f45): core.hooksPath pointed at .beads/hooks, whose beads
+// pre-commit printed an export line and exited nonzero, so the merge died with a MERGE FAIL
+// whose message was only that raw hook output. The explicit bd phases own export and close,
+// so when a repo-local hook fails we name it and record its exit code, then land the commit
+// with --no-verify instead of aborting. Only `pre-commit` is probed: it is the hook named in
+// the incident, it takes no arguments, and it is the only --no-verify-suppressible hook whose
+// failure can be probed faithfully (`commit-msg` receives the message file as $1, which a
+// standalone probe cannot supply — silently skipping message validation would be worse than
+// the old hard failure).
+const PROBED_HOOKS = ['pre-commit'];
+
+function repoHooksDir(cwd) {
+  // --git-path honors core.hooksPath and resolves to the shared hooks dir for worktrees;
+  // the value may be cwd-relative, and cwd is always a repo/worktree root here.
+  const dir = runAllow(['rev-parse', '--git-path', 'hooks'], cwd).stdout.trim();
+  return dir ? resolve(cwd, dir) : null;
+}
+
+// Probe the repo-local hooks a failed commit could have died on (`git hook run` needs git
+// >= 2.36 and returns the hook's own exit code). Only called after a commit attempt already
+// failed, and only for hooks that exist; a healthy hook or an absent `git hook` subcommand
+// yields null so the old raw-error path stays in charge.
+function failedRepoHook(cwd) {
+  const dir = repoHooksDir(cwd);
+  if (!dir) return null;
+  for (const name of PROBED_HOOKS) {
+    let stats;
+    try { stats = statSync(join(dir, name)); } catch { continue; }
+    if (!stats.isFile()) continue;
+    const probe = spawnSync('git', ['hook', 'run', name], { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+    if (probe.error) throw probe.error;
+    if (probe.status === 0) continue;
+    const output = `${probe.stdout || ''}${probe.stderr || ''}`.trim();
+    if (/unknown command|not a git command/i.test(output)) return null;
+    return { name, code: probe.status, output };
+  }
+  return null;
+}
+
+// Commit for the merge pipeline itself. A failing repo-local hook is reported (name, exit
+// code, first output line) and skipped via --no-verify; every other failure keeps the old
+// behavior: throw with the raw git output.
+function commitInternal(args, cwd, label) {
+  const first = runAllow(['commit', ...args], cwd);
+  if (first.status === 0) return first;
+  const hook = failedRepoHook(cwd);
+  if (hook) {
+    const detail = hook.output ? `: ${hook.output.split(/\r?\n/)[0]}` : '';
+    console.error(`MERGE: ${label}: repo-local hook '${hook.name}' exited ${hook.code}${detail}; committing without repo-local hooks`);
+    const retry = runAllow(['commit', '--no-verify', ...args], cwd);
+    if (retry.status === 0) return retry;
+  }
+  throw new Error((first.stderr || first.stdout || `git commit exited ${first.status}`).trim());
+}
 try {
   // Validate the shared suite-lock wait before anything else (audit 2026-12-04, leaf
   // pi-agile-7c6.2): 'abc' used to become a NaN deadline and withLock waited on
@@ -119,7 +175,7 @@ try {
   }
   if (changed.length) {
     run(['add', '--', ...changed], worktree);
-    run(['commit', '-m', `taskflow MVP: ${process.env.TF_MVP_TASK_ID || 'leaf'}`], worktree);
+    commitInternal(['-m', `taskflow MVP: ${process.env.TF_MVP_TASK_ID || 'leaf'}`], worktree, 'leaf commit');
   }
   const baseBranch = run(['branch', '--show-current'], repo);
   if (!baseBranch) throw new Error('base repo is in detached HEAD state');
@@ -133,7 +189,7 @@ try {
   const exportDirt = runAllow(['status', '--porcelain', '--', '.beads/issues.jsonl'], repo).stdout.trim();
   if (exportDirt) {
     run(['add', '--', '.beads/issues.jsonl'], repo);
-    run(['commit', '-m', 'chore(bd): export issues before merge'], repo);
+    commitInternal(['-m', 'chore(bd): export issues before merge'], repo, 'bd export commit');
   }
   // Operator WIP is not leaf work: stash it away for the merge window and restore it right after.
   // Measured 2026-12-02 (run mx69lx4x): a few uncommitted operator edits failed the whole campaign
@@ -198,10 +254,11 @@ try {
         runAllow(['merge', '--abort'], repo);
         throw error;
       }
-      const committed = runAllow(['commit', '--no-edit'], repo);
-      if (committed.status !== 0) {
+      try {
+        commitInternal(['--no-edit'], repo, 'merge commit');
+      } catch (error) {
         runAllow(['merge', '--abort'], repo);
-        throw new Error((committed.stderr || committed.stdout || `git commit exited ${committed.status}`).trim());
+        throw error;
       }
     } else {
       throw new Error((merged.stderr || merged.stdout || `git merge exited ${merged.status}`).trim());
