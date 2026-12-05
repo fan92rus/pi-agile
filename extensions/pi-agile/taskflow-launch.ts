@@ -6,12 +6,30 @@ import { ensurePiEntryForDetached } from "./pi-entry.ts";
 
 type HostControls = ReturnType<typeof createTaskflowHost>;
 export type TaskflowUi = Parameters<HostControls["attach"]>[1];
+
+/** Env channel for orchestratorTarget: a fresh headless launcher can point campaign children at an
+ *  existing live supervisor session without tool arguments (pi-agile-1vm.1 acceptance 2). */
+export const ORCHESTRATOR_TARGET_ENV = "PI_AGILE_ORCHESTRATOR_TARGET";
+/** The variable the Taskflow runner reads from its own env - a snapshot of the launcher's env taken at
+ *  spawn - when it stamps PI_SUBAGENT_ORCHESTRATOR_TARGET into every child. */
+const INTERCOM_SESSION_ID_ENV = "PI_INTERCOM_SESSION_ID";
+
 interface LaunchRequest {
   flow?: string;
   define?: unknown;
   args?: Record<string, unknown>;
   ownership?: "session" | "detached";
   attachUi?: TaskflowUi;
+}
+
+/** Validates and normalizes an explicit supervisor target; undefined/empty means "keep the launcher's own session". */
+export function resolveOrchestratorTarget(value: unknown): string | undefined {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return undefined;
+  if (!/^\S+$/.test(text)) {
+    throw new Error(`orchestratorTarget must be a single session id without whitespace (got ${JSON.stringify(String(value))})`);
+  }
+  return text;
 }
 
 // Older pi-taskflow builds have the controls but not the public launch method.
@@ -47,10 +65,15 @@ export function getTaskflowHost(pi: ExtensionAPI, cwd: string, wake?: { isIdle: 
   return host;
 }
 
-export async function launchTaskflow(host: TaskflowHost, request: LaunchRequest) {
+export async function launchTaskflow(
+  host: TaskflowHost,
+  request: LaunchRequest,
+  opts: { orchestratorTarget?: unknown } = {},
+) {
   if (typeof host.launch !== "function") {
     throw new Error("Installed pi-taskflow does not expose launch(); sync the Taskflow fork build");
   }
+  const target = resolveOrchestratorTarget(opts.orchestratorTarget ?? process.env[ORCHESTRATOR_TARGET_ENV]);
   // A detached run cannot infer the Pi CLI from its own argv, and on Windows it cannot spawn the npm
   // shim either; publishing the entry here keeps leaves from dying with "Unable to resolve the Pi CLI
   // JavaScript entry" (bd pi-agile-tn2).
@@ -59,9 +82,23 @@ export async function launchTaskflow(host: TaskflowHost, request: LaunchRequest)
     // Only an unresolved entry is a launch problem; an entry the operator already set needs nothing.
     if (entry.source === "unresolved" && entry.required) throw new Error(entry.problem);
   }
-  // ChildProcess is a runtime handle, not part of a tool's JSON result.
-  const { runId, state } = await host.launch(request);
-  return { runId, state };
+  // Bridge connection (pi-agile-1vm.1): the detached runner stamps PI_SUBAGENT_ORCHESTRATOR_TARGET from
+  // PI_INTERCOM_SESSION_ID in ITS env, which the host snapshots from this process at spawn. A fresh
+  // headless launcher would stamp its own session - dead by the time a leaf asks - so planner supervisor
+  // questions target a dead session; an explicit target keeps children bridged to the live supervisor.
+  // Scoped override restored in finally (same window pattern as TASKFLOW_DEBUG in launch.ts).
+  const previousTarget = process.env[INTERCOM_SESSION_ID_ENV];
+  if (target) process.env[INTERCOM_SESSION_ID_ENV] = target;
+  try {
+    // ChildProcess is a runtime handle, not part of a tool's JSON result.
+    const { runId, state } = await host.launch(request);
+    return { runId, state };
+  } finally {
+    if (target) {
+      if (previousTarget === undefined) delete process.env[INTERCOM_SESSION_ID_ENV];
+      else process.env[INTERCOM_SESSION_ID_ENV] = previousTarget;
+    }
+  }
 }
 
 export interface TaskflowLaunchInput {

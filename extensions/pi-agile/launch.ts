@@ -7,13 +7,15 @@
  * 4. output: the engine workflow path, its args and a copyable subagent call line.
  */
 
+import { spawnSync } from "node:child_process";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readEpic, runBd, type BdIssue, type BdRunner } from "./bd.ts";
 import { buildCampaignDef } from "./campaign.ts";
 import { codeFields } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
-import { launchTaskflow, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
+import { ORCHESTRATOR_TARGET_ENV, launchTaskflow, resolveOrchestratorTarget, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
+import { packageRoot } from "./taskflow-install.ts";
 import { checkModels, cliModelProbe, describeModelProblem, type ModelListProbe } from "./model-check.ts";
 import { launchProgress } from "./status.ts";
 
@@ -21,6 +23,65 @@ import { launchProgress } from "./status.ts";
 export const ENGINE_WORKFLOW = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../workflows/agile-loop.js");
 /** Default maximum campaign runtime (4 hours). Override per launch with launchTimeoutMs (input) or PI_AGILE_LAUNCH_TIMEOUT_MS (env). */
 export const LAUNCH_TIMEOUT_MS = 14400000;
+
+/** Env naming the operator's dev checkout: the code-freshness gate compares its HEAD against the
+ *  HEAD of the pi-agile copy this process loaded its modules from (pi-agile-1vm.1). Unset on machines
+ *  without a dev/install split: there is nothing to compare against and the gate stays a no-op. */
+export const DEV_ROOT_ENV = "PI_AGILE_DEV_ROOT";
+
+export interface CodeFreshnessCheck {
+  /** Dev checkout root. Defaults to process.env.PI_AGILE_DEV_ROOT; empty/missing disables the gate. */
+  devRoot?: string;
+  /** Root of the loaded pi-agile package. Defaults to packageRoot() (where import.meta.url resolves). */
+  loadedRoot?: string;
+  /** Resolves a root's git HEAD. Defaults to `git -C <root> rev-parse HEAD`; tests inject stubs. */
+  headOf?: (root: string) => string | undefined;
+}
+
+function gitHead(root: string): string | undefined {
+  try {
+    const result = spawnSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 10_000, windowsHide: true });
+    if (result.status !== 0) return undefined;
+    const head = String(result.stdout ?? "").trim();
+    return /^[0-9a-f]{7,64}$/i.test(head) ? head : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Windows paths are case-insensitive; the two roots must compare the way the file system does. */
+function sameRoot(a: string, b: string): boolean {
+  return a === b || (process.platform === "win32" && a.toLowerCase() === b.toLowerCase());
+}
+
+/**
+ * Code-freshness gate (pi-agile-1vm.1): refuses the launch when the running Pi process loaded its
+ * pi-agile modules at startup and they no longer match the dev checkout. `release.ps1 -Sync` refreshes
+ * disk without refreshing a live process's module graph, so the frozen def can be built from code older
+ * than the committed source (pi-agile-y0x/mx9bdiyn: campaign-integration frozen without the TF_MVP_RUN_ID
+ * pair that dev commit ac27e6a already carried). When the roots differ, the diagnostic names BOTH sides -
+ * dev root/HEAD and loaded root/HEAD - and the launch stops; an unverifiable HEAD also refuses, because a
+ * silent fallback to an installed module older than dev is exactly the failure this gate exists to kill.
+ * Identity (the extension was loaded from the dev checkout itself) is fresh by construction.
+ */
+export function assertLaunchCodeFresh(check: CodeFreshnessCheck = {}): void {
+  const devRoot = (check.devRoot ?? process.env[DEV_ROOT_ENV] ?? "").trim();
+  if (!devRoot) return;
+  const devRootPath = path.resolve(devRoot);
+  const loadedRoot = path.resolve(check.loadedRoot ?? packageRoot());
+  if (sameRoot(loadedRoot, devRootPath)) return;
+  const headOf = check.headOf ?? gitHead;
+  const devHead = headOf(devRootPath);
+  const loadedHead = headOf(loadedRoot);
+  if (devHead && loadedHead && devHead === loadedHead) return;
+  const loadedModule = path.join(path.dirname(fileURLToPath(import.meta.url)), "campaign.ts");
+  throw new Error(
+    `refusing to launch: the running Pi process loaded its pi-agile modules at startup and they are not code-fresh. `
+    + `dev ${devRootPath} @ ${devHead ?? "<unresolved HEAD>"}; loaded ${loadedRoot} @ ${loadedHead ?? "<unresolved HEAD>"} (module: ${loadedModule}). `
+    + `A release.ps1 -Sync after startup only refreshed disk - this process still runs the old module graph. `
+    + `Restart Pi so the campaign def is frozen from current source; there is no silent fallback to a stale installed module.`
+  );
+}
 
 const DEFAULT_SPRINT_TASKS = 3;
 const DEFAULT_MAX_SPRINTS = 3;
@@ -45,6 +106,11 @@ export interface LaunchInput {
   debug?: boolean;
   /** Maximum campaign runtime in milliseconds; default LAUNCH_TIMEOUT_MS (4 h), env PI_AGILE_LAUNCH_TIMEOUT_MS may override. */
   launchTimeoutMs?: number;
+  /** Session id of the live Pi session campaign children must target with supervisor questions.
+   *  A fresh headless launcher would otherwise stamp its own (soon-dead) session into
+   *  PI_SUBAGENT_ORCHESTRATOR_TARGET; env PI_AGILE_ORCHESTRATOR_TARGET is the equivalent channel for
+   *  launches where tool arguments cannot carry it (pi-agile-1vm.1 acceptance 2). */
+  orchestratorTarget?: string;
 }
 
 /** Leaf in the engine's bdTasks shape (normalizeLeaf fields). */
@@ -73,6 +139,8 @@ export interface LaunchOptions {
   cwd: string;
   run?: BdRunner;
   modelProbe?: ModelListProbe;
+  /** Overrides how the code-freshness gate resolves a root's git HEAD (tests inject deterministic stubs). */
+  headOf?: (root: string) => string | undefined;
 }
 
 // No caps anywhere: the leaf text is trusted bd data and workers read it verbatim
@@ -231,6 +299,12 @@ export async function runLaunch(
   if (reviewerModel && workModels.includes(reviewerModel)) {
     throw new Error(`workModels and reviewModels overlap on ${reviewerModel}: the reviewer must differ from its author model`);
   }
+  // Gate BEFORE any launch work: a stale module graph must fail here, not after bd reads and a
+  // frozen def the host would run (pi-agile-1vm.1 acceptance 1).
+  assertLaunchCodeFresh({ headOf: opts.headOf });
+  // Resolved eagerly so a malformed target fails before bd reads; launchTaskflow applies it as a
+  // scoped override around host.launch (the runner snapshots process.env when it spawns).
+  const orchestratorTarget = resolveOrchestratorTarget(input.orchestratorTarget ?? process.env[ORCHESTRATOR_TARGET_ENV]);
   // A model that no longer resolves must stop the launch, not every leaf's review phase hours later
   // (bd pi-agile-djc). Fallback lists degrade in order; only a fully unusable list blocks.
   const probe = opts.modelProbe ?? cliModelProbe();
@@ -261,7 +335,7 @@ export async function runLaunch(
     if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${cwd}`);
     const { runId, state } = await launchTaskflow(host, {
       define: def, ownership: "detached", attachUi: input.attachUi === false ? undefined : opts.ui,
-    });
+    }, { orchestratorTarget });
     return { action: "start" as const, cwd, runId, ...launchProgress(state, leafIds), leafIds, notes };
   } finally {
     if (debug) {
