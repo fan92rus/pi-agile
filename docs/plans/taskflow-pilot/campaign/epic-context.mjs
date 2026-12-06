@@ -50,7 +50,9 @@ try {
   repoFiles = listed.stdout.split(/\r?\n/).filter(Boolean).slice(0, 500);
 } catch { /* repo map is best-effort */ }
 const context = {
-  epic: { id: String(epic.id), title: String(epic.title || ''), description: String(epic.description || '').slice(0, 4000) },
+  // Full epic bd description verbatim; any future size guard must be explicit
+  // (truncated:true plus reason), never silent.
+  epic: { id: String(epic.id), title: String(epic.title || ''), description: String(epic.description || '') },
   generatedAt: new Date().toISOString(),
   openChildren: children.filter((row) => row.status !== 'closed'),
   closedChildren: children.filter((row) => row.status === 'closed'),

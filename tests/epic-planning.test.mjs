@@ -167,6 +167,34 @@ test('epic-context carries child and backlog descriptions verbatim past char 120
   assert.deepEqual(context.eligibleIds, ['C-LONG']);
 });
 
+test('epic-context carries the epic description verbatim past char 4000', (t) => {
+  const dir = temp(t, 'epic-context-epic-desc-');
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
+  const shim = path.join(dir, 'bd.mjs');
+  const criterion = 'Acceptance: EPIC-CRITERION-BEYOND-CHAR-4000-VERBATIM';
+  const description = `goal\\n${'padding '.repeat(600)}\\n${criterion}`;
+  assert.ok(description.length > 4000);
+  assert.ok(description.indexOf(criterion) > 4000);
+  const epic = { id: 'E-LONG', title: 'E-LONG', description, status: 'open' };
+  fs.writeFileSync(shim, `
+    const epic = ${JSON.stringify(epic)};
+    const [cmd] = process.argv.slice(2);
+    if (cmd === 'show') process.stdout.write(JSON.stringify(epic));
+    else if (cmd === 'children' || cmd === 'ready') process.stdout.write('[]');
+    else process.exit(1);
+  `);
+  const configPath = path.join(dir, 'config.json');
+  const epicContextPath = path.join(dir, 'epic-context.json');
+  writeJson(configPath, { epicId: 'E-LONG', repo: dir, bdBin: `node "${shim.replaceAll('\\', '/')}"`, epicContextPath });
+  const run = spawnSync(process.execPath, [path.join(campaignDir, 'epic-context.mjs'), configPath], {
+    cwd: dir, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const context = readJson(epicContextPath);
+  assert.equal(context.epic.description, description);
+  assert.ok(context.epic.description.includes(criterion));
+});
+
 test('epic-plan-apply rejects over-limit plans and label failures before queue insertion', (t) => {
   const fx = fixture(t);
   const defaultLimit = fx.run('epic-plan-apply.mjs', [Array.from({ length: 9 }, (_, i) => `NEW-${i}`).join(',')]);
