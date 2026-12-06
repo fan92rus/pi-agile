@@ -112,6 +112,29 @@ test('a beads prepare-commit-msg failure survives --no-verify and is retried wit
   assert.match(git(fx.repo, ['log', '--merges', '--oneline']).stdout, /Merge branch/);
 });
 
+test('a failing bd export hook that drops staged export does not abort the merge', (t) => {
+  const fx = fixture(t, 0);
+  // prepare-commit-msg probes green without GIT_INDEX_FILE, then rewrites the staged beads
+  // export back to HEAD while failing the real commit. The hookless retry sees an empty
+  // index — the exact pi-agile-1vm.4.3 sequence in run mxbr70wy-43fe19.
+  const hook = path.join(fx.repo, '.beads', 'hooks', 'prepare-commit-msg');
+  fs.writeFileSync(hook, '#!/bin/sh\nif [ -n "$GIT_INDEX_FILE" ]; then\n  echo "Exported 7 issues to D:/repo/.beads/issues.jsonl"\n  git checkout HEAD -- .beads/issues.jsonl\n  exit 3\nfi\nexit 0\n');
+  fs.chmodSync(hook, 0o755);
+  fs.writeFileSync(path.join(fx.repo, '.beads', 'issues.jsonl'), 'old\n');
+  const emptyHooks = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-hook-empty-'));
+  git(fx.repo, ['add', '.']);
+  git(fx.repo, ['-c', `core.hooksPath=${emptyHooks}`, 'commit', '-q', '-m', 'add prepare hook']);
+  fs.writeFileSync(path.join(fx.repo, '.beads', 'issues.jsonl'), 'new\n');
+
+  const result = runMerge(fx);
+  assert.equal(result.status, 0, `the merge must not abort on an empty retry:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /MERGE OK/);
+  assert.match(result.stderr, /bd export commit: repo-local hook 'prepare-commit-msg' exited/);
+  assert.match(result.stderr, /no staged changes remained after hook isolation; continuing/);
+  assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /MERGE FAIL/);
+  assert.match(git(fx.repo, ['log', '--merges', '--oneline']).stdout, /Merge branch/);
+});
+
 test('a healthy hook and the operator WIP stash behave exactly as before', (t) => {
   const fx = fixture(t, 0);
   fs.writeFileSync(path.join(fx.repo, 'operator.txt'), 'my wip\n');

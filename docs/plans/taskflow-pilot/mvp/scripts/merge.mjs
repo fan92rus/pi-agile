@@ -115,7 +115,17 @@ function runWithHookIsolation(args, cwd, label, retryArgs = []) {
 
 function commitInternal(args, cwd, label) {
   const result = runWithHookIsolation(['commit', ...args], cwd, label, ['--no-verify']);
-  if (result.status !== 0) throw new Error((result.stderr || result.stdout || `git commit exited ${result.status}`).trim());
+  if (result.status !== 0) {
+    const output = (result.stderr || result.stdout || '').trim();
+    // A beads hook can rewrite the staged export back to HEAD while it fails. The hookless
+    // retry then correctly reports an empty index; that is success for an internal commit,
+    // not a merge failure (pi-agile-1vm.4.3, run mxbr70wy-43fe19).
+    if (/nothing to commit|no changes added to commit/i.test(output)) {
+      console.error(`MERGE: ${label}: no staged changes remained after hook isolation; continuing`);
+      return result;
+    }
+    throw new Error(output || `git commit exited ${result.status}`);
+  }
   return result;
 }
 try {
