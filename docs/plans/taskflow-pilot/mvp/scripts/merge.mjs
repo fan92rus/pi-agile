@@ -55,6 +55,11 @@ function test(command, cwd) {
 // standalone probe cannot supply — silently skipping message validation would be worse than
 // the old hard failure).
 const PROBED_HOOKS = ['pre-commit'];
+// beads' pre-commit prints this line when it exports issues. `git hook run pre-commit` does not
+// set GIT_INDEX_FILE, so a hook whose failure depends on the staged tree can probe green and still
+// kill the real commit (pi-agile-eax.7, run mxbgw675-41bb45). Recognising the line in the failed
+// commit output is the only reliable signal in that case.
+const BEADS_EXPORT_OUTPUT = /Exported \d+ issues to .*\.beads[\\/]issues\.jsonl/i;
 
 function repoHooksDir(cwd) {
   // --git-path honors core.hooksPath and resolves to the shared hooks dir for worktrees;
@@ -67,9 +72,10 @@ function repoHooksDir(cwd) {
 // >= 2.36 and returns the hook's own exit code). Only called after a commit attempt already
 // failed, and only for hooks that exist; a healthy hook or an absent `git hook` subcommand
 // yields null so the old raw-error path stays in charge.
-function failedRepoHook(cwd) {
+function failedRepoHook(cwd, first) {
   const dir = repoHooksDir(cwd);
   if (!dir) return null;
+  const raw = `${first.stderr || ''}${first.stdout || ''}`;
   for (const name of PROBED_HOOKS) {
     let stats;
     try { stats = statSync(join(dir, name)); } catch { continue; }
@@ -81,6 +87,9 @@ function failedRepoHook(cwd) {
     if (/unknown command|not a git command/i.test(output)) return null;
     return { name, code: probe.status, output };
   }
+  if (BEADS_EXPORT_OUTPUT.test(raw) && /\.beads[\\/]hooks/i.test(dir.replace(/\\/g, '/'))) {
+    return { name: 'pre-commit', code: first.status, output: raw.trim() };
+  }
   return null;
 }
 
@@ -90,7 +99,7 @@ function failedRepoHook(cwd) {
 function commitInternal(args, cwd, label) {
   const first = runAllow(['commit', ...args], cwd);
   if (first.status === 0) return first;
-  const hook = failedRepoHook(cwd);
+  const hook = failedRepoHook(cwd, first);
   if (hook) {
     const detail = hook.output ? `: ${hook.output.split(/\r?\n/)[0]}` : '';
     console.error(`MERGE: ${label}: repo-local hook '${hook.name}' exited ${hook.code}${detail}; committing without repo-local hooks`);

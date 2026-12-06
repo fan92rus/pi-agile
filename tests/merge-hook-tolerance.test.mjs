@@ -33,7 +33,7 @@ function git(cwd, args) {
  * (absolute, so the worktree's commits run it too — the incident's exact setup).
  * `hookExit` is the hook's exit code: 3 = the incident's failing beads hook, 0 = healthy.
  */
-function fixture(t, hookExit) {
+function fixture(t, hookExit, hookBody = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-hook-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   const repo = path.join(dir, 'repo');
@@ -45,7 +45,7 @@ function fixture(t, hookExit) {
   const hooksDir = path.join(repo, '.beads', 'hooks');
   fs.mkdirSync(hooksDir, { recursive: true });
   const hook = path.join(hooksDir, 'pre-commit');
-  fs.writeFileSync(hook, '#!/bin/sh\necho "bd: exported 7 issues"\nexit ' + hookExit + '\n');
+  fs.writeFileSync(hook, hookBody ?? '#!/bin/sh\necho "bd: exported 7 issues"\nexit ' + hookExit + '\n');
   fs.chmodSync(hook, 0o755);
   git(repo, ['config', 'core.hooksPath', hooksDir]);
   fs.writeFileSync(path.join(repo, 'main.txt'), 'base\n');
@@ -102,6 +102,20 @@ test('a healthy hook and the operator WIP stash behave exactly as before', (t) =
   assert.equal(fs.readFileSync(path.join(fx.repo, 'operator.txt'), 'utf8').replace(/\r\n/g, '\n'), 'my wip\n');
   assert.equal(git(fx.repo, ['stash', 'list']).stdout.trim(), '', 'the stash is fully restored, nothing left behind');
   assert.match(git(fx.repo, ['log', '--oneline']).stdout, /leaf/);
+});
+
+test('a staged-tree-only beads hook is retried even when git hook run probes green', (t) => {
+  // `git hook run` does not set GIT_INDEX_FILE, so this hook probes 0 while the real merge
+  // commit fails with the beads export line — exactly the eax.7 incident.
+  const hookBody = '#!/bin/sh\nif [ -n "$GIT_INDEX_FILE" ]; then\n  echo "Exported 7 issues to D:/repo/.beads/issues.jsonl"\n  exit 3\nfi\nexit 0\n';
+  const fx = fixture(t, null, hookBody);
+  const result = runMerge(fx);
+  assert.equal(result.status, 0, `the merge must not abort on the hook failure:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /MERGE OK/);
+  assert.match(result.stderr, /repo-local hook 'pre-commit' exited 1/);
+  assert.match(result.stderr, /Exported 7 issues/);
+  assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /MERGE FAIL/);
+  assert.match(git(fx.repo, ['log', '--merges', '--oneline']).stdout, /Merge branch/);
 });
 
 test('the union-resolved merge commit lands and reports the failing hook by name and code', (t) => {
