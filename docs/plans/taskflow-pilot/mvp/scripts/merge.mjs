@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { delimiter, extname, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
@@ -60,6 +60,10 @@ const PROBED_HOOKS = ['pre-commit'];
 // kill the real commit (pi-agile-eax.7, run mxbgw675-41bb45). Recognising the line in the failed
 // commit output is the only reliable signal in that case.
 const BEADS_EXPORT_OUTPUT = /Exported \d+ issues to .*\.beads[\\/]issues\.jsonl/i;
+// git commit --no-verify does not suppress prepare-commit-msg, post-commit or post-merge.
+// Internal commits therefore retry with an empty core.hooksPath, which neutralises the whole
+// configured hook directory rather than one hook name at a time.
+const noHooksDir = mkdtempSync(join(os.tmpdir(), 'tf-mvp-no-hooks-'));
 
 function repoHooksDir(cwd) {
   // --git-path honors core.hooksPath and resolves to the shared hooks dir for worktrees;
@@ -88,7 +92,10 @@ function failedRepoHook(cwd, first) {
     return { name, code: probe.status, output };
   }
   if (BEADS_EXPORT_OUTPUT.test(raw) && /\.beads[\\/]hooks/i.test(dir.replace(/\\/g, '/'))) {
-    return { name: 'pre-commit', code: first.status, output: raw.trim() };
+    // The probe saw pre-commit green; blame the first existing hook that --no-verify cannot
+    // suppress. prepare-commit-msg is the one beads installs and the eax.7/1vm.3 incident used.
+    const name = ['prepare-commit-msg', 'commit-msg'].find((hook) => existsSync(join(dir, hook))) ?? 'pre-commit';
+    return { name, code: first.status, output: raw.trim() };
   }
   return null;
 }
@@ -96,17 +103,20 @@ function failedRepoHook(cwd, first) {
 // Commit for the merge pipeline itself. A failing repo-local hook is reported (name, exit
 // code, first output line) and skipped via --no-verify; every other failure keeps the old
 // behavior: throw with the raw git output.
-function commitInternal(args, cwd, label) {
-  const first = runAllow(['commit', ...args], cwd);
+function runWithHookIsolation(args, cwd, label, retryArgs = []) {
+  const first = runAllow(args, cwd);
   if (first.status === 0) return first;
   const hook = failedRepoHook(cwd, first);
-  if (hook) {
-    const detail = hook.output ? `: ${hook.output.split(/\r?\n/)[0]}` : '';
-    console.error(`MERGE: ${label}: repo-local hook '${hook.name}' exited ${hook.code}${detail}; committing without repo-local hooks`);
-    const retry = runAllow(['commit', '--no-verify', ...args], cwd);
-    if (retry.status === 0) return retry;
-  }
-  throw new Error((first.stderr || first.stdout || `git commit exited ${first.status}`).trim());
+  if (!hook) return first;
+  const detail = hook.output ? `: ${hook.output.split(/\r?\n/)[0]}` : '';
+  console.error(`MERGE: ${label}: repo-local hook '${hook.name}' exited ${hook.code}${detail}; retrying without repo-local hooks`);
+  return runAllow(['-c', `core.hooksPath=${noHooksDir}`, ...args, ...retryArgs], cwd);
+}
+
+function commitInternal(args, cwd, label) {
+  const result = runWithHookIsolation(['commit', ...args], cwd, label, ['--no-verify']);
+  if (result.status !== 0) throw new Error((result.stderr || result.stdout || `git commit exited ${result.status}`).trim());
+  return result;
 }
 try {
   // Validate the shared suite-lock wait before anything else (audit 2026-12-04, leaf
@@ -274,7 +284,19 @@ try {
         throw error;
       }
     } else {
-      throw new Error((merged.stderr || merged.stdout || `git merge exited ${merged.status}`).trim());
+      // A hook can kill `git merge` after it has already staged the merge and left MERGE_HEAD.
+      // Re-running `git merge` would fail with "not concluded"; completing the same merge with
+      // an isolated internal commit is the only safe retry.
+      const hook = failedRepoHook(repo, merged);
+      if (!hook) throw new Error((merged.stderr || merged.stdout || `git merge exited ${merged.status}`).trim());
+      const detail = hook.output ? `: ${hook.output.split(/\r?\n/)[0]}` : '';
+      console.error(`MERGE: merge: repo-local hook '${hook.name}' exited ${hook.code}${detail}; completing the merge without repo-local hooks`);
+      try {
+        commitInternal(['--no-edit'], repo, 'merge commit');
+      } catch (error) {
+        runAllow(['merge', '--abort'], repo);
+        throw error;
+      }
     }
   }
   sha = run(['rev-parse', 'HEAD'], repo);

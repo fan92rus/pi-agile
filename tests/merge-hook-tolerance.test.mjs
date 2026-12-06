@@ -91,6 +91,27 @@ test('a failing repo-local hook is reported by name and exit code without aborti
   assert.equal(git(fx.repo, ['status', '--porcelain']).stdout.trim(), '');
 });
 
+test('a beads prepare-commit-msg failure survives --no-verify and is retried without all hooks', (t) => {
+  const fx = fixture(t, 0);
+  // --no-verify bypasses pre-commit and commit-msg but NOT prepare-commit-msg. This hook probes
+  // green under `git hook run` (no GIT_INDEX_FILE) and fails on the real commit with the beads
+  // export line — the exact 1vm.3 run mxblkw91-89162e sequence.
+  const hook = path.join(fx.repo, '.beads', 'hooks', 'prepare-commit-msg');
+  fs.writeFileSync(hook, '#!/bin/sh\nif [ -n "$GIT_INDEX_FILE" ]; then\n  echo "Exported 7 issues to D:/repo/.beads/issues.jsonl"\n  exit 3\nfi\nexit 0\n');
+  fs.chmodSync(hook, 0o755);
+  const emptyHooks = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-hook-empty-'));
+  git(fx.repo, ['add', '.beads/hooks/prepare-commit-msg']);
+  git(fx.repo, ['-c', `core.hooksPath=${emptyHooks}`, 'commit', '-q', '-m', 'add prepare hook']);
+
+  const result = runMerge(fx);
+  assert.equal(result.status, 0, `the merge must not abort on the hook failure:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /MERGE OK/);
+  assert.match(result.stderr, /repo-local hook 'prepare-commit-msg' exited (?:1|3)/);
+  assert.match(result.stderr, /Exported 7 issues/);
+  assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /MERGE FAIL/);
+  assert.match(git(fx.repo, ['log', '--merges', '--oneline']).stdout, /Merge branch/);
+});
+
 test('a healthy hook and the operator WIP stash behave exactly as before', (t) => {
   const fx = fixture(t, 0);
   fs.writeFileSync(path.join(fx.repo, 'operator.txt'), 'my wip\n');
