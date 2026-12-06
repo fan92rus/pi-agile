@@ -24,12 +24,32 @@ try {
     if (verdict !== 'pass' && !list.length) list.push(review.reason || 'review did not pass');
     for (const item of list) blockers.push(`[-${label}] ${typeof item === 'string' ? item : JSON.stringify(item)}`);
   }
+  const dir = path.join(cwd, '.taskflow-mvp');
+  const firstSeen = new Map();
+  let immediatelyPrevious = new Set();
+  let twoCyclesBack = new Set();
+  for (let previousCycle = Math.max(1, cycle - 2); previousCycle < cycle; previousCycle += 1) {
+    try {
+      const artifact = JSON.parse(fs.readFileSync(path.join(dir, `blockers-cycle-${previousCycle}.json`), 'utf8'));
+      if (artifact.cycle !== previousCycle || !Array.isArray(artifact.blockers)
+        || artifact.blockers.some((blocker) => typeof blocker !== 'string')) continue;
+      const validBlockers = artifact.blockers;
+      if (previousCycle === cycle - 2) twoCyclesBack = new Set(validBlockers);
+      if (previousCycle === cycle - 1) immediatelyPrevious = new Set(validBlockers);
+      for (const blocker of validBlockers) {
+        if (!firstSeen.has(blocker)) firstSeen.set(blocker, previousCycle);
+      }
+    } catch { /* Missing or malformed history is not evidence of a repeat. */ }
+  }
+  const repeated = cycle >= 3 && blockers.find((blocker) => firstSeen.has(blocker)
+    && immediatelyPrevious.has(blocker) && twoCyclesBack.has(blocker));
   const exhausted = cycle >= max;
-  const done = blockers.length === 0 || exhausted;
+  const done = blockers.length === 0 || exhausted || Boolean(repeated);
   const needsAttention = blockers.length && exhausted
     ? `final review still blocked after ${max} cycles: ${blockers.join('; ')}`
-    : null;
-  const dir = path.join(cwd, '.taskflow-mvp');
+    : repeated
+      ? `unchanged reviewer blocker repeated: ${repeated} (first seen cycle ${firstSeen.get(repeated)})`
+      : null;
   fs.mkdirSync(dir, { recursive: true });
   const blockersFile = `.taskflow-mvp/blockers-cycle-${cycle}.json`;
   fs.writeFileSync(path.join(cwd, blockersFile), `${JSON.stringify({ cycle, needsFix: blockers.length > 0, blockers, needsAttention }, null, 2)}\n`, 'utf8');
