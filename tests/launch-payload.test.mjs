@@ -24,7 +24,7 @@ test("start result stays compact and reports run status, leaf progress, and erro
       "leaf-B": { status: "failed", error: "review failed" },
     },
   };
-  const host = { launch: async () => ({ runId: "run-compact", state }) };
+  const host = { listRuns: () => [], launch: async () => ({ runId: "run-compact", state }) };
   const result = await runLaunch({ epic: "E", testCommand: "npm test" }, {
     cwd: process.cwd(), run, getHost: () => host,
   });

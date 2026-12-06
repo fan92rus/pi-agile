@@ -35,6 +35,7 @@ function fixture() {
   const launches = [];
   const targetAtLaunch = [];
   const host = {
+    listRuns() { return []; },
     async launch(request) {
       // The host snapshots process.env when it spawns the runner: whatever PI_INTERCOM_SESSION_ID
       // says at this moment is what the runner stamps into PI_SUBAGENT_ORCHESTRATOR_TARGET.

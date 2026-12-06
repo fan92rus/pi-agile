@@ -293,6 +293,8 @@ export async function runLaunch(
 
   const epic = input.epic?.trim();
   if (!epic) throw new Error("epic is required (bd epic id)");
+  const launchTimeoutEnv = process.env.PI_AGILE_LAUNCH_TIMEOUT_MS?.trim();
+  const launchTimeoutMs = positiveInt(input.launchTimeoutMs ?? (launchTimeoutEnv || undefined), LAUNCH_TIMEOUT_MS, "launchTimeoutMs");
   const cwd = path.resolve(opts.cwd, input.cwd?.trim() || ".");
   const workModels = modelList(input.workModels, "workModels");
   const [reviewerModel] = modelList(input.reviewModels, "reviewModels");
@@ -331,10 +333,13 @@ export async function runLaunch(
       debug,
     }, { run: opts.run });
     const host = await opts.getHost(cwd);
-    const live = (host.listRuns?.() ?? host.list?.() ?? []).find((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && path.resolve(run.cwd) === cwd);
+    const listRuns = host.listRuns ?? host.list;
+    if (typeof listRuns !== "function") throw new Error("Cannot start campaign: Taskflow host must provide listRuns() or list() for duplicate-run protection");
+    const live = listRuns.call(host).find((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && path.resolve(run.cwd) === cwd);
     if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${cwd}`);
     const { runId, state } = await launchTaskflow(host, {
       define: def, ownership: "detached", attachUi: input.attachUi === false ? undefined : opts.ui,
+      timeoutMs: launchTimeoutMs,
     }, { orchestratorTarget });
     return { action: "start" as const, cwd, runId, ...launchProgress(state, leafIds), leafIds, notes };
   } finally {

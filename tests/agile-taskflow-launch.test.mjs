@@ -17,6 +17,7 @@ function fixture() {
     calls.push({ method, args });
     return responses[method];
   }]));
+  host.listRuns = () => [];
   let factoryArgs;
   const run = taskflowLaunchTool("pi-facade", { cwd: "/repo", ui: "fake-ui" }, (...args) => {
     factoryArgs = args;
@@ -207,6 +208,15 @@ test("agile_run debug sets TASKFLOW_DEBUG only for the detached launch window", 
   }
 });
 
+test("campaign start rejects host without listRuns/list", async () => {
+  const fx = fixture();
+  const { listRuns, ...host } = fx.host;
+  const run = taskflowLaunchTool("pi-facade", { cwd: "/repo", ui: "fake-ui" }, () => host);
+  const result = await run({ flow: "agile-campaign-EPIC", ownership: "detached" });
+  assert.equal(result.ok, false);
+  assert.match(result.error.message, /listRuns\(\) or list\(\)/);
+});
+
 test("campaign start sends the trusted inline definition directly to host.launch", async () => {
   const fx = fixture();
   const rows = {
@@ -225,7 +235,8 @@ test("campaign start sends the trusted inline definition directly to host.launch
   assert.equal(fx.calls.length, 1);
   const [{ method, args: [request] }] = fx.calls;
   assert.equal(method, "launch");
-  assert.deepEqual(Object.keys(request).sort(), ["attachUi", "define", "ownership"]);
+  assert.deepEqual(Object.keys(request).sort(), ["attachUi", "define", "ownership", "timeoutMs"]);
+  assert.equal(request.timeoutMs, 14400000, "start forwards the default campaign runtime cap to the host");
   assert.equal(request.ownership, "detached");
   assert.equal(request.attachUi, "fake-ui");
   assert.equal(request.define.name, "agile-campaign-EPIC");

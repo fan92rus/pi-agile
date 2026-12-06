@@ -29,14 +29,16 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   // "Agent is already processing a prompt".
   let unsubscribeFailureWatcher: (() => boolean) | undefined;
   let boundHostCwd: string | undefined;
+  let boundHost: Awaited<ReturnType<typeof getTaskflowHost>> | undefined;
   async function bindFailureWatcher(cwd: string): Promise<void> {
-    if (boundHostCwd === cwd) return;
     const host = await getTaskflowHost(pi, cwd, wakeSurfaces());
+    if (boundHostCwd === cwd && boundHost === host) return;
     // Only one bound cwd at a time: rebinding to another repo unsubscribes the previous
     // listener (registerWaitListener returns an unsubscribe), so campaigns run in cwd A,
     // then B, then A again never register the A listener twice.
     unsubscribeFailureWatcher?.();
     unsubscribeFailureWatcher = host.registerWaitListener((event) => {
+      try {
       if (event.type !== "run_terminal" || event.status === "completed") return;
       const state = host.status(event.runId);
       const phases = (state?.phases ?? {}) as Record<string, { id?: string; status?: string; error?: string }>;
@@ -50,8 +52,12 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       console.error(`[pi-agile] ${notice}`);
       if (!liveCtx) return; // the report remains lease-latched on disk
       deliverLeafFailure(pi as unknown as WakePi, liveCtx as unknown as WakeContext, notice);
+      } catch (e) {
+        console.warn(`[pi-agile] leaf-failure listener degraded: ${e instanceof Error ? e.message : String(e)}`);
+      }
     });
     boundHostCwd = cwd;
+    boundHost = host;
   }
 
   // Live extension context: wait events fire outside any turn, and the wake guard needs
@@ -131,6 +137,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       bdBin: Type.Optional(Type.String({ description: "bd command line for leaf phases (e.g. 'bd --db <path>' when the campaign repo has no .beads database)" })),
       bundleScript: Type.Optional(Type.String({ description: "Dry-run snapshot only: STEP 0 context bundle script" })),
       debug: Type.Optional(Type.Boolean({ description: "Diagnostic run: keep Pi session transcripts for analysis (default false; normal runs delete them)" })),
+      launchTimeoutMs: Type.Optional(Type.Integer({ description: "Maximum campaign runtime in milliseconds (default 4 hours; PI_AGILE_LAUNCH_TIMEOUT_MS may override)" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const result = await runLaunch(params, { cwd: ctx.cwd, ui: ctx.ui, getHost: (cwd) => getTaskflowHost(pi, cwd, wakeSurfaces()) });

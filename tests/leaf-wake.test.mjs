@@ -44,6 +44,36 @@ test("idle session with a free window: wake via sendUserMessage and reserve the 
 
 test("busy session: append via sendMessage, no reservation, no turn", () => observe());
 
+test("throwing isIdle/getSessionId degrade to append without escaping", () => {
+  const ctxIdle = { isIdle() { throw new Error("stale context"); }, sessionManager: { getSessionId: () => "s" } };
+  const pi = mkPi();
+  assert.doesNotThrow(() => deliverLeafFailure(pi, ctxIdle, "failure"));
+  assert.equal(pi.calls[0].method, "sendMessage");
+
+  const ctxSession = { isIdle: () => true, sessionManager: { getSessionId() { throw new Error("stale session"); } } };
+  assert.doesNotThrow(() => deliverLeafFailure(pi, ctxSession, "failure"));
+});
+
+test("getSessionId throwing on a second read cannot produce wake-plus-append", () => {
+  let reads = 0;
+  const ctx = { isIdle: () => true, sessionManager: { getSessionId() {
+    reads += 1;
+    if (reads > 1) throw new Error("session replaced after wake");
+    return "single-read-session";
+  } } };
+  const pi = mkPi();
+  const result = deliverLeafFailure(pi, ctx, "failure");
+  assert.deepEqual(result, { action: "wake", woke: true, sent: true });
+  assert.equal(reads, 1, "delivery reuses the captured reservation without rereading sessionId");
+  assert.deepEqual(pi.calls.map((call) => call.method), ["sendUserMessage"], "never append after a successful wake");
+});
+
+test("throwing sendMessage degrades to sent:false without escaping", () => {
+  const pi = { sendMessage() { throw new Error("unavailable"); } };
+  assert.deepEqual(deliverLeafFailure(pi, mkCtx({ idle: false }), "failure"),
+    { action: "append", woke: false, sent: false });
+});
+
 test("throwing sendUserMessage: append fallback, window stays free for the next attempt (R1-b1)", () => {
   const ctx = mkCtx();
   const pi = mkPi();

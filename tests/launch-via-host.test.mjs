@@ -27,6 +27,7 @@ function fixture({ empty = false } = {}) {
   const roots = [];
   const state = { runId: "campaign-run-42", status: "running" };
   const host = {
+    listRuns() { return []; },
     async launch(request) {
       launches.push(request);
       const child = {};
@@ -55,14 +56,15 @@ test("plan keeps the dry-run snapshot and paths without touching the host", asyn
 
 test("start launches a detached in-memory campaign and its runId is usable by the controls", async () => {
   const { launches, roots, opts, state, host } = fixture();
-  const result = await runLaunch({ ...base, cwd: "campaign-repo", maxParallel: 2 }, opts);
+  const result = await runLaunch({ ...base, cwd: "campaign-repo", maxParallel: 2, launchTimeoutMs: 12345 }, opts);
   assert.equal(result.action, "start", "omitting action defaults to start");
   assert.equal(roots.length, 1);
   assert.equal(roots[0], resolve(opts.cwd, "campaign-repo"));
   assert.equal(launches.length, 1);
   const request = launches[0];
-  assert.deepEqual(Object.keys(request).sort(), ["attachUi", "define", "ownership"]);
+  assert.deepEqual(Object.keys(request).sort(), ["attachUi", "define", "ownership", "timeoutMs"]);
   assert.equal(request.ownership, "detached");
+  assert.equal(request.timeoutMs, 12345, "explicit timeout reaches the actual host launch request");
   assert.equal(request.attachUi, opts.ui);
   assert.equal(request.define.concurrency, 2);
   const [a, b, integration, guard, report] = request.define.phases;
@@ -93,6 +95,13 @@ test("start forwards bdBin to every leaf def for repos without their own beads d
   const [a, b] = launches[0].define.phases;
   assert.equal(a.def.args.bdBin.default, bdBin);
   assert.equal(b.def.args.bdBin.default, bdBin);
+});
+
+test("host without listRuns/list is rejected by the duplicate-run guard", async () => {
+  const { opts, launches } = fixture();
+  const host = { launch: async () => assert.fail("must not launch without duplicate-run protection") };
+  await assert.rejects(runLaunch({ ...base, action: "start" }, { ...opts, getHost: () => host }), /listRuns\(\) or list\(\)/);
+  assert.deepEqual(launches, []);
 });
 
 test("start with no leaves returns an actionable error before looking up the host", async () => {

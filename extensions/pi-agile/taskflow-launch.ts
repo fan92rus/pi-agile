@@ -20,6 +20,7 @@ interface LaunchRequest {
   args?: Record<string, unknown>;
   ownership?: "session" | "detached";
   attachUi?: TaskflowUi;
+  timeoutMs?: number;
 }
 
 /** Validates and normalizes an explicit supervisor target; undefined/empty means "keep the launcher's own session". */
@@ -158,7 +159,9 @@ export function taskflowLaunchTool(
         if (!flow) throw new Error("start requires flow");
         const host = await getHost();
         if (flow.startsWith("agile-campaign-")) {
-          const live = (host.listRuns?.() ?? host.list?.() ?? []).find((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && resolve(run.cwd) === resolve(ctx.cwd));
+          const listRuns = host.listRuns ?? host.list;
+          if (typeof listRuns !== "function") throw new Error("Cannot start campaign: Taskflow host must provide listRuns() or list() for duplicate-run protection");
+          const live = listRuns.call(host).find((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && resolve(run.cwd) === resolve(ctx.cwd));
           if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${resolve(ctx.cwd)}`);
         }
         return { ok: true as const, result: await launchTaskflow(host, {

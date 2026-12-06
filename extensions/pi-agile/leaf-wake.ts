@@ -69,10 +69,14 @@ export function shouldWakeForLeafFailure(
   ctx: WakeContext,
   opts: WakeOptions = {},
 ): boolean {
-  const now = opts.now ?? Date.now;
-  const pendingMs = opts.pendingMs ?? PENDING_MS;
-  if (!ctx.isIdle()) return false;
-  return !reserved(ctx.sessionManager, now, pendingMs);
+  try {
+    const now = opts.now ?? Date.now;
+    const pendingMs = opts.pendingMs ?? PENDING_MS;
+    if (!ctx.isIdle()) return false;
+    return !reserved(ctx.sessionManager, now, pendingMs);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -93,21 +97,33 @@ export function deliverLeafFailure(
   opts: WakeOptions = {},
 ): { action: "wake" | "append"; woke: boolean; sent: boolean } {
   const now = opts.now ?? Date.now;
-  if (shouldWakeForLeafFailure(ctx, { ...opts, now }) && typeof pi.sendUserMessage === "function") {
+  if (typeof pi.sendUserMessage === "function") {
     try {
-      pi.sendUserMessage(content, { deliverAs: "steer" });
-      // Latch only after a successful send (review R1-b1): a failed wake must not
-      // suppress the next legitimate wake within the shared TTL.
-      reservationFor(ctx.sessionManager).sentAt = now();
-      return { action: "wake", woke: true, sent: true };
+      // Capture the reservation once before sending. Re-reading sessionId after a successful
+      // wake is unsafe: a stale session surface could throw then, causing a second append after
+      // the wake was already delivered. This object also pins the latch to the checked session.
+      const sessionManager = ctx.sessionManager;
+      if (ctx.isIdle()) {
+        const reservation = reservationFor(sessionManager);
+        const pendingMs = opts.pendingMs ?? PENDING_MS;
+        if (reservation.sentAt === undefined || now() - reservation.sentAt >= pendingMs) {
+          pi.sendUserMessage(content, { deliverAs: "steer" });
+          // Latch only after a successful send: a failed wake must not suppress the next attempt.
+          reservation.sentAt = now();
+          return { action: "wake", woke: true, sent: true };
+        }
+      }
     } catch {
-      // The wake raced a pending preflight and threw: fall through to the append path
-      // with the window still free for this or another extension's next attempt.
+      // Stale surfaces or a wake racing preflight degrade to the append path.
     }
   }
-  pi.sendMessage(
-    { customType: "pi-agile-leaf-failure", content: [{ type: "text", text: content }], display: true },
-    { deliverAs: "steer" },
-  );
-  return { action: "append", woke: false, sent: true };
+  try {
+    pi.sendMessage(
+      { customType: "pi-agile-leaf-failure", content: [{ type: "text", text: content }], display: true },
+      { deliverAs: "steer" },
+    );
+    return { action: "append", woke: false, sent: true };
+  } catch {
+    return { action: "append", woke: false, sent: false };
+  }
 }
