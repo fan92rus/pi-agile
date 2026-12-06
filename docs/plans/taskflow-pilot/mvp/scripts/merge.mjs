@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { delimiter, extname, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
@@ -166,17 +166,21 @@ try {
       const targetPath = relative(worktree, target).split(sep).join('/');
       // An import escaping the worktree is never a dependency import: never exempt it.
       if (!insideWorktree(target)) throw new Error(`merge would create dangling import: ${specifier} from ${file} -> ${targetPath}`);
-      // Imports resolving through a node_modules directory are dependency imports, not
-      // repo-internal files: the worktree's node_modules is a junction to the base repo's
-      // dependency graph, git never tracks it, and the leaf's gates already ran the real
-      // suite and proved resolvability. Flagging them as dangling killed leaf
-      // pi-agile-24h.1 (run mx7pqqgi) on the ruling-mandated production import
-      // '../node_modules/pi-taskflow/dist/detached-view.js' right after MERGE GATE OK.
-      if ((`/${targetPath}/`).includes('/node_modules/')) continue;
       const resolved = resolveFile(target);
+      const resolvedPath = resolved && relative(worktree, resolved).split(sep).join('/');
+      const trackedTarget = runAllow(['ls-files', '--error-unmatch', '--', resolvedPath || targetPath], worktree).status === 0;
+      // Only a real dependency junction can bypass repository tracked-target checks.
+      if ((`/${targetPath}/`).includes('/node_modules/') && !trackedTarget && resolved) {
+        const parts = targetPath.split('/');
+        const nodeModulesIndex = parts.lastIndexOf('node_modules');
+        if (nodeModulesIndex >= 0) {
+          try {
+            const junction = join(worktree, ...parts.slice(0, nodeModulesIndex + 1));
+            if (lstatSync(junction).isSymbolicLink()) continue;
+          } catch { /* not a dependency junction */ }
+        }
+      }
       if (!resolved) throw new Error(`merge would create dangling import: ${specifier} from ${file} -> ${targetPath}`);
-      const resolvedPath = relative(worktree, resolved).split(sep).join('/');
-      const trackedTarget = runAllow(['ls-files', '--error-unmatch', '--', resolvedPath], worktree).status === 0;
       if (!untrackedSet.scoped.includes(resolvedPath) && !trackedTarget) {
         throw new Error(`merge would create dangling import: ${specifier} from ${file} -> ${resolvedPath}`);
       }

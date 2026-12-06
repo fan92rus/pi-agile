@@ -64,12 +64,64 @@ test('merge accepts dependency imports resolving INSIDE the worktree through nod
   // already printed on its ruling-mandated production import.
   const fixture = createMergeFixture("import '../node_modules/pi-taskflow/dist/detached-view.js';\n");
   fs.mkdirSync(path.join(fixture.worktree, 'tests'), { recursive: true });
+  const dependencyTree = path.join(fixture.dir, 'dependencies');
+  fs.mkdirSync(path.join(dependencyTree, 'pi-taskflow', 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(dependencyTree, 'pi-taskflow', 'dist', 'detached-view.js'), 'export {};\n');
+  fs.symlinkSync(dependencyTree, path.join(fixture.worktree, 'node_modules'), 'junction');
   fs.writeFileSync(path.join(fixture.worktree, 'tests', 'changed.mjs'), "import '../node_modules/pi-taskflow/dist/detached-view.js';\n");
   fs.rmSync(path.join(fixture.worktree, 'changed.mjs'));
   try {
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.match(result.stdout, /MERGE OK/);
+  } finally {
+    fs.rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test('tracked node_modules target remains valid only through tracked-target validation', () => {
+  const fixture = createMergeFixture("import './node_modules/vendor/target.js';\n");
+  const target = path.join(fixture.worktree, 'node_modules', 'vendor', 'target.js');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, 'export {};\n');
+  assert.equal(fixture.git(fixture.worktree, ['add', 'node_modules/vendor/target.js']).status, 0);
+  assert.equal(fixture.git(fixture.worktree, ['commit', '-q', '-m', 'track dependency fixture']).status, 0);
+  const baseSha = fixture.git(fixture.worktree, ['rev-parse', 'HEAD']).stdout.trim();
+  fs.writeFileSync(path.join(fixture.worktree, '.taskflow-mvp', 'base-sha.txt'), `${baseSha}\n`);
+  try {
+    const result = fixture.run();
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.match(result.stdout, /MERGE OK/);
+  } finally {
+    fs.rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test('merge rejects an existing untracked node_modules target via tracked-target validation', () => {
+  const fixture = createMergeFixture("import './node_modules/vendor/untracked.js';\n");
+  const target = path.join(fixture.worktree, 'node_modules', 'vendor', 'untracked.js');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, 'export {};\n');
+  try {
+    const result = fixture.run();
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(result.stderr, /merge would create dangling import/);
+  } finally {
+    fs.rmSync(fixture.dir, { recursive: true, force: true });
+  }
+});
+
+test('merge rejects a missing Git-tracked node_modules target', () => {
+  const fixture = createMergeFixture("import './node_modules/vendor/renamed.js';\n");
+  const target = path.join(fixture.worktree, 'node_modules', 'vendor', 'renamed.js');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, 'export {};\n');
+  assert.equal(fixture.git(fixture.worktree, ['add', 'node_modules/vendor/renamed.js']).status, 0);
+  fs.rmSync(target);
+  try {
+    const result = fixture.run();
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(result.stderr, /merge would create dangling import/);
   } finally {
     fs.rmSync(fixture.dir, { recursive: true, force: true });
   }
