@@ -8,6 +8,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -36,6 +37,13 @@ function entries(file) {
   }
   return names;
 }
+
+test("package-lock taskflow-core integrity matches the vendored tarball sha512", () => {
+  const lock = JSON.parse(fs.readFileSync(path.join(repoRoot, "package-lock.json"), "utf8"));
+  const expected = `sha512-${createHash("sha512").update(fs.readFileSync(path.join(vendor, "taskflow-core-1.0.0.tgz"))).digest("base64")}`;
+  assert.equal(lock.packages?.["node_modules/taskflow-core"]?.integrity, expected,
+    "package-lock.json taskflow-core integrity must be recomputed from its vendored tarball");
+});
 
 test("all three fork packages are vendored as tarballs", () => {
   for (const p of PKGS) {

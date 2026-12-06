@@ -203,6 +203,18 @@ if (check) {
         + (differing.length ? ` (e.g. ${differing.slice(0, 3).join(", ")})` : ""));
     }
   }
+  const lockPath = path.join(repo, "package-lock.json");
+  try {
+    const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    const lockIntegrity = lock.packages?.["node_modules/taskflow-core"]?.integrity ?? "<missing>";
+    const tarballPath = path.join(committedDir, "taskflow-core-1.0.0.tgz");
+    const tarballIntegrity = `sha512-${createHash("sha512").update(fs.readFileSync(tarballPath)).digest("base64")}`;
+    if (lockIntegrity !== tarballIntegrity) {
+      problems.push(`package-lock.json taskflow-core integrity mismatch: lock=${lockIntegrity}; tarball=${tarballIntegrity}`);
+    }
+  } catch (error) {
+    problems.push(`cannot verify package-lock.json against taskflow-core tarball (${error.message})`);
+  }
   fs.rmSync(outDir, { recursive: true, force: true });
   if (problems.length) {
     console.error("\nvendor-check FAILED:");
