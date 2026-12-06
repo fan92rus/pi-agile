@@ -5,6 +5,16 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const fail = (message) => { console.error(`QUEUE INIT FAIL: ${message}`); process.exit(1); };
+function writeQueue(queuePath, queue) {
+  const tempPath = `${queuePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
+    fs.renameSync(tempPath, queuePath);
+  } catch (error) {
+    try { fs.unlinkSync(tempPath); } catch {}
+    throw error;
+  }
+}
 const [configPath] = process.argv.slice(2);
 if (!configPath) fail('usage: node queue-init.mjs <config.json>');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -32,5 +42,5 @@ const queue = {
   createdAt: new Date().toISOString(),
 };
 fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
-fs.writeFileSync(config.queuePath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
+writeQueue(config.queuePath, queue);
 process.stdout.write(`${JSON.stringify(queue)}\n`);

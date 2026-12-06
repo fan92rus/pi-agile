@@ -7,6 +7,16 @@ import { acquireQueueLock } from './queue-lock.mjs';
 import { buildQueuedLeafDef } from '../mvp/scripts/inline-leaf.mjs';
 
 const fail = (message) => { console.error(`PREPARE SLOT FAIL: ${message}`); process.exit(1); };
+function writeQueue(queuePath, queue) {
+  const tempPath = `${queuePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
+    fs.renameSync(tempPath, queuePath);
+  } catch (error) {
+    try { fs.unlinkSync(tempPath); } catch {}
+    throw error;
+  }
+}
 const slash = (p) => String(p).replaceAll('\\', '/');
 const [configPath, slotArg] = process.argv.slice(2);
 const slotIndex = Number(slotArg || 0);
@@ -99,7 +109,7 @@ while (queue.pending.length) {
 
 const base = { slot: slotIndex, phaseId: `leaf-slot-${slotIndex}`, taskId: null, ready: false };
 if (!issue) {
-  fs.writeFileSync(config.queuePath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
+  writeQueue(config.queuePath, queue);
   const artifact = { ...base, repo: config.repo, worktreeCwd: '', branch: '', filesHint: '', acceptanceFile: '', criteriaFile: '' };
   fs.writeFileSync(path.join(config.slotArtifactDir, `${config.slots[slotIndex]}.json`), `${JSON.stringify(artifact, null, 2)}\n`, 'utf8');
   process.stdout.write(`${JSON.stringify({ ...artifact, def: idleDef() })}\n`);
@@ -154,6 +164,6 @@ const artifact = {
   reviewerGuardrailsSessionId,
 };
 queue.active.push(taskId);
-fs.writeFileSync(config.queuePath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
+writeQueue(config.queuePath, queue);
 fs.writeFileSync(path.join(config.slotArtifactDir, `${config.slots[slotIndex]}.json`), `${JSON.stringify(artifact, null, 2)}\n`, 'utf8');
 process.stdout.write(`${JSON.stringify({ ...artifact, def })}\n`);

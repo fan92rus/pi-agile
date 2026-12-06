@@ -5,6 +5,16 @@ import path from 'node:path';
 import { writeCampaignReport } from './report.mjs';
 
 const fail = (message) => { console.error(`DYNAMIC REPORT FAIL: ${message}`); process.exit(1); };
+function writeQueue(queuePath, queue) {
+  const tempPath = `${queuePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
+    fs.renameSync(tempPath, queuePath);
+  } catch (error) {
+    try { fs.unlinkSync(tempPath); } catch {}
+    throw error;
+  }
+}
 function campaignArtifactPath(config) {
   return path.join(config.repo, '.pi', 'taskflows', 'results', `campaign-${config.name}.json`);
 }
@@ -57,7 +67,7 @@ for (const id of [...(queue.active || [])]) {
   queue.completed = queue.completed || [];
   if (!queue.completed.includes(id)) queue.completed.push(id);
 }
-if (fs.existsSync(queuePath)) fs.writeFileSync(queuePath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
+if (fs.existsSync(queuePath)) writeQueue(queuePath, queue);
 const queueState = {
   pending: queue.pending || [],
   active: queue.active || [],

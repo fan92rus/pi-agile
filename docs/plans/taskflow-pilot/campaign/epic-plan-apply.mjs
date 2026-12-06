@@ -6,6 +6,16 @@ import { spawnSync } from 'node:child_process';
 import { acquireQueueLock } from './queue-lock.mjs';
 
 const fail = (message) => { console.error(`EPIC PLAN APPLY FAIL: ${message}`); process.exit(1); };
+function writeQueue(queuePath, queue) {
+  const tempPath = `${queuePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
+    fs.renameSync(tempPath, queuePath);
+  } catch (error) {
+    try { fs.unlinkSync(tempPath); } catch {}
+    throw error;
+  }
+}
 const [configPath, idsArg = ''] = process.argv.slice(2);
 if (!configPath) fail('usage: node epic-plan-apply.mjs <config.json> <planner-json|fenced-json|csv-ids>');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -92,7 +102,7 @@ for (const id of ids) {
   applied.push(id);
 }
 fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
-fs.writeFileSync(config.queuePath, `${JSON.stringify(queue, null, 2)}\n`, 'utf8');
+writeQueue(config.queuePath, queue);
 const artifact = { epicId, applied, skipped, pending: queue.pending.length, generatedAt: new Date().toISOString() };
 fs.mkdirSync(path.dirname(config.epicPlanApplyPath), { recursive: true });
 fs.writeFileSync(config.epicPlanApplyPath, `${JSON.stringify(artifact, null, 2)}\n`, 'utf8');
