@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { codeFields } from './inline-leaf.mjs';
 import { BdBoundaryError, normalizeAfterBdWrite, runBd } from './lib/bd-boundary.mjs';
+import { parseOwnerBlocked } from './lib/owner-blocked.mjs';
 
 export function checkFilesHint(filesValue, hintValue) {
   if (hintValue === undefined) return { added: [], removed: [], skipped: true, message: 'PREFLIGHT: drift check skipped (TF_MVP_FILES_HINT not set)' };
@@ -512,6 +513,9 @@ try {
   const metadata = path.join(worktree, '.taskflow-mvp');
   fs.mkdirSync(metadata, { recursive: true });
   fs.writeFileSync(path.join(metadata, 'base-sha.txt'), `${sha.stdout.trim()}\n`, 'utf8');
+  const acceptanceText = fs.readFileSync(acceptance, 'utf8');
+  const ownerBlocked = parseOwnerBlocked(acceptanceText);
+  fs.writeFileSync(path.join(metadata, 'owner-blocked.json'), `${JSON.stringify(ownerBlocked, null, 2)}\n`, 'utf8');
   console.log('PREFLIGHT OK');
 } catch (error) {
   if (created) {
