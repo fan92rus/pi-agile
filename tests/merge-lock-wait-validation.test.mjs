@@ -23,6 +23,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const mvp = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp');
 const gatesScript = path.join(mvp, 'scripts', 'gates.mjs');
 const mergeScript = path.join(mvp, 'scripts', 'merge.mjs');
+const integrationScript = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'integration.mjs');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -51,6 +52,36 @@ test('the shared parser rejects NaN, zero, negative, fractional and overflow wai
       },
       `parseLockWaitMs(${value}) must throw`,
     );
+  }
+});
+
+test('the parser supports caller-specific defaults while retaining the shared default', () => {
+  assert.equal(parseLockWaitMs(undefined), 600000);
+  assert.equal(parseLockWaitMs('', 1_800_000), 1_800_000);
+  assert.equal(parseLockWaitMs('120000', 1_800_000), 120000);
+});
+
+test('integration fails before acquiring the lock for invalid TF_MVP_TEST_LOCK_WAIT_MS', () => {
+  const dir = tempDir();
+  const lock = path.join(dir, 'suite.lock');
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: {} }));
+  try {
+    for (const bad of ['abc', '-1', '0']) {
+      const run = spawnSync(process.execPath, [integrationScript, dir], {
+        cwd: dir,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+        env: { ...process.env, TF_MVP_TEST_LOCK: lock, TF_MVP_TEST_LOCK_WAIT_MS: bad },
+      });
+      const out = `${run.stdout}${run.stderr}`;
+      assert.equal(run.status, 1, `integration must exit 1 for ${bad}: ${out.slice(0, 300)}`);
+      assert.match(out, /INTEGRATION FAIL: TF_MVP_TEST_LOCK_WAIT_MS/);
+      assert.ok(out.includes(bad), `diagnostic must include raw value ${bad}`);
+      assert.equal(fs.existsSync(lock), false, 'withLock must not be entered');
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

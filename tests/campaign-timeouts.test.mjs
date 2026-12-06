@@ -135,6 +135,7 @@ test('script phases stay inside the engine cap and gates holds the suite lock', 
   // pi-agile-7c6.2): both phase scripts call parseLockWaitMs on TF_MVP_TEST_LOCK_WAIT_MS, so
   // they cannot drift apart, and NaN/zero/negative/fractional/overflow fail at phase start.
   const lockSource = fs.readFileSync(path.join(mvp, 'scripts', 'merge-lock.mjs'), 'utf8');
+  const integrationSource = fs.readFileSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'campaign', 'integration.mjs'), 'utf8');
   const mergeWaitDefault = Number(lockSource.match(/DEFAULT_LOCK_WAIT_MS\s*=\s*(\d+)/)?.[1]);
   assert.ok(mergeWaitDefault > 0, 'the shared suite-lock wait default must be a positive number');
   assert.match(mergeSource, /parseLockWaitMs\(process\.env\.TF_MVP_TEST_LOCK_WAIT_MS\)/, 'merge.mjs must parse the suite-lock wait through the shared parser');
@@ -166,6 +167,9 @@ test('script phases stay inside the engine cap and gates holds the suite lock', 
   assert.ok(gatesSourceTimeouts.length > 0, 'gates phases must exist in the templates');
   // One parser, one constant: the sharing is structural now, so the pin checks the call site.
   assert.match(gatesSource, /parseLockWaitMs\(process\.env\.TF_MVP_TEST_LOCK_WAIT_MS\)/, 'gates.mjs must parse the suite-lock wait through the shared parser');
+  assert.match(lockSource, /parseLockWaitMs\(raw,\s*fallbackMs\s*=\s*DEFAULT_LOCK_WAIT_MS\)/, 'the shared parser must accept a caller-specific default');
+  assert.match(integrationSource, /parseLockWaitMs\(process\.env\.TF_MVP_TEST_LOCK_WAIT_MS,\s*1_800_000\)/, 'integration must keep its 1800000 default through the shared parser');
+  assert.doesNotMatch(integrationSource, /Number\(process\.env\.TF_MVP_TEST_LOCK_WAIT_MS\s*\|\|/, 'integration must not retain an inline wait parser');
   for (const t of gatesSourceTimeouts) {
     assert.equal(t, 1_500_000, `gates phase timeout ${t} must stay 1500000`);
     assert.ok(

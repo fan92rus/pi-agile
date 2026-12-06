@@ -17,7 +17,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import os from 'node:os';
 import process from 'node:process';
-import { withLock } from '../mvp/scripts/merge-lock.mjs';
+import { withLock, parseLockWaitMs } from '../mvp/scripts/merge-lock.mjs';
 import { parseCommand } from '../mvp/scripts/lib/test-command.mjs';
 import { suiteEnv } from '../mvp/scripts/lib/suite-env.mjs';
 
@@ -31,7 +31,13 @@ const pairRunId = pairs.find((pair) => pair.startsWith('TF_MVP_RUN_ID='))?.slice
 const runId = process.env.TF_MVP_RUN_ID || pairRunId || 'legacy';
 const record = join(repo, '.pi', 'taskflows', 'results', 'campaign-integration.json');
 const lock = process.env.TF_MVP_TEST_LOCK || join(os.tmpdir(), 'pi-agile-test-suite.lock');
-const waitMs = Number(process.env.TF_MVP_TEST_LOCK_WAIT_MS || 1_800_000);
+let waitMs;
+try {
+  waitMs = parseLockWaitMs(process.env.TF_MVP_TEST_LOCK_WAIT_MS, 1_800_000);
+} catch (error) {
+  console.error(`INTEGRATION FAIL: ${error.message}`);
+  process.exit(1);
+}
 
 function write(payload) {
   mkdirSync(dirname(record), { recursive: true });
