@@ -34,8 +34,13 @@ try {
   const finalCycle = skippedPlaceholder ? null : parseOrNull(finalRaw);
   const finalMalformed = Boolean(finalRaw.trim()) && !finalCycle && !skippedPlaceholder;
   if (finalCycle && typeof finalCycle === 'object') {
-    if (finalCycle.done !== true) throw new Error('final review cycle did not complete');
     if (!Array.isArray(finalCycle.blockers)) throw new Error('final cycle blockers must be an array');
+    if (finalCycle.parked === true && finalCycle.needsAttention
+      && Array.isArray(finalCycle.artifacts) && finalCycle.artifacts.length
+      && finalCycle.artifacts.every((artifact) => typeof artifact === 'string')) {
+      throw new Error(`final cycle parked on owner-blocked artifacts: ${finalCycle.artifacts.join(', ')}`);
+    }
+    if (finalCycle.done !== true) throw new Error('final review cycle did not complete');
     if (finalCycle.needsAttention) throw new Error(finalCycle.needsAttention);
     if (finalCycle.blockers.length) throw new Error(`final blockers remain: ${finalCycle.blockers.join('; ')}`);
   } else {

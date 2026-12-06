@@ -41,22 +41,49 @@ try {
       }
     } catch { /* Missing or malformed history is not evidence of a repeat. */ }
   }
-  const repeated = cycle >= 3 && blockers.find((blocker) => firstSeen.has(blocker)
+  let ownerBlocked = [];
+  try {
+    const declarations = JSON.parse(fs.readFileSync(path.join(dir, 'owner-blocked.json'), 'utf8'));
+    if (Array.isArray(declarations)) ownerBlocked = blockers.flatMap((blocker) => declarations
+      .filter((entry) => {
+        if (!entry || typeof entry.artifact !== 'string' || !entry.artifact) return false;
+        let index = blocker.indexOf(entry.artifact);
+        while (index >= 0) {
+          const previous = blocker[index - 1];
+          const next = blocker[index + entry.artifact.length];
+          if ((previous === undefined || !/[\w.-]/.test(previous))
+            && (next === undefined || !/[\w.-]/.test(next))) return true;
+          index = blocker.indexOf(entry.artifact, index + 1);
+        }
+        return false;
+      })
+      .map((entry) => ({ blocker, artifact: entry.artifact })));
+  } catch { /* No declarations means ordinary reviewer blockers. */ }
+  const blockedSet = new Set(ownerBlocked.map((entry) => entry.blocker));
+  const fixableBlockers = blockers.filter((blocker) => !blockedSet.has(blocker));
+  const artifacts = [...new Set(ownerBlocked.map((entry) => entry.artifact))];
+  const parked = blockers.length > 0 && fixableBlockers.length === 0 && ownerBlocked.length > 0;
+  const repeated = cycle >= 3 && fixableBlockers.find((blocker) => firstSeen.has(blocker)
     && immediatelyPrevious.has(blocker) && twoCyclesBack.has(blocker));
   const exhausted = cycle >= max;
-  const done = blockers.length === 0 || exhausted || Boolean(repeated);
-  const needsAttention = blockers.length && exhausted
+  const done = blockers.length === 0 || exhausted || Boolean(repeated) || parked;
+  const needsAttention = parked
+    ? `parked: owner-blocked artifacts required: ${artifacts.join(', ')}`
+    : fixableBlockers.length && exhausted
     ? `final review still blocked after ${max} cycles: ${blockers.join('; ')}`
     : repeated
       ? `unchanged reviewer blocker repeated: ${repeated} (first seen cycle ${firstSeen.get(repeated)})`
       : null;
   fs.mkdirSync(dir, { recursive: true });
   const blockersFile = `.taskflow-mvp/blockers-cycle-${cycle}.json`;
-  fs.writeFileSync(path.join(cwd, blockersFile), `${JSON.stringify({ cycle, needsFix: blockers.length > 0, blockers, needsAttention }, null, 2)}\n`, 'utf8');
+  fs.writeFileSync(path.join(cwd, blockersFile), `${JSON.stringify({ cycle, needsFix: fixableBlockers.length > 0, blockers: fixableBlockers, blocked: ownerBlocked, needsAttention }, null, 2)}\n`, 'utf8');
   console.log(JSON.stringify({
     cycle,
     done,
-    blockers,
+    blockers: fixableBlockers,
+    blocked: ownerBlocked,
+    parked,
+    artifacts,
     needsAttention,
     reviewedDir: `.taskflow-mvp/snapshots/cycle-${cycle}`,
     blockersFile: `.taskflow-mvp/blockers-cycle-${cycle + 1}.json`,
