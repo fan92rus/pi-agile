@@ -23,7 +23,10 @@ const idleDef = () => ({
 fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
 const releaseQueueLock = acquireQueueLock(config.queuePath);
 process.once('exit', releaseQueueLock);
-const queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8'));
+let queue;
+try { queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8')); }
+catch (error) { fail(`cannot read queue ${config.queuePath}: ${error.message}`); }
+if (!queue || typeof queue !== 'object' || Array.isArray(queue)) fail(`queue ${config.queuePath} is not a JSON object`);
 const [bin, ...prefix] = (String(config.bdBin || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 const bd = (args) => spawnSync(bin, [...prefix, ...args], {
   cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,

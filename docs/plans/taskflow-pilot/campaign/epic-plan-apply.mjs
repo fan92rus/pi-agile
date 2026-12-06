@@ -54,7 +54,8 @@ const releaseQueueLock = acquireQueueLock(config.queuePath);
 process.once('exit', releaseQueueLock);
 let queue;
 try { queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8')); }
-catch { fail(`cannot read queue ${config.queuePath}`); }
+catch (error) { fail(`cannot read queue ${config.queuePath}: ${error.message}`); }
+if (!queue || typeof queue !== 'object' || Array.isArray(queue)) fail(`queue ${config.queuePath} is not a JSON object`);
 queue.pending = Array.isArray(queue.pending) ? queue.pending.map(String) : [];
 queue.active = Array.isArray(queue.active) ? queue.active.map(String) : [];
 queue.completed = Array.isArray(queue.completed) ? queue.completed.map(String) : [];

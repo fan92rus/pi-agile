@@ -32,13 +32,15 @@ function dynamicFixture(name, slotNames) {
   const config = {
     name, repo: dir, flowProjectRoot: dir,
     slotArtifactDir, slots: slotNames,
+    epicId: 'E-1', epicPlanApplyPath: path.join(stateDir, 'epic-plan-apply.json'),
     queuePath: path.join(stateDir, `queue-${name}.json`),
   };
   const configPath = path.join(stateDir, 'config.json');
   fs.writeFileSync(configPath, JSON.stringify(config));
-  const run = () => spawnSync(process.execPath, [dynamicReport, configPath], { encoding: 'utf8', windowsHide: true });
+  const runScript = (script, ...args) => spawnSync(process.execPath, [path.join(campaignDir, script), configPath, ...args], { encoding: 'utf8', windowsHide: true });
+  const run = () => runScript('dynamic-report.mjs');
   return {
-    dir, config, configPath, slotArtifactDir, resultsDir, run,
+    dir, config, configPath, slotArtifactDir, resultsDir, run, runScript,
     cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -213,4 +215,46 @@ test('campaign report reports a non-object result as invalid-artifact instead of
   assert.equal(printed.status, 'failed');
   assert.equal(printed.tasks[0].status, 'invalid-artifact');
   assert.match(printed.tasks[0].error, /not a JSON object/);
+});
+
+// pi-agile-7c6.8: top-level queue.json reads must diagnose corrupt input rather than expose
+// SyntaxError/TypeError stacks or swallow the parse reason.
+const brokenQueue = '{"pending": [';
+const nonObjectQueues = ['null', '[]', '"text"', '42'];
+
+function assertQueueError(result, fx, message) {
+  assert.equal(result.status, 1, `expected phase failure, got ${result.status}: ${result.stderr}`);
+  assert.ok(result.stderr.includes(fx.config.queuePath), `diagnostic must name queue file: ${result.stderr}`);
+  assert.match(result.stderr, message);
+  assert.doesNotMatch(result.stderr, /SyntaxError|TypeError/);
+}
+
+test('dynamic-report diagnoses invalid-JSON and non-object queue files', (t) => {
+  for (const [index, contents] of [brokenQueue, ...nonObjectQueues].entries()) {
+    const fx = dynamicFixture(`bad-queue-report-${index}`, ['slot-0']);
+    t.after(fx.cleanup);
+    fs.writeFileSync(fx.config.queuePath, contents);
+    const result = fx.run();
+    assertQueueError(result, fx, contents === brokenQueue ? /cannot read queue.*Unexpected end of JSON input/ : /is not a JSON object/);
+  }
+});
+
+test('prepare-slot diagnoses invalid-JSON and non-object queue files', (t) => {
+  for (const [index, contents] of [brokenQueue, ...nonObjectQueues].entries()) {
+    const fx = dynamicFixture(`bad-queue-slot-${index}`, ['slot-0']);
+    t.after(fx.cleanup);
+    fs.writeFileSync(fx.config.queuePath, contents);
+    const result = fx.runScript('prepare-slot.mjs', '0');
+    assertQueueError(result, fx, contents === brokenQueue ? /cannot read queue.*Unexpected end of JSON input/ : /is not a JSON object/);
+  }
+});
+
+test('epic-plan-apply diagnoses invalid-JSON and non-object queue files', (t) => {
+  for (const [index, contents] of [brokenQueue, ...nonObjectQueues].entries()) {
+    const fx = dynamicFixture(`bad-queue-epic-${index}`, ['slot-0']);
+    t.after(fx.cleanup);
+    fs.writeFileSync(fx.config.queuePath, contents);
+    const result = fx.runScript('epic-plan-apply.mjs', 'NEW-1');
+    assertQueueError(result, fx, contents === brokenQueue ? /cannot read queue.*Unexpected end of JSON input/ : /is not a JSON object/);
+  }
 });

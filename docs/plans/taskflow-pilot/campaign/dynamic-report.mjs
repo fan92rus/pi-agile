@@ -12,8 +12,13 @@ const [configPath] = process.argv.slice(2);
 if (!configPath) fail('usage: node dynamic-report.mjs <config.json>');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 const queuePath = config.queuePath;
-const queue = fs.existsSync(queuePath) ? JSON.parse(fs.readFileSync(queuePath, 'utf8')) : {};
 const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+let queue = {};
+if (fs.existsSync(queuePath)) {
+  try { queue = JSON.parse(fs.readFileSync(queuePath, 'utf8')); }
+  catch (error) { fail(`cannot read queue ${queuePath}: ${error.message}`); }
+  if (!isPlainObject(queue)) fail(`queue ${queuePath} is not a JSON object`);
+}
 // A corrupt artifact must never read as merged: blockers has to be a real (empty) array and the
 // result itself has to be an object — a string/number here used to be able to flip a failed
 // leaf into ok (pi-agile-7c6.4).
