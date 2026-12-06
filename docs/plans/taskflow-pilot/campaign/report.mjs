@@ -9,11 +9,15 @@ function newestRunState(flowRoot, campaignName, runId = '') {
   const dir = path.join(flowRoot || '.', '.pi', 'taskflows', 'runs', campaignName);
   if (!fs.existsSync(dir)) return null;
   const files = fs.readdirSync(dir)
-    .filter((name) => name.endsWith('.json') && (!runId || name === `${runId}.json`))
+    .filter((name) => name.endsWith('.json'))
     .map((name) => ({ name, mtime: fs.statSync(path.join(dir, name)).mtimeMs }))
     .sort((a, b) => b.mtime - a.mtime);
   if (!files.length) return null;
-  try { return JSON.parse(fs.readFileSync(path.join(dir, files[0].name), 'utf8')); } catch { return null; }
+  // The fifth CLI arg is the campaign tailRunId used to scope result artifacts; the run-state
+  // file is named after the Taskflow run id. Prefer an exact match, but fall back to the newest
+  // state of this campaign when the ids differ (the normal detached-launch case).
+  const chosen = files.find((file) => file.name === `${runId}.json`) ?? files[0];
+  try { return JSON.parse(fs.readFileSync(path.join(dir, chosen.name), 'utf8')); } catch { return null; }
 }
 function tokensOf(result, usage) {
   const fresh = Number(result?.freshTokens ?? ((Number(usage?.input) || 0) + (Number(usage?.output) || 0))) || 0;

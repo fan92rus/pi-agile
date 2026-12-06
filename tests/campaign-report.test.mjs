@@ -277,6 +277,33 @@ test('campaign report accepts current-run integration evidence', () => {
   }
 });
 
+test('campaign report accepts integration evidence when tailRunId differs from run-state filename', () => {
+  const repo = tempRepo();
+  const flowRoot = tempRepo();
+  try {
+    const results = path.join(repo, '.pi', 'taskflows', 'results');
+    fs.mkdirSync(results, { recursive: true });
+    fs.writeFileSync(path.join(results, 'T-OK.tail-9f77.json'), JSON.stringify(result('merged')));
+    fs.writeFileSync(path.join(results, 'campaign-integration.json'), JSON.stringify({
+      runId: 'tail-9f77', ok: true, command: 'npm run test:integration', exitCode: 0,
+    }));
+    const runs = path.join(flowRoot, '.pi', 'taskflows', 'runs', 'wave-tail');
+    fs.mkdirSync(runs, { recursive: true });
+    fs.writeFileSync(path.join(runs, 'tf-run-1.json'), JSON.stringify({
+      phases: { 'campaign-integration': { status: 'done' } },
+    }));
+
+    const output = run(repo, 'T-OK', 'wave-tail', flowRoot, 'tail-9f77');
+    assert.equal(output.status, 0, output.stderr);
+    assert.deepEqual(output.stdout && JSON.parse(output.stdout).integration, {
+      runId: 'tail-9f77', ok: true, command: 'npm run test:integration', exitCode: 0,
+    });
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(flowRoot, { recursive: true, force: true });
+  }
+});
+
 test('campaign report surfaces operator WIP retained in a stash (2026-12-03)', () => {
   const repo = tempRepo();
   try {
