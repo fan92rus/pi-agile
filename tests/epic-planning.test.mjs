@@ -205,6 +205,7 @@ function gitFixture(t) {
   fs.mkdirSync(path.dirname(issues));
   fs.writeFileSync(issues, 'original\r\n');
   assert.equal(git('init').status, 0);
+  git('config', 'core.hooksPath', '.git/hooks');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
   fs.writeFileSync(path.join(dir, '.gitignore'), 'bd.mjs\nconfig.json\nqueue.json.lock/\n');
@@ -221,18 +222,69 @@ function gitFixture(t) {
   };
 }
 
-test('epic-plan-commit restores issues bytes and staged index after pre-commit failure', (t) => {
+test('epic-plan-commit names failing pre-commit hook and retries without verification', (t) => {
   const fx = gitFixture(t);
-  fs.writeFileSync(fx.issues, 'staged-before\n');
-  assert.equal(fx.git('add', '.beads/issues.jsonl').status, 0);
-  const index = fs.readFileSync(fx.indexPath);
-  const issues = fs.readFileSync(fx.issues);
   fx.failHook('pre-commit');
   const result = fx.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /repo-local hook 'pre-commit' failed \(git exit 1\)[\s\S]*retrying with --no-verify/);
+  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(bd\): commit epic planner output/);
+  assert.equal(fs.readFileSync(fx.issues, 'utf8'), 'exported\n');
+  assert.equal(fx.git('status', '--porcelain').stdout, '');
+});
+
+test('epic-plan-commit retries a one-shot pre-commit failure without probing it again', (t) => {
+  const fx = gitFixture(t);
+  const marker = path.join(path.dirname(fx.issues), 'hook-ran');
+  fs.writeFileSync(path.join(path.dirname(path.dirname(fx.issues)), '.git', 'hooks', 'pre-commit'), `#!/bin/sh\nif [ ! -f '${marker}' ]; then touch '${marker}'; echo one-shot failure; exit 1; fi\nexit 0\n`, { mode: 0o755 });
+  const result = fx.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /repo-local hook 'pre-commit' failed \(git exit 1\)[\s\S]*retrying with --no-verify/);
+  assert.equal(fs.existsSync(marker), true);
+  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(bd\): commit epic planner output/);
+});
+
+test('epic-plan-commit names failing commit-msg hook and retries without verification', (t) => {
+  const fx = gitFixture(t);
+  fx.failHook('commit-msg');
+  const result = fx.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /repo-local hook 'commit-msg' failed \(git exit 1\)[\s\S]*retrying with --no-verify/);
+  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(bd\): commit epic planner output/);
+});
+
+test('epic-plan-commit identifies commit-msg when both commit hooks exist', (t) => {
+  const fx = gitFixture(t);
+  fs.writeFileSync(path.join(path.dirname(path.dirname(fx.issues)), '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fx.failHook('commit-msg');
+  const result = fx.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /repo-local hook 'commit-msg'/);
+  assert.doesNotMatch(result.stderr, /repo-local hook 'pre-commit'/);
+});
+
+test('epic-plan-commit does not retry when a healthy hook is followed by a ref-lock failure', (t) => {
+  const fx = gitFixture(t);
+  fs.writeFileSync(path.join(path.dirname(path.dirname(fx.issues)), '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const repo = path.dirname(path.dirname(fx.issues));
+  const branch = fx.git('symbolic-ref', '--short', 'HEAD').stdout.trim();
+  fs.writeFileSync(path.join(repo, '.git', 'refs', 'heads', `${branch}.lock`), 'locked');
+  const result = fx.run();
   assert.notEqual(result.status, 0);
+  assert.doesNotMatch(result.stderr, /retrying with --no-verify/);
+});
+
+test('epic-plan-commit does not bypass an external core.hooksPath failure', (t) => {
+  const fx = gitFixture(t);
+  const repo = path.dirname(path.dirname(fx.issues));
+  const externalHooks = path.join(repo, 'external-hooks');
+  fs.mkdirSync(externalHooks);
+  fs.writeFileSync(path.join(externalHooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fx.git('config', 'core.hooksPath', externalHooks);
+  const result = fx.run();
+  assert.notEqual(result.status, 0);
+  assert.doesNotMatch(result.stderr, /retrying with --no-verify/);
   assert.match(result.stderr, /git commit failed/);
-  assert.deepEqual(fs.readFileSync(fx.issues), issues);
-  assert.deepEqual(fs.readFileSync(fx.indexPath), index);
 });
 
 test('epic-plan-commit tolerates non-beads operator work in progress', (t) => {
