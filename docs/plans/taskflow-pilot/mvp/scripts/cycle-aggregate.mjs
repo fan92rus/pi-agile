@@ -17,12 +17,36 @@ try {
   const reviews = [parse('TF_MVP_REVIEW_CORRECTNESS_JSON'), parse('TF_MVP_REVIEW_GUARDRAILS_JSON')];
   if (reviews.some((r) => !r)) throw new Error('missing reviewer JSON');
   const blockers = [];
+  const minorFindings = [];
+  const structured = [];
   for (const [i, review] of reviews.entries()) {
     const label = i === 0 ? 'correctness' : 'guardrails';
     const verdict = String(review.verdict || '').toLowerCase();
     const list = Array.isArray(review.blockers) ? [...review.blockers] : [];
     if (verdict !== 'pass' && !list.length) list.push(review.reason || 'review did not pass');
-    for (const item of list) blockers.push(`[-${label}] ${typeof item === 'string' ? item : JSON.stringify(item)}`);
+    for (const item of list) {
+      if (typeof item === 'string') {
+        blockers.push(`[-${label}] ${item}`);
+        continue;
+      }
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const evidence = typeof item.evidence === 'string' ? item.evidence : '';
+      const validEvidence = evidence.trim() && /[^\s:]+:\d+/.test(evidence);
+      const source = item.acceptanceItem || item.guardrail || item.guardrailRule || item.regressionSource;
+      const gateName = typeof item.deterministicGate === 'string' ? item.deterministicGate
+        : typeof item.gateName === 'string' ? item.gateName : '';
+      const regressionSource = typeof item.concreteRegression === 'string' ? item.concreteRegression
+        : typeof item.regressionSource === 'string' ? item.regressionSource : '';
+      const deterministicException = gateName || regressionSource;
+      if (!validEvidence || (!source && !deterministicException)) {
+        minorFindings.push(item);
+        continue;
+      }
+      const text = item.description || item.title || JSON.stringify(item);
+      const blocker = `[-${label}] ${text}`;
+      blockers.push(blocker);
+      structured.push({ blocker, evidence, source: source || deterministicException });
+    }
   }
   const dir = path.join(cwd, '.taskflow-mvp');
   const firstSeen = new Map();
@@ -65,18 +89,48 @@ try {
   const parked = blockers.length > 0 && fixableBlockers.length === 0 && ownerBlocked.length > 0;
   const repeated = cycle >= 3 && fixableBlockers.find((blocker) => firstSeen.has(blocker)
     && immediatelyPrevious.has(blocker) && twoCyclesBack.has(blocker));
+  const driftScopes = [];
+  if (cycle >= 4) {
+    for (const current of structured.filter((entry) => fixableBlockers.includes(entry.blocker))) {
+      const file = current.evidence.match(/([^\s:]+):\d+/)?.[1];
+      if (!file) continue;
+      const previous = [];
+      for (let n = 1; n < cycle; n += 1) {
+        try {
+          const artifact = JSON.parse(fs.readFileSync(path.join(dir, `blockers-cycle-${n}.json`), 'utf8'));
+          const fixableHistory = Array.isArray(artifact.blockers) ? new Set(artifact.blockers) : new Set();
+          const match = (artifact.structuredBlockers || []).find((entry) => fixableHistory.has(entry.blocker)
+            && entry.source === current.source && entry.evidence.match(/([^\s:]+):\d+/)?.[1] === file);
+          if (match) previous.push({ cycle: n, entry: match });
+        } catch { /* Missing history does not count toward drift. */ }
+      }
+      const recent = previous.slice(-3);
+      if (recent.length === 3 && recent[0].cycle === cycle - 3
+        && recent.every((item) => item.entry.blocker !== current.blocker)
+        && new Set([...recent.map((item) => item.entry.blocker), current.blocker]).size === 4) {
+        const evidenceIsUnchanged = recent.every((item) => item.entry.evidence === current.evidence);
+        driftScopes.push({ file, firstSeen: previous[0].cycle, evidenceIsUnchanged });
+      }
+    }
+  }
+  const drift = driftScopes.find((scope) => scope.evidenceIsUnchanged) || driftScopes[0];
+  const driftStops = cycle >= 5 && driftScopes.some((scope) => scope.evidenceIsUnchanged);
   const exhausted = cycle >= max;
-  const done = blockers.length === 0 || exhausted || Boolean(repeated) || parked;
+  const done = blockers.length === 0 || exhausted || Boolean(repeated) || parked || driftStops;
   const needsAttention = parked
     ? `parked: owner-blocked artifacts required: ${artifacts.join(', ')}`
     : fixableBlockers.length && exhausted
     ? `final review still blocked after ${max} cycles: ${blockers.join('; ')}`
     : repeated
       ? `unchanged reviewer blocker repeated: ${repeated} (first seen cycle ${firstSeen.get(repeated)})`
-      : null;
+      : drift
+        ? `same-scope blocker drift at ${drift.file} (first seen cycle ${drift.firstSeen})`
+        : null;
   fs.mkdirSync(dir, { recursive: true });
   const blockersFile = `.taskflow-mvp/blockers-cycle-${cycle}.json`;
-  fs.writeFileSync(path.join(cwd, blockersFile), `${JSON.stringify({ cycle, needsFix: fixableBlockers.length > 0, blockers: fixableBlockers, blocked: ownerBlocked, needsAttention }, null, 2)}\n`, 'utf8');
+  const minorFile = `.taskflow-mvp/minor-findings-cycle-${cycle}.json`;
+  fs.writeFileSync(path.join(cwd, minorFile), `${JSON.stringify(minorFindings, null, 2)}\n`, 'utf8');
+  fs.writeFileSync(path.join(cwd, blockersFile), `${JSON.stringify({ cycle, needsFix: fixableBlockers.length > 0, blockers: fixableBlockers, blocked: ownerBlocked, needsAttention, structuredBlockers: structured.filter((entry) => fixableBlockers.includes(entry.blocker)) }, null, 2)}\n`, 'utf8');
   console.log(JSON.stringify({
     cycle,
     done,
