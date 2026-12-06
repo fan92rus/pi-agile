@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { getTaskflowHost, taskflowLaunchTool, DEFAULT_WAIT_TIMEOUT_MS } from "../extensions/pi-agile/taskflow-launch.ts";
 import { createDetachedRunView } from "../node_modules/pi-taskflow/dist/detached-view.js";
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
@@ -215,6 +216,32 @@ test("campaign start rejects host without listRuns/list", async () => {
   const result = await run({ flow: "agile-campaign-EPIC", ownership: "detached" });
   assert.equal(result.ok, false);
   assert.match(result.error.message, /listRuns\(\) or list\(\)/);
+});
+
+test("agile_run schema exposes an optional orchestratorTarget", () => {
+  const source = fs.readFileSync(new URL("../extensions/pi-agile/index.ts", import.meta.url), "utf8");
+  assert.match(source, /orchestratorTarget:\s*Type\.Optional\(Type\.String\(\{\s*description:\s*"Session id campaign children should bridge to"\s*\}\)\)/);
+});
+
+test("runLaunch passes orchestratorTarget to host launch and preserves the default when absent", async () => {
+  const fx = fixture();
+  const rows = { EPIC: { id: "EPIC", status: "open" }, "TASK-1": { id: "TASK-1", status: "open", description: "Files: one.mjs\\nAcceptance: passes" } };
+  const run = async ([cmd, ...args]) => JSON.stringify(cmd === "show"
+    ? args.slice(0, -1).map((id) => rows[id])
+    : args[1] === "EPIC" ? [{ id: "TASK-1" }] : []);
+  const original = process.env.PI_INTERCOM_SESSION_ID;
+  const seen = [];
+  fx.host.launch = async (...args) => { seen.push(process.env.PI_INTERCOM_SESSION_ID); return { runId: "run-1", state: { status: "running" } }; };
+  const opts = { cwd: process.cwd(), run, getHost: () => fx.host };
+  try {
+    await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test", orchestratorTarget: "supervisor-session" }, opts);
+    assert.equal(seen[0], "supervisor-session");
+    await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test" }, opts);
+    assert.equal(seen[1], original, "absence leaves the current session environment unchanged");
+  } finally {
+    if (original === undefined) delete process.env.PI_INTERCOM_SESSION_ID;
+    else process.env.PI_INTERCOM_SESSION_ID = original;
+  }
 });
 
 test("campaign start sends the trusted inline definition directly to host.launch", async () => {
