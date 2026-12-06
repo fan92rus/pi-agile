@@ -156,31 +156,6 @@
         "target": "parent",
         "timeoutMs": 600000
       },
-      "output": "json",
-      "expect": {
-        "type": "object",
-        "required": [
-          "summary",
-          "filesChanged"
-        ],
-        "properties": {
-          "summary": {
-            "type": "string"
-          },
-          "filesChanged": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "decisions": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
       "dependsOn": [
         "task-packet"
       ],
@@ -215,8 +190,6 @@
       "tools": ["read", "grep", "find", "ls", "edit", "write", "bash"],
       "session": { "id": "{args.sessionId}", "cleanup": "run" },
       "supervisor": { "target": "parent", "timeoutMs": 600000 },
-      "output": "json",
-      "expect": { "type": "object", "required": ["summary", "filesChanged"], "properties": { "summary": { "type": "string" }, "filesChanged": { "type": "array", "items": { "type": "string" } }, "decisions": { "type": "array", "items": { "type": "string" } } } },
       "dependsOn": ["gates"],
       "task": "Continue the SAME worker session. Initial gate status: {steps.gates.json}. If needsRepair is true, inspect .taskflow-mvp/gates.log and use it as blocker input to fix the failing tests/code. This is the first repair cycle, bounded by {args.maxCycles}; do not exceed that limit. If needsRepair is false, make no changes and return a no-op summary. HARD RULES: never call bd, never commit/push, never edit .beads/ or .taskflow-mvp/ except .taskflow-mvp/worker.json. Run targeted tests for changed files, not the full suite. OUTPUT-SIZE HARD RULE: redirect verbose commands to a file and inspect only a tail. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[],\"decisions\":[]}"
     },
@@ -248,8 +221,6 @@
       "session": {"id":"{args.plannerSessionId}","cleanup":"run"},
       "supervisor": {"target": "parent", "timeoutMs": 600000},
       "idempotent": false,
-      "output": "json",
-      "expect": {"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["ready","needsLeadDecision"]},"createdIds":{"type":"array"},"dependencies":{"type":"array"},"reason":{"type":"string"},"learned":{},"leadQuestion":{}}},
       "dependsOn": ["planning-context"],
       "task": "You are a trusted planner with bash and bd access. First inspect .taskflow-mvp/planning-context.json, `bd ready --json`, and existing queue JSON. Search for duplicate titles before creating; update an existing open task instead of duplicating the same work. Create tasks with `bd create --title ... -d ... --json`, under --parent {args.queueParent} when provided; add label using `bd label add <id> tf-queued`; link with `bd dep add <issue-id> <depends-on-id>` (second id is blocker), using --type related|discovered-from|tracks where appropriate. Every created description must contain Files: (or Файлы:) and Acceptance:. Append every created id to pending in absolute queue file {args.queuePath} when non-empty, preserving valid JSON. Never close, reopen, mutate current task {args.taskId}, commit, push, or edit .beads/ manually. Before creating, linking or rewording any task, use contact_supervisor with reason need_decision to agree important product/architecture decisions, ambiguous scope, conflicting or duplicate work, and unclear task wording that affects Files:/Acceptance: boundaries. Ask one concise question with options and your recommendation, wait for the answer, then continue in the same turn; do not ask about trivia. Use persistent session memory and digest to identify follow-up tasks after prior work; if none, ready with empty createdIds. Return JSON only with action ready/needsLeadDecision, createdIds, dependencies, reason, learned, leadQuestion. ready means tasks sane and leaf may continue.\nROUND DIGEST: {args.roundDigest}\nWORK RESULT:\n{steps.work.output}"
     },
@@ -381,31 +352,6 @@
       "supervisor": {
         "target": "parent",
         "timeoutMs": 600000
-      },
-      "output": "json",
-      "expect": {
-        "type": "object",
-        "required": [
-          "summary",
-          "filesChanged"
-        ],
-        "properties": {
-          "summary": {
-            "type": "string"
-          },
-          "filesChanged": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "decisions": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
       },
       "when": "{steps.review-gate.json.needsFix} == true",
       "dependsOn": [

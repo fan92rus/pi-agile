@@ -222,8 +222,15 @@ test('property: inline planner flow preserves per-round contract', async (t) => 
       assert.deepEqual(plan.supervisor, { target: 'parent', timeoutMs: 600000 });
       assert.ok(plan.task.includes('contact_supervisor') && plan.task.includes('need_decision'));
       assert.equal(plan.idempotent, false);
-      assert.ok(plan.expect.properties.action.enum.includes('ready'));
-      assert.ok(plan.expect.properties.action.enum.includes('needsLeadDecision'));
+      for (const phase of flow.phases.filter((item) => item.type === 'agent')) {
+        assert.equal(phase.output, undefined, `flow.json:${phase.id} output`);
+        assert.equal(phase.expect, undefined, `flow.json:${phase.id} expect`);
+      }
+      const finalCycle = JSON.parse(fs.readFileSync(path.join(repoRoot, 'docs/plans/taskflow-pilot/mvp/final-cycle.json'), 'utf8'));
+      for (const phase of finalCycle.phases.filter((item) => item.type === 'agent')) {
+        assert.equal(phase.output, undefined, `final-cycle.json:${phase.id} output`);
+        assert.equal(phase.expect, undefined, `final-cycle.json:${phase.id} expect`);
+      }
       const renderedTask = plan.task.replace(/\{args\.(\w+)\}/g, (original, key) => flow.args[key]?.default ?? original);
       for (const text of ['ROUND DIGEST', roundDigest, queuePath, queueParent, taskId, 'bd create', 'dep', 'label']) assert.ok(renderedTask.includes(text), `missing ${text}`);
       const repair = flow.phases.find((phase) => phase.id === 'final-cycles').def.phases[0].def;

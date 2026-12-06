@@ -77,6 +77,17 @@ test('campaign builds get distinct tail run ids even under a frozen clock', asyn
   }
 });
 
+test('agent phases in both leaf templates have no engine JSON output contract', async () => {
+  for (const file of ['flow.json', 'final-cycle.json']) {
+    const template = JSON.parse(await fs.readFile(
+      fileURLToPath(new URL(`../docs/plans/taskflow-pilot/mvp/${file}`, import.meta.url)), 'utf8'));
+    for (const phase of template.phases.filter((item) => item.type === 'agent')) {
+      assert.equal(phase.output, undefined, `${file}:${phase.id} output`);
+      assert.equal(phase.expect, undefined, `${file}:${phase.id} expect`);
+    }
+  }
+});
+
 test('reviewer phases stay text-bound so fenced JSON reaches the shared parser', async () => {
   const fx = fixture([row('T-a')]);
   const { def } = await fx.build({ tasks: ['T-a'] });

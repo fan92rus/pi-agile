@@ -39,7 +39,15 @@ test('generated leaf passes planner wiring without mutating the current task', (
   assert.equal(plan.session.id, '{args.plannerSessionId}');
   assert.equal(plan.session.cleanup, 'run');
   assert.equal(plan.idempotent, false);
-  assert.deepEqual(plan.expect.properties.action.enum, ['ready', 'needsLeadDecision']);
+  for (const phase of flow.phases.filter((item) => item.type === 'agent')) {
+    assert.equal(phase.output, undefined, `flow.json:${phase.id} output`);
+    assert.equal(phase.expect, undefined, `flow.json:${phase.id} expect`);
+  }
+  const finalCycle = JSON.parse(fs.readFileSync(path.join(root, '..', 'final-cycle.json'), 'utf8'));
+  for (const phase of finalCycle.phases.filter((item) => item.type === 'agent')) {
+    assert.equal(phase.output, undefined, `final-cycle.json:${phase.id} output`);
+    assert.equal(phase.expect, undefined, `final-cycle.json:${phase.id} expect`);
+  }
   assert.match(plan.task, /ROUND DIGEST/);
   assert.match(plan.task, /queue/);
   assert.match(plan.task, /bd create/);

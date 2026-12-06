@@ -68,11 +68,14 @@ test('invalid cycle aggregate fails with a named cycle-result phase error', () =
   assert.match(result.stderr, /CYCLE RESULT FAIL: cycle-aggregate returned no boolean done status/);
 });
 
-test('final-fix output is constrained to its declared JSON contract', () => {
+test('agent phases in both leaf templates have no engine JSON output contract', () => {
+  for (const file of ['flow.json', 'final-cycle.json']) {
+    const def = JSON.parse(fs.readFileSync(path.join(mvp, file), 'utf8'));
+    for (const phase of def.phases.filter((item) => item.type === 'agent')) {
+      assert.equal(phase.output, undefined, `${file}:${phase.id} output`);
+      assert.equal(phase.expect, undefined, `${file}:${phase.id} expect`);
+    }
+  }
   const def = JSON.parse(fs.readFileSync(path.join(mvp, 'final-cycle.json'), 'utf8'));
-  const fix = def.phases.find((phase) => phase.id === 'final-fix');
-  const result = def.phases.find((phase) => phase.id === 'cycle-result');
-  assert.equal(fix.output, 'json');
-  assert.deepEqual(fix.expect.required, ['summary', 'filesChanged', 'decisions']);
-  assert.equal(result.final, true);
+  assert.equal(def.phases.find((phase) => phase.id === 'cycle-result').final, true);
 });
