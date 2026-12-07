@@ -31,7 +31,8 @@ export function resumePlan({ checkpoint, gatesLog, reviewGate, mainSha }) {
   if (!/^GATES OK\s*$/m.test(String(gatesLog ?? ''))) return { verdict: 'full', reason: 'gates are not OK' };
   if (!reviewGate || reviewGate.runId !== checkpoint.runId) return { verdict: 'full', reason: 'review gate stamp is absent or foreign' };
   if (reviewGate.initialPass !== true) return { verdict: 'full', reason: 'review gate did not pass' };
-  if (Array.isArray(reviewGate.blockers) && reviewGate.blockers.length) return { verdict: 'full', reason: 'review gate has blockers' };
+  if (!Array.isArray(reviewGate.blockers)) return { verdict: 'full', reason: 'review gate blockers are malformed' };
+  if (reviewGate.blockers.length) return { verdict: 'full', reason: 'review gate has blockers' };
   return {
     verdict: `resume at ${checkpoint.phase}`,
     phase: checkpoint.phase,

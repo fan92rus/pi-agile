@@ -291,6 +291,17 @@ test('resume plan only resumes a fully stamped checkpoint on the same base', () 
     assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, runId: 'other' } }).verdict, 'full');
     assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, initialPass: false } }).verdict, 'full');
     assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, blockers: ['x'] } }).verdict, 'full');
+    const malformedBlockers = fc.constantFrom('blocked', {}, 1, true, null);
+    fc.assert(fc.property(malformedBlockers, (blockers) => {
+      const result = resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, blockers } });
+      assert.equal(result.verdict, 'full', `malformed blockers ${JSON.stringify(blockers)} must fail closed`);
+    }), { numRuns: RUNS });
+    fc.assert(fc.property(fc.array(fc.anything(), { minLength: 1, maxLength: 5 }), (blockers) => {
+      assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, blockers } }).verdict, 'full', 'non-empty blockers must fail closed');
+    }), { numRuns: RUNS });
+    fc.assert(fc.property(fc.constant([]), (blockers) => {
+      assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, blockers } }).verdict, 'resume at gates', 'empty blockers allow stamped resume');
+    }), { numRuns: RUNS });
   }), { numRuns: RUNS });
 });
 
