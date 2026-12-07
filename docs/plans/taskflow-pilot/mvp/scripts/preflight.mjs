@@ -288,6 +288,9 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, re
     throw new Error(`Worktree path resolves to the base repository; refusing to modify ${repo}`);
   }
   const baseSha = head ?? run(repo, ['rev-parse', 'HEAD']).stdout.trim();
+  if (actualCommonDir !== expectedCommonDir || currentBranch.stdout.trim() !== branch) {
+    throw new Error(`Existing worktree at ${worktree} belongs to a different repository or branch (expected ${branch}); remove it and retry`);
+  }
   const checkpointFile = path.join(worktree, '.taskflow-mvp', 'resume-checkpoint.json');
   const checkpoint = parseResumeCheckpoint(fs.existsSync(checkpointFile) ? fs.readFileSync(checkpointFile, 'utf8') : null);
   const workHead = run(worktree, ['rev-parse', 'HEAD']).stdout.trim();
@@ -297,9 +300,6 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, re
     // Everything else still goes through the salvage + cleanup path below (pi-agile-5oj.3).
     log(`WORKSPACE: preserving stamped resume checkpoint ${resumeRunId} at ${worktree}`);
     return { mode: 'reused', resumedRunId: resumeRunId };
-  }
-  if (actualCommonDir !== expectedCommonDir || currentBranch.stdout.trim() !== branch) {
-    throw new Error(`Existing worktree at ${worktree} belongs to a different repository or branch (expected ${branch}); remove it and retry`);
   }
   const status = run(worktree, ['status', '--porcelain', '--untracked-files=all']);
   if (status.status !== 0) throw new Error(`Could not inspect existing worktree at ${worktree}: ${(status.stderr || '').trim()}`);

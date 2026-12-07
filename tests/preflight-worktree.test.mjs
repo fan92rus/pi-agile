@@ -4,10 +4,70 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const preflight = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'preflight.mjs');
+const { acquireWorkspace } = await import(pathToFileURL(preflight));
+
+test('matching resume checkpoint is refused for a foreign common dir', () => {
+  assertResumeIdentityRefused('foreign');
+});
+
+test('matching resume checkpoint is refused for the wrong branch', () => {
+  assertResumeIdentityRefused('branch');
+});
+
+test('matching checkpoint is reused for the same repository and branch', () => {
+  assertResumeIdentityRefused('valid');
+});
+
+function assertResumeIdentityRefused(kind) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-resume-'));
+  try {
+    const repo = path.join(dir, 'repo');
+    const worktree = path.join(dir, 'wt');
+    const foreign = path.join(dir, 'foreign');
+    fs.mkdirSync(repo);
+    const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+    const init = (root) => {
+      fs.mkdirSync(root, { recursive: true });
+      assert.equal(git(root, ['init', '-q']).status, 0);
+      git(root, ['config', 'user.email', 'test@example.com']);
+      git(root, ['config', 'user.name', 'Test']);
+      fs.writeFileSync(path.join(root, 'base.txt'), 'base\n');
+      assert.equal(git(root, ['add', '.']).status, 0);
+      const tree = git(root, ['write-tree']).stdout.trim();
+      const commit = git(root, ['commit-tree', tree, '-m', 'initial']);
+      assert.equal(commit.status, 0, commit.stderr);
+      assert.equal(git(root, ['update-ref', 'HEAD', commit.stdout.trim()]).status, 0);
+    };
+    init(repo);
+    if (kind === 'foreign') {
+      init(foreign);
+      assert.equal(git(foreign, ['worktree', 'add', '-b', 'tf-campaign/test', worktree]).status, 0);
+    } else {
+      assert.equal(git(repo, ['worktree', 'add', '-b', kind === 'branch' ? 'other' : 'tf-campaign/test', worktree]).status, 0);
+    }
+    const sha = git(worktree, ['rev-parse', 'HEAD']).stdout.trim();
+    const metadata = path.join(worktree, '.taskflow-mvp');
+    fs.mkdirSync(metadata);
+    fs.writeFileSync(path.join(metadata, 'resume-checkpoint.json'), JSON.stringify({ runId: 'resume-1', baseSha: sha, phase: 'gates' }));
+    const invoke = () => acquireWorkspace({
+      repo, worktree, branch: 'tf-campaign/test', head: sha, resumeRunId: 'resume-1', log() {},
+      git: (cwd, args) => {
+        if (kind === 'foreign' && args[0] === 'worktree' && args[1] === 'list') {
+          return { status: 0, stdout: `worktree ${worktree}\nHEAD ${sha}\nbranch refs/heads/tf-campaign/test\n\n`, stderr: '' };
+        }
+        return spawnSync('git', args, { cwd, encoding: 'utf8' });
+      },
+    });
+    if (kind === 'valid') assert.equal(invoke().resumedRunId, 'resume-1');
+    else assert.throws(invoke, /belongs to a different repository or branch/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 test('preflight rebases a reused worktree onto the fresh base and preserves uncommitted work', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-worktree-'));
