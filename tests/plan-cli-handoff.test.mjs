@@ -32,13 +32,17 @@ function fixture(t) {
     "if (args[0] === 'show') process.stdout.write(JSON.stringify([{id: 'T', description: fs.readFileSync(process.env.PLAN_APPLY_ORIGINAL_FILE, 'utf8')}]));",
     "if (args[0] === 'update') fs.writeFileSync(process.env.PLAN_APPLY_BODY_OUT, fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'));",
   ].join('\n'));
-  return { dir, originalFile, draft, shim, canonical: path.join(dir, 'plan.json'), tmp: path.join(dir, 'plan.json.tmp'), bodyOut: path.join(dir, 'body.md') };
+  return { dir, originalFile, draft, shim, canonical: path.join(dir, 'plan.json'), bodyOut: path.join(dir, 'body.md') };
 }
 
 function runSpec(fx, draft) {
-  return spawnSync('bash', ['-c',
-    `node ${JSON.stringify(specScript)} ${JSON.stringify(fx.dir)} ${JSON.stringify(draft)} ${JSON.stringify(fx.originalFile)} > ${JSON.stringify(fx.tmp)} && mv -f ${JSON.stringify(fx.tmp)} ${JSON.stringify(fx.canonical)}`,
-  ], { encoding: 'utf8', timeout: 120000 });
+  // Same contract as the shell handoff in SKILL.md: validator stdout becomes the canonical plan
+  // file. Invoke node directly so the test does not depend on a shell's redirection/mv behavior.
+  const result = spawnSync(process.execPath, [specScript, fx.dir, draft, fx.originalFile], {
+    encoding: 'utf8', timeout: 120000,
+  });
+  if (result.status === 0) fs.writeFileSync(fx.canonical, result.stdout);
+  return result;
 }
 
 function runApply(fx, env = process.env) {
