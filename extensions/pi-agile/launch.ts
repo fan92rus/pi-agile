@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { readEpic, runBd, type BdIssue, type BdRunner } from "./bd.ts";
 import { buildCampaignDef } from "./campaign.ts";
 import { codeFields } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
-import { isLiveCampaignRun, ORCHESTRATOR_TARGET_ENV, launchTaskflow, resolveOrchestratorTarget, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
+import { attachLaunchedRun, isLiveCampaignRun, ORCHESTRATOR_TARGET_ENV, launchTaskflow, resolveOrchestratorTarget, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
 import { packageRoot } from "./taskflow-install.ts";
 import { checkModels, cliModelProbe, describeModelProblem, type ModelListProbe } from "./model-check.ts";
 import { launchProgress } from "./status.ts";
@@ -285,6 +285,8 @@ export async function runLaunch(
     return { action: "plan" as const, ...plan };
   }
   if (action !== "start") throw new Error(`unsupported action: ${action}`);
+  const wantsAttach = input.attachUi !== false;
+  if (wantsAttach && !opts.ui) throw new Error("Cannot start campaign: no live UI is available to attach progress");
   if (input.mergeApproval !== undefined && input.mergeApproval !== "auto") {
     throw new Error("Taskflow campaign start requires mergeApproval=auto; confirmation is not supported");
   }
@@ -334,10 +336,11 @@ export async function runLaunch(
     const live = listRuns.call(host).find((run) => isLiveCampaignRun(run) && path.resolve(run.cwd) === cwd);
     if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${cwd}`);
     const { runId, state } = await launchTaskflow(host, {
-      define: def, ownership: "detached", attachUi: input.attachUi === false ? undefined : opts.ui,
+      define: def, ownership: "detached", attachUi: undefined,
       timeoutMs: launchTimeoutMs,
     }, { orchestratorTarget });
-    return { action: "start" as const, cwd, runId, ...launchProgress(state, leafIds), leafIds, notes };
+    if (wantsAttach) await attachLaunchedRun(host, runId, opts.ui);
+    return { action: "start" as const, cwd, runId, ...launchProgress(state, leafIds), leafIds, notes, ...(wantsAttach ? { attached: true } : {}) };
   } finally {
     if (debug) {
       if (previousDebug === undefined) delete process.env.TASKFLOW_DEBUG;

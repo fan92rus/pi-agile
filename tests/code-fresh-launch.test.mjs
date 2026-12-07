@@ -43,6 +43,7 @@ function fixture() {
       targetAtLaunch.push(process.env[INTERCOM_ENV]);
       return { runId: "run-1", state: { runId: "run-1", status: "running" }, child: {} };
     },
+    async attach() { return { attached: true }; },
     status() { return { runId: "run-1", status: "running" }; },
   };
   const opts = { cwd: process.cwd(), run, ui: { setWidget() {} }, getHost: () => host };

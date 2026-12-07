@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { getTaskflowHost, taskflowLaunchTool, DEFAULT_WAIT_TIMEOUT_MS } from "../extensions/pi-agile/taskflow-launch.ts";
+import { attachLaunchedRun, getTaskflowHost, taskflowLaunchTool, DEFAULT_WAIT_TIMEOUT_MS } from "../extensions/pi-agile/taskflow-launch.ts";
 import { createDetachedRunView } from "../node_modules/pi-taskflow/dist/detached-view.js";
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
 
@@ -26,6 +26,18 @@ function fixture() {
   });
   return { calls, host, run, getFactoryArgs: () => factoryArgs };
 }
+
+test("attachLaunchedRun retries once and names persistent or missing-UI failures", async () => {
+  const fx = fixture();
+  let attempts = 0;
+  fx.host.attach = async () => { attempts++; if (attempts === 1) throw new Error("transient"); };
+  await attachLaunchedRun(fx.host, "run-x", "fake-ui");
+  assert.equal(attempts, 2, "one retry is enough for a transient attach failure");
+
+  const dead = { ...fx.host, attach: async () => { throw new Error("view rejected"); } };
+  await assert.rejects(attachLaunchedRun(dead, "run-y", "fake-ui"), /Cannot attach campaign run-y.*view rejected/);
+  await assert.rejects(attachLaunchedRun(dead, "run-z", undefined), /no live UI is available/);
+});
 
 test("constructs host with the public facade and forwards cwd/ui", async () => {
   const fx = fixture();
@@ -234,9 +246,9 @@ test("runLaunch passes orchestratorTarget to host launch and preserves the defau
   fx.host.launch = async (...args) => { seen.push(process.env.PI_INTERCOM_SESSION_ID); return { runId: "run-1", state: { status: "running" } }; };
   const opts = { cwd: process.cwd(), run, getHost: () => fx.host };
   try {
-    await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test", orchestratorTarget: "supervisor-session" }, opts);
+    await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test", orchestratorTarget: "supervisor-session", attachUi: false }, opts);
     assert.equal(seen[0], "supervisor-session");
-    await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test" }, opts);
+    await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test", attachUi: false }, opts);
     assert.equal(seen[1], original, "absence leaves the current session environment unchanged");
   } finally {
     if (original === undefined) delete process.env.PI_INTERCOM_SESSION_ID;
@@ -259,13 +271,14 @@ test("campaign start sends the trusted inline definition directly to host.launch
   });
   assert.deepEqual(result.leafIds, ["TASK-1", "TASK-2"]);
   assert.equal(result.runId, "run-1");
-  assert.equal(fx.calls.length, 1);
-  const [{ method, args: [request] }] = fx.calls;
-  assert.equal(method, "launch");
+  assert.deepEqual(fx.calls.map((call) => call.method), ["launch", "attach"]);
+  const [{ args: [request] }, attachCall] = fx.calls;
   assert.deepEqual(Object.keys(request).sort(), ["attachUi", "define", "ownership", "timeoutMs"]);
   assert.equal(request.timeoutMs, 14400000, "start forwards the default campaign runtime cap to the host");
   assert.equal(request.ownership, "detached");
-  assert.equal(request.attachUi, "fake-ui");
+  assert.equal(request.attachUi, undefined);
+  assert.deepEqual(attachCall.args, ["run-1", "fake-ui"]);
+  assert.equal(result.attached, true);
   assert.equal(request.define.name, "agile-campaign-EPIC");
   const leaves = request.define.phases.filter((phase) => phase.type === "flow");
   assert.deepEqual(leaves.map((phase) => phase.def.args.taskId.default), result.leafIds);

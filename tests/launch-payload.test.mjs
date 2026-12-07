@@ -25,7 +25,7 @@ test("start result stays compact and reports run status, leaf progress, and erro
     },
   };
   const host = { listRuns: () => [], launch: async () => ({ runId: "run-compact", state }) };
-  const result = await runLaunch({ epic: "E", testCommand: "npm test" }, {
+  const result = await runLaunch({ epic: "E", testCommand: "npm test", attachUi: false }, {
     cwd: process.cwd(), run, getHost: () => host,
   });
 

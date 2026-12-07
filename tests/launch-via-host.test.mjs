@@ -24,20 +24,28 @@ function fixture({ empty = false } = {}) {
     assert.fail(`unexpected read: ${command} ${args.join(" ")}`);
   };
   const launches = [];
+  const attaches = [];
+  const order = [];
   const roots = [];
   const state = { runId: "campaign-run-42", status: "running" };
   const host = {
     listRuns() { return []; },
     async launch(request) {
       launches.push(request);
+      order.push("launch");
       const child = {};
       child.self = child; // A child handle must not leak into JSON.
       return { runId: state.runId, state, child };
     },
+    async attach(runId, ui) {
+      attaches.push([runId, ui]);
+      order.push("attach");
+      return { attached: true };
+    },
     status(runId) { return runId === state.runId ? state : undefined; },
   };
   const opts = { cwd: process.cwd(), run, ui: { setWidget() {} }, getHost: (cwd) => (roots.push(cwd), host) };
-  return { launches, roots, opts, state, host };
+  return { launches, attaches, order, roots, opts, state, host };
 }
 
 test("plan keeps the dry-run snapshot and paths without touching the host", async () => {
@@ -55,7 +63,7 @@ test("plan keeps the dry-run snapshot and paths without touching the host", asyn
 });
 
 test("start launches a detached in-memory campaign and its runId is usable by the controls", async () => {
-  const { launches, roots, opts, state, host } = fixture();
+  const { launches, attaches, order, roots, opts, state, host } = fixture();
   const result = await runLaunch({ ...base, cwd: "campaign-repo", maxParallel: 2, launchTimeoutMs: 12345 }, opts);
   assert.equal(result.action, "start", "omitting action defaults to start");
   assert.equal(roots.length, 1);
@@ -65,7 +73,10 @@ test("start launches a detached in-memory campaign and its runId is usable by th
   assert.deepEqual(Object.keys(request).sort(), ["attachUi", "define", "ownership", "timeoutMs"]);
   assert.equal(request.ownership, "detached");
   assert.equal(request.timeoutMs, 12345, "explicit timeout reaches the actual host launch request");
-  assert.equal(request.attachUi, opts.ui);
+  assert.equal(request.attachUi, undefined, "attachment is explicit after launch, not delegated to host.launch");
+  assert.deepEqual(attaches, [[state.runId, opts.ui]]);
+  assert.deepEqual(order, ["launch", "attach"], "attach must happen after launch and before return");
+  assert.equal(result.attached, true);
   assert.equal(request.define.concurrency, 2);
   const [a, b, integration, guard, report] = request.define.phases;
   assert.deepEqual([a.id, b.id, integration.id, guard.id, report.id], ["leaf-A", "leaf-B", "campaign-integration", "campaign-guard", "campaign-report"]);
@@ -89,7 +100,7 @@ test("start launches a detached in-memory campaign and its runId is usable by th
 });
 
 test("start accepts the same model for work and review", async () => {
-  const { launches, opts } = fixture();
+  const { launches, attaches, opts } = fixture();
   const model = "openai-codex/gpt-6-luna";
   const result = await runLaunch(
     { ...base, action: "start", workModels: [model], reviewModels: [model] },
@@ -97,6 +108,7 @@ test("start accepts the same model for work and review", async () => {
   );
   assert.equal(result.action, "start");
   assert.equal(launches.length, 1, "same-model overlap must not block the host launch");
+  assert.equal(attaches.length, 1);
   assert.ok(launches[0].define.phases.length > 0);
 });
 
@@ -166,8 +178,41 @@ test("host failures reject the launch instead of returning a started result", as
 });
 
 test("start can skip UI attachment without launching in session ownership", async () => {
-  const { opts, launches } = fixture();
-  await runLaunch({ ...base, action: "start", attachUi: false }, opts);
+  const { opts, launches, attaches } = fixture();
+  const result = await runLaunch({ ...base, action: "start", attachUi: false }, opts);
   assert.equal(launches[0].attachUi, undefined);
   assert.equal(launches[0].ownership, "detached");
+  assert.deepEqual(attaches, []);
+  assert.equal(Object.hasOwn(result, "attached"), false);
+});
+
+test("start fails closed when no live UI is available", async () => {
+  const { opts, launches } = fixture();
+  await assert.rejects(
+    runLaunch({ ...base, action: "start" }, { ...opts, ui: undefined }),
+    /no live UI is available to attach/,
+  );
+  assert.deepEqual(launches, [], "a missing UI must fail before the campaign is launched");
+});
+
+test("start retries a transient attach failure once", async () => {
+  const { opts, host, attaches } = fixture();
+  let attempts = 0;
+  host.attach = async (runId, ui) => {
+    attempts++;
+    attaches.push([runId, ui]);
+    if (attempts === 1) throw new Error("socket reset");
+  };
+  const result = await runLaunch({ ...base, action: "start" }, opts);
+  assert.equal(attempts, 2);
+  assert.equal(result.attached, true);
+});
+
+test("start names a persistent attach failure instead of returning a detached run", async () => {
+  const { opts, host } = fixture();
+  host.attach = async () => { throw new Error("view rejected"); };
+  await assert.rejects(
+    runLaunch({ ...base, action: "start" }, opts),
+    /Cannot attach campaign campaign-run-42.*view rejected/,
+  );
 });

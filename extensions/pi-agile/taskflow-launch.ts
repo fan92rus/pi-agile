@@ -66,6 +66,27 @@ export function getTaskflowHost(pi: ExtensionAPI, cwd: string, wake?: { isIdle: 
   return host;
 }
 
+/** Attach a just-launched detached run to the live UI, retrying one transient host failure.
+ *  Freshness is contractual: a campaign must never be returned as silently detached when
+ *  the caller asked for attachment (bd pi-agile-93f.1). */
+export async function attachLaunchedRun(host: TaskflowHost, runId: string, ui: TaskflowUi | undefined): Promise<void> {
+  if (!ui) throw new Error(`Cannot attach campaign ${runId}: no live UI is available`);
+  if (typeof host.attach !== "function") {
+    throw new Error(`Cannot attach campaign ${runId}: Taskflow host does not expose attach()`);
+  }
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await host.attach(runId, ui);
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  const reason = lastError instanceof Error ? lastError.message : String(lastError);
+  throw new Error(`Cannot attach campaign ${runId} to the live UI: ${reason}`, { cause: lastError });
+}
+
 export async function launchTaskflow(
   host: TaskflowHost,
   request: LaunchRequest,
