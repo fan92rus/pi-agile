@@ -68,7 +68,9 @@ if (mode !== 'quick') {
     const test = spawnSync(executable, args, { cwd, encoding: 'utf8', shell: useShell, windowsHide: true, env });
     const log = `${test.stdout || ''}${test.stderr || ''}`;
     fs.mkdirSync(path.join(cwd, '.taskflow-mvp'), { recursive: true });
-    fs.writeFileSync(path.join(cwd, '.taskflow-mvp', 'gates.log'), `${logStamp}${log}`, 'utf8');
+    const prior = mode === 'retry' && fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
+    const failurePrefix = prior.startsWith('GATES FAIL:') ? prior.split(/\r?\n/, 1)[0] + '\n' : '';
+    fs.writeFileSync(logFile, `${failurePrefix}${logStamp}${log}`, 'utf8');
     if (test.error || test.status !== 0) {
       const failing = log.split(/\r?\n/).filter((line) => /^not ok /.test(line)).slice(0, 10);
       const detail = failing.length ? `\nfailing tests:\n${failing.join('\n')}` : '';
@@ -92,6 +94,8 @@ if (mode !== 'quick') {
   const priorFailure = mode === 'retry'
     && fs.readFileSync(logFile, 'utf8').startsWith('GATES FAIL:');
   if (mode === 'retry' && !priorFailure) {
+    const existingLog = fs.readFileSync(logFile, 'utf8');
+    fs.appendFileSync(logFile, `${existingLog.endsWith('\n') || !existingLog ? '' : '\n'}${logStamp}GATES OK\n`, 'utf8');
     console.log('GATES OK');
   } else {
     const result = await withLock(suiteLock, runSuite, { waitMs, ownerEnv: SUITE_LOCK_OWNER_ENV });
@@ -101,6 +105,7 @@ if (mode !== 'quick') {
       if (mode === 'full') console.log(JSON.stringify({ needsRepair: true, reason: result.message }));
       else fail('tests still fail after repair');
     } else {
+      fs.appendFileSync(logFile, `${logStamp}GATES OK\n`, 'utf8');
       console.log(mode === 'full' ? JSON.stringify({ needsRepair: false }) : 'GATES OK');
     }
   }

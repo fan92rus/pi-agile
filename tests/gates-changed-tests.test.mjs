@@ -60,6 +60,7 @@ test('the gate runs the test file the leaf changed, even though the unit command
     const log = fs.readFileSync(path.join(passing.repo, '.taskflow-mvp', 'gates.log'), 'utf8');
     assert.match(log, /=== changed tests: tests\/leaf\.test\.mjs/, 'the changed test is named in the log');
     assert.match(log, /# pass 1/, 'the changed test actually ran');
+    assert.match(log, /^GATES OK/m, 'the gate persists success even when the test command emits no marker');
   } finally {
     fs.rmSync(passing.dir, { recursive: true, force: true });
   }
