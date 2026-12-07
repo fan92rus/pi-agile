@@ -326,13 +326,13 @@ test('literal backslash-n in bd descriptions does not leak into filesHint', asyn
 test('Files: brace groups, markdown lists and quoted tokens normalize to literal paths', async () => {
   const description = [
     'Implement a leaf.',
-    'Files: docs/{preflight,merge-gate}.mjs,`tests/`; "extensions/pi-agile/index.ts"',
+    'Files: docs/{preflight,merge-gate}.mjs,`tests/`; "extensions/other/index.ts"',
     'Acceptance: paths are literal and usable by gates',
   ].join('\n');
   const fx = fixture([row('T-brace', { description })]);
   const { def } = await fx.build({ tasks: ['T-brace'] });
   assert.equal(leaves(def)[0].def.args.filesHint.default,
-    'docs/preflight.mjs,docs/merge-gate.mjs,tests/,extensions/pi-agile/index.ts');
+    'docs/preflight.mjs,docs/merge-gate.mjs,tests/,extensions/other/index.ts');
 });
 
 test('Files: prose that cannot be a path fails the launch, not the leaf gates', async () => {
@@ -340,4 +340,21 @@ test('Files: prose that cannot be a path fails the launch, not the leaf gates', 
   const fx = fixture([row('T-prose', { description })]);
   await assert.rejects(() => fx.build({ tasks: ['T-prose'] }),
     /unparseable Files: tokens .*Use the normal pipeline/);
+});
+
+test('installed hot-path scopes are refused at launch, ordinary paths are allowed', async () => {
+  for (const path of [
+    'docs/plans/taskflow-pilot/mvp/scripts/merge.mjs',
+    'docs/plans/taskflow-pilot/campaign/integration.mjs',
+    'extensions/pi-agile/campaign.ts',
+    'docs/plans/taskflow-pilot/mvp/flow.json',
+  ]) {
+    const fx = fixture([row('T-hot', { description: `Files: ${path}\nAcceptance: fix the pipeline` })]);
+    await assert.rejects(() => fx.build({ tasks: ['T-hot'] }), (error) =>
+      /leaf T-hot: installed hot-path scope/.test(error.message)
+      && /land it directly on main and run release sync/.test(error.message));
+  }
+  const fx = fixture([row('T-ok', { description: 'Files: tests/foo.test.mjs,docs/plans/taskflow-pilot/campaign/epic-context.mjs\nAcceptance: normal work' })]);
+  const { leafIds } = await fx.build({ tasks: ['T-ok'] });
+  assert.deepEqual(leafIds, ['T-ok']);
 });

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildLeaf, codeFields, loadTemplates, safeId, type LeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
+import { buildLeaf, codeFields, guardrailConflict, loadTemplates, safeId, type LeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 import { listChildIds, readEpic, runBd, showIssues, type BdIssue, type BdRunner } from "./bd.ts";
 
 export { buildQueuedLeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
@@ -109,6 +109,31 @@ export function sharedStateScope(leaf: { filesHint: string }, repo: string, work
   return null;
 }
 
+/**
+ * A leaf whose scope is one of the files the campaign itself executes from the installed plugin
+ * cannot see its own fix at its own gates/merge (pi-agile-xa0.1, pi-agile-p7l.1): the frozen def
+ * points at the live install, not at the leaf worktree. Refuse such a leaf at launch and require a
+ * direct main-landing plus release sync.
+ */
+const INSTALLED_HOT_PATHS = new Set([
+  "docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+  "docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs",
+  "docs/plans/taskflow-pilot/mvp/scripts/merge.mjs",
+  "docs/plans/taskflow-pilot/mvp/flow.json",
+  "docs/plans/taskflow-pilot/mvp/loop-flow.json",
+  "docs/plans/taskflow-pilot/mvp/final-cycle.json",
+  "docs/plans/taskflow-pilot/campaign/integration.mjs",
+  "docs/plans/taskflow-pilot/campaign/report.mjs",
+]);
+
+export function installedHotPathScope(leaf: { filesHint: string }): string | null {
+  for (const raw of leaf.filesHint.split(",").map((entry) => entry.trim()).filter(Boolean)) {
+    const normalized = slash(raw).replace(/^\.\//, "").toLowerCase();
+    if (INSTALLED_HOT_PATHS.has(normalized) || normalized.startsWith("extensions/pi-agile/")) return raw;
+  }
+  return null;
+}
+
 /** Read bd and packaged templates, but do not generate flow files or materialize runtime artifacts. */
 export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { run?: BdRunner } = {}) {
   const epic = input.epic?.trim();
@@ -164,6 +189,12 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
     if (parsed.filesProblems?.length) throw new Error(
       `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(', ')}; gates compare hints literally - use literal CSV paths (no glob wildcards '*' or '?'), brace groups like dir/{a,b}.ts, or a markdown list`);
     if (parsed.filesHint && parsed.acceptance) {
+      const hotPath = installedHotPathScope({ filesHint: parsed.filesHint });
+      if (hotPath) throw new Error(
+        `leaf ${issue.id}: installed hot-path scope ${hotPath} cannot verify its own fix inside a campaign; land it directly on main and run release sync`);
+      const conflict = guardrailConflict(parsed.acceptance);
+      if (conflict) throw new Error(
+        `leaf ${issue.id}: acceptance contradicts guardrail rule (${conflict.rule}): ${conflict.text}. Resolve the spec before launching`);
       leaves.set(issue.id, { ...issue, ...parsed });
     } else notes.push(`skipped ${issue.id}: missing a non-empty Files:/Файлы: or Acceptance: field`);
   }
