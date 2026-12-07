@@ -221,10 +221,8 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   const maxParallel = positiveInt(input.maxParallel, DEFAULT_MAX_PARALLEL, "maxParallel");
   const workModels = modelList(input.workModels, "workModels");
   const reviewModels = modelList(input.reviewModels, "reviewModels");
-  const shared = workModels.filter((m) => reviewModels.includes(m));
-  if (shared.length) {
-    throw new Error(`workModels and reviewModels overlap on ${shared.join(", ")}: the reviewer must differ from its author model`);
-  }
+  // Reviewer independence comes from a fresh session and prompt, not from a different model id
+  // (bd pi-agile-y8f.1). The same cheap model may author and review as long as the phases differ.
   const bundleScript = typeof input.bundleScript === "string" ? input.bundleScript.trim() : "";
   // A campaign running longer than the launch timeout is killed unconditionally; operators with >4h
   // campaigns raise it here (or via PI_AGILE_LAUNCH_TIMEOUT_MS) instead of editing source (bd pi-agile-eax.1).
@@ -298,9 +296,7 @@ export async function runLaunch(
   const cwd = path.resolve(opts.cwd, input.cwd?.trim() || ".");
   const workModels = modelList(input.workModels, "workModels");
   const [reviewerModel] = modelList(input.reviewModels, "reviewModels");
-  if (reviewerModel && workModels.includes(reviewerModel)) {
-    throw new Error(`workModels and reviewModels overlap on ${reviewerModel}: the reviewer must differ from its author model`);
-  }
+  // Same-model overlap is allowed; see the plan-phase comment above (bd pi-agile-y8f.1).
   // Gate BEFORE any launch work: a stale module graph must fail here, not after bd reads and a
   // frozen def the host would run (pi-agile-1vm.1 acceptance 1).
   assertLaunchCodeFresh({ headOf: opts.headOf });

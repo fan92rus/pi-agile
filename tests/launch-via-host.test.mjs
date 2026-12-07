@@ -88,6 +88,18 @@ test("start launches a detached in-memory campaign and its runId is usable by th
   assert.deepEqual(await manage({ action: "status", runId: result.runId }), { ok: true, result: state });
 });
 
+test("start accepts the same model for work and review", async () => {
+  const { launches, opts } = fixture();
+  const model = "openai-codex/gpt-6-luna";
+  const result = await runLaunch(
+    { ...base, action: "start", workModels: [model], reviewModels: [model] },
+    { ...opts, modelProbe: { list: () => model } },
+  );
+  assert.equal(result.action, "start");
+  assert.equal(launches.length, 1, "same-model overlap must not block the host launch");
+  assert.ok(launches[0].define.phases.length > 0);
+});
+
 test("start forwards bdBin to every leaf def for repos without their own beads database", async () => {
   const { launches, opts } = fixture();
   const bdBin = "C:/tools/bd.exe --db D:/x/.beads/x.db";

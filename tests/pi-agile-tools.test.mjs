@@ -262,11 +262,13 @@ T("agile_run: rationale/acceptance pass through uncapped (pi-agile-ocd: no silen
   assert.equal(byId("L4").rationale, "c".repeat(310) + " tail");
 });
 
-T("agile_run: workModels overlapping reviewModels -> error string", async () => {
-  await assert.rejects(
-    planLaunch({ ...BASE, workModels: ["m-a", "m-b"], reviewModels: ["m-b"] }, { cwd: "/repo", run: mockBd(fixtureData()) }),
-    /overlap.*m-b/,
-  );
+T("agile_run: overlapping workModels/reviewModels are allowed, including one model", async () => {
+  const plan = await planLaunch({ ...BASE, workModels: ["m-a", "m-b"], reviewModels: ["m-b"] }, { cwd: "/repo", run: mockBd(fixtureData()) });
+  assert.deepEqual(plan.args.workModels, ["m-a", "m-b"]);
+  assert.deepEqual(plan.args.reviewModels, ["m-b"]);
+  const same = await planLaunch({ ...BASE, workModels: ["m-luna"], reviewModels: ["m-luna"] }, { cwd: "/repo", run: mockBd(fixtureData()) });
+  assert.deepEqual(same.args.workModels, ["m-luna"]);
+  assert.deepEqual(same.args.reviewModels, ["m-luna"]);
 });
 
 T("agile_run: distinct workModels/reviewModels pass through to args", async () => {
