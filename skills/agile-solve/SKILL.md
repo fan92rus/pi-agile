@@ -25,10 +25,11 @@ when_not_to_use: >-
    в Node-репозитории это `node_modules`) → удалить ветку `tf-campaign/*` →
    перезапустить из текущей сессии. Прецедент 2026-12-05: `mxbejlcv-f7e3e1`.
 2. **Модели — только точные id из живого реестра** `subagent({ action: "models" })`.
-   `reviewModels` не должна пересекаться с `workModels`: движок отвергает
-   совпадение строк. Если владелец назвал только одну модель, это модель автора;
-   для ревьюера возьми другой id из реестра или дефолт `agile_run` и явно скажи,
-   что выбрал. Не подставляй «похожий» id: выдуманный id убивает агента на старте.
+   Для всех агентов по умолчанию используй `openai-codex/gpt-6-luna`;
+   `openai-codex/gpt-6.2-terra` — только для явно запрошенного индивидуального запуска.
+   Work и review могут использовать одну модель: независимость reviewer обеспечивается
+   свежей сессией, а не отличием model id. Не подставляй «похожий» id: выдуманный id
+   убивает агента на старте.
 3. **Перед запуском:** база чистая; тела листьев проверены парсером
    `codeFields` из установленного pi-agile, без дублей `Files:`/`Acceptance:`;
    старые worktree/ветки убраны, а перед удалением worktree отвязана junction
@@ -65,8 +66,9 @@ when_not_to_use: >-
    обосновано `file:line` call site.
 2. Прогони детерминированный ворота ДО ревью и СОХРАНИ его stdout — это и есть
    канонический план, который позже получит `plan-apply.mjs`:
-   `node docs/plans/taskflow-pilot/campaign/plan-spec.mjs <repo> <draft.json> <original.txt> > <plan.json>.tmp && mv -f <plan.json>.tmp <plan.json>`.
-   Если валидатор отказал, `mv` не выполняется и старый `plan.json` не портится.
+   `node -e 'const fs=require("node:fs"),cp=require("node:child_process");const r=cp.spawnSync(process.execPath,["docs/plans/taskflow-pilot/campaign/plan-spec.mjs","<repo>","<draft.json>","<original.txt>"],{encoding:"utf8"});if(r.status!==0){process.stderr.write(r.stderr||"");process.exit(r.status||1)}const tmp="<plan.json>.tmp";fs.writeFileSync(tmp,r.stdout);fs.renameSync(tmp,"<plan.json>")'`.
+   Это сохраняет stdout во временный файл и заменяет план только после успешной валидации;
+   при отказе старый `plan.json` не портится.
    Он отклоняет conflict с guardrail, installed hot-path (`merge.mjs`,
    `flow.json`, `extensions/pi-agile/*`), traversal/absolute paths, дубли полей,
    пустые критерии и несуществующие parent directory.
