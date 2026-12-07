@@ -24,5 +24,7 @@ const needsFix = blockers.length > 0;
 const dir = path.join(cwd, '.taskflow-mvp');
 fs.mkdirSync(dir, { recursive: true });
 const outName = process.env.TF_MVP_BLOCKERS_FILE || 'blockers.json';
-fs.writeFileSync(path.join(dir, outName), `${JSON.stringify({ needsFix, blockers }, null, 2)}\n`, 'utf8');
+const runId = String(process.env.TF_MVP_RUN_ID || '');
+const stamp = /^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {};
+fs.writeFileSync(path.join(dir, outName), `${JSON.stringify({ ...stamp, needsFix, blockers }, null, 2)}\n`, 'utf8');
 console.log(needsFix ? 'NEEDS FIX' : 'NO FIX');

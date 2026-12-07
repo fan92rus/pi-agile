@@ -100,6 +100,7 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
       needsAttention: result.needsAttention || null,
       blockers: Array.isArray(result.blockers) ? result.blockers : [],
       planning: result.planning || null,
+      ...(result.resumedFrom ? { resumedFrom: result.resumedFrom } : {}),
       ...(result.operatorStash ? { operatorStash: result.operatorStash } : {}),
       tokens: leafTokens,
     });

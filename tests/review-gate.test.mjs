@@ -10,7 +10,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const scriptsDir = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts');
 const script = path.join(scriptsDir, 'review-gate.mjs');
 
-function run(cwd, blockers, reviews = {}) {
+function run(cwd, blockers, reviews = {}, extraEnv = {}) {
   const dir = path.join(cwd, '.taskflow-mvp');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'blockers.json'), `${JSON.stringify({ needsFix: blockers.length > 0, blockers }, null, 2)}\n`);
@@ -23,6 +23,7 @@ function run(cwd, blockers, reviews = {}) {
       TF_MVP_WORKTREE_CWD: cwd,
       TF_MVP_REVIEW_CORRECTNESS_JSON: JSON.stringify(reviews.correctness || { verdict: 'pass', blockers: [], evidence: [] }),
       TF_MVP_REVIEW_GUARDRAILS_JSON: JSON.stringify(reviews.guardrails || { verdict: 'pass', blockers: [], evidence: [] }),
+      ...extraEnv,
     },
   });
 }
@@ -40,6 +41,25 @@ test('review gate skips the final cycle when both initial reviews pass', () => {
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test('review gate stamps its result and only writes a resume checkpoint for current gates', () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'review-gate-stamp-'));
+  try {
+    const dir = path.join(cwd, '.taskflow-mvp');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'base-sha.txt'), 'abc12345\n');
+    fs.writeFileSync(path.join(dir, 'gates.log'), 'GATES RUN run-1\nGATES OK\n');
+    const result = run(cwd, [], {}, { TF_MVP_RUN_ID: 'run-1' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).runId, 'run-1');
+    const checkpoint = JSON.parse(fs.readFileSync(path.join(dir, 'resume-checkpoint.json'), 'utf8'));
+    assert.deepEqual(checkpoint, { runId: 'run-1', baseSha: 'abc12345', phase: 'gates' });
+    fs.rmSync(path.join(dir, 'resume-checkpoint.json'));
+    fs.writeFileSync(path.join(dir, 'gates.log'), 'GATES RUN old-run\nGATES OK\n');
+    assert.equal(run(cwd, [], {}, { TF_MVP_RUN_ID: 'run-1' }).status, 0);
+    assert.equal(fs.existsSync(path.join(dir, 'resume-checkpoint.json')), false, 'foreign gates stamp must not create a checkpoint');
+  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });
 
 test('review gate does not trust a pass verdict that still lists blockers', () => {

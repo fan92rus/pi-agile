@@ -70,8 +70,11 @@ try {
   // Operator WIP that the merge could not restore (conflicted stash pop) is surfaced in the leaf
   // result and then in the campaign summary: a retained stash must never be silent.
   const operatorStash = artifact(join(dir, 'operator-stash.json'));
+  const resumedFrom = String(process.env.TF_MVP_RESUMED_FROM || '');
   const report = {
     taskId,
+    runId,
+    ...(/^[A-Za-z0-9._-]+$/.test(resumedFrom) ? { resumedFrom } : {}),
     status,
     commit,
     merged: status === 'merged',

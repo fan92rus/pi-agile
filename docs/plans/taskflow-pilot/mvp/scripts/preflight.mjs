@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { codeFields } from './inline-leaf.mjs';
 import { BdBoundaryError, normalizeAfterBdWrite, runBd } from './lib/bd-boundary.mjs';
 import { parseOwnerBlocked } from './lib/owner-blocked.mjs';
+import { parseResumeCheckpoint } from './lib/resume-plan.mjs';
 
 export function checkFilesHint(filesValue, hintValue) {
   if (hintValue === undefined) return { added: [], removed: [], skipped: true, message: 'PREFLIGHT: drift check skipped (TF_MVP_FILES_HINT not set)' };
@@ -259,7 +260,7 @@ function removeWorktreeWorkspace({ repo, worktree, git, log, locked = false }) {
 // Reuse path of acquisition: a healthy worktree already sitting at the target path on the
 // target branch. Dirty work is preserved as a salvage patch, the branch is re-pointed at the
 // fresh base, and the PREVIOUS run's cycle bookkeeping is cleared.
-function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, git, log }) {
+function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, resumeRunId, git, log }) {
   const run = (cwd, args) => {
     const result = git(cwd, args);
     if (result.error) throw new Error(`git ${args.join(' ')} timed out or failed in ${cwd}: ${result.error.message}`);
@@ -286,6 +287,17 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, gi
   if (samePath(path.resolve(worktreeRoot.stdout.trim()), path.resolve(resolvedRepo.stdout.trim()))) {
     throw new Error(`Worktree path resolves to the base repository; refusing to modify ${repo}`);
   }
+  const baseSha = head ?? run(repo, ['rev-parse', 'HEAD']).stdout.trim();
+  const checkpointFile = path.join(worktree, '.taskflow-mvp', 'resume-checkpoint.json');
+  const checkpoint = parseResumeCheckpoint(fs.existsSync(checkpointFile) ? fs.readFileSync(checkpointFile, 'utf8') : null);
+  const workHead = run(worktree, ['rev-parse', 'HEAD']).stdout.trim();
+  if (resumeRunId && checkpoint?.runId === resumeRunId && checkpoint.baseSha === baseSha && workHead === baseSha) {
+    // A current-run stamped checkpoint is the one exception to physical cleanup: the source
+    // diff AND the stamped review artifacts are exactly what a truncated resume def needs.
+    // Everything else still goes through the salvage + cleanup path below (pi-agile-5oj.3).
+    log(`WORKSPACE: preserving stamped resume checkpoint ${resumeRunId} at ${worktree}`);
+    return { mode: 'reused', resumedRunId: resumeRunId };
+  }
   if (actualCommonDir !== expectedCommonDir || currentBranch.stdout.trim() !== branch) {
     throw new Error(`Existing worktree at ${worktree} belongs to a different repository or branch (expected ${branch}); remove it and retry`);
   }
@@ -309,7 +321,6 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, gi
     try { fs.writeFileSync(patchPath, patch, { encoding: 'utf8', flag: 'wx' }); }
     catch (error) { throw new Error(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${error.message}`); }
   }
-  const baseSha = head ?? run(repo, ['rev-parse', 'HEAD']).stdout.trim();
   const moved = run(worktree, ['checkout', '--force', '-B', branch, baseSha]);
   if (moved.status !== 0) throw new Error(`Could not move existing worktree to the new base: ${(moved.stderr || '').trim()}`);
   const cleaned = run(worktree, ['clean', '-fd']);
@@ -348,7 +359,7 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, gi
  * full git stderr + exit code per attempt. Returns { mode: 'created' | 'reused' } so the caller
  * can release only what it created on a fatal step.
  */
-export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf', runId = 'unknown-run', git = spawnGit, sleep = sleepSync, log = (message) => console.log(message) }) {
+export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf', runId = 'unknown-run', resumeRunId, git = spawnGit, sleep = sleepSync, log = (message) => console.log(message) }) {
   if (!repo || !worktree || !branch) throw new Error('acquireWorkspace: repo, worktree and branch are required');
   const run = (cwd, args) => {
     const result = git(cwd, args);
@@ -369,7 +380,7 @@ export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
     throw new Error(`path ${worktree} exists but is not a registered git worktree; remove it and retry`);
   }
   if (entry && !entry.locked) {
-    return reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, git, log });
+    return reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, resumeRunId, git, log });
   }
   if (entry?.locked) {
     // A killed `git worktree add` leaves the worktree locked (reason 'initializing',
@@ -481,6 +492,7 @@ try {
   const outcome = acquireWorkspace({
     repo, worktree, branch, head: sha.stdout.trim(),
     taskId, runId: process.env.TF_MVP_RUN_ID || 'unknown-run',
+    resumeRunId: process.env.TF_MVP_RESUME_RUN_ID || '',
   });
   created = outcome.mode === 'created';
   // A fresh worktree has no dependencies, and `gates` runs the real suite inside it: without this

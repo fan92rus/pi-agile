@@ -16,13 +16,14 @@
     "filesHint": { "type": "string", "description": "CSV of allowed relative paths" },
     "acceptanceFile": { "type": "string", "description": "acceptance criteria file" },
     "criteriaFile": { "type": "string", "description": "reviewer criteria file" },
-    "testCommand": { "type": "string", "default": "npm test" }
+    "testCommand": { "type": "string", "default": "npm test" },
+    "runId": { "type": "string", "default": "legacy", "description": "current run id stamped on cycle artifacts" }
   },
   "phases": [
     {
       "id": "incremental-diff",
       "type": "script",
-      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "incremental-diff", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_CYCLE={args.cycle}", "TF_MVP_REVIEWED_DIR={args.reviewedDir}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_FIX_SUMMARY={args.fixSummary}", "TF_MVP_CRITERIA_FILE={args.criteriaFile}", "TF_MVP_ACCEPTANCE_FILE={args.acceptanceFile}", "TF_MVP_TEST_COMMAND={args.testCommand}"],
+      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "incremental-diff", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_CYCLE={args.cycle}", "TF_MVP_REVIEWED_DIR={args.reviewedDir}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_FIX_SUMMARY={args.fixSummary}", "TF_MVP_CRITERIA_FILE={args.criteriaFile}", "TF_MVP_ACCEPTANCE_FILE={args.acceptanceFile}", "TF_MVP_TEST_COMMAND={args.testCommand}", "TF_MVP_RUN_ID={args.runId}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 60000
     },
@@ -57,7 +58,7 @@
     {
       "id": "cycle-aggregate",
       "type": "script",
-      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "cycle-aggregate", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_CYCLE={args.cycle}", "TF_MVP_MAX_CYCLES={args.maxCycles}", "TF_MVP_REVIEW_CORRECTNESS_JSON={steps.review-correctness.output}", "TF_MVP_REVIEW_GUARDRAILS_JSON={steps.review-guardrails.output}"],
+      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "cycle-aggregate", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_CYCLE={args.cycle}", "TF_MVP_MAX_CYCLES={args.maxCycles}", "TF_MVP_REVIEW_CORRECTNESS_JSON={steps.review-correctness.output}", "TF_MVP_REVIEW_GUARDRAILS_JSON={steps.review-guardrails.output}", "TF_MVP_RUN_ID={args.runId}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 60000,
       "dependsOn": ["review-correctness", "review-guardrails"]
@@ -78,7 +79,7 @@
     {
       "id": "recheck",
       "type": "script",
-      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "recheck", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_TEST_COMMAND={args.testCommand}"],
+      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "recheck", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_TEST_COMMAND={args.testCommand}", "TF_MVP_RUN_ID={args.runId}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 1500000,
       "dependsOn": ["final-fix"]
@@ -86,7 +87,7 @@
     {
       "id": "snapshot",
       "type": "script",
-      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "snapshot", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_CYCLE={args.cycle}", "TF_MVP_FILES_HINT={args.filesHint}"],
+      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "snapshot", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_CYCLE={args.cycle}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_RUN_ID={args.runId}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 60000,
       "dependsOn": ["recheck"]

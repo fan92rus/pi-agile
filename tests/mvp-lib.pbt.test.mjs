@@ -16,6 +16,7 @@ import { parseCommand } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/test-
 import { suiteEnv, strippedKeys, LOCK_KEYS, LEAF_PREFIXES, RUNNER_KEYS } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/suite-env.mjs';
 import { normalizeAggregate, normalizeFix } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/cycle-contract.mjs';
 import { INSTALLED_HOT_PATHS, installedHotPathScope, normalizeScopePath } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs';
+import { gatesRunId, parseResumeCheckpoint, resumePlan } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/resume-plan.mjs';
 
 const RUNS = 300;
 const segment = fc.stringMatching(/^[A-Za-z0-9._-]{1,12}$/);
@@ -242,6 +243,51 @@ test('scope normalization resolves dot segments but refuses rooted and escaping 
   fc.assert(fc.property(safePath, (file) => {
     assert.equal(normalizeScopePath(`./${file}`), file.toLowerCase());
     assert.equal(normalizeScopePath(`../${file}`), null);
+  }), { numRuns: RUNS });
+});
+
+test('resume plan only resumes a fully stamped checkpoint on the same base', () => {
+  assert.equal(parseResumeCheckpoint('{broken'), null);
+  assert.equal(parseResumeCheckpoint(''), null);
+  assert.equal(parseResumeCheckpoint('null'), null);
+  assert.equal(parseResumeCheckpoint(JSON.stringify([{ runId: 'r', baseSha: 's', phase: 'gates' }])), null);
+  assert.equal(parseResumeCheckpoint(JSON.stringify({ runId: 'r', baseSha: 's', phase: 'work' })), null);
+  const id = fc.stringMatching(/^[a-z0-9]{1,8}$/);
+  const sha = fc.stringMatching(/^[a-f0-9]{8}$/);
+  const arbitraryPhase = fc.stringMatching(/^[a-z]{1,8}$/);
+  fc.assert(fc.property(id, sha, arbitraryPhase, (runId, base, phase) => {
+    const checkpoint = { runId, baseSha: base, phase: 'gates' };
+    assert.deepEqual(parseResumeCheckpoint(JSON.stringify(checkpoint)), checkpoint);
+    const parsedPhase = parseResumeCheckpoint(JSON.stringify({ ...checkpoint, phase }));
+    if (phase === 'gates') assert.deepEqual(parsedPhase, { ...checkpoint, phase });
+    else assert.equal(parsedPhase, null, 'only an allowlisted phase can resume');
+    for (const bad of [{ ...checkpoint, runId: 1 }, { ...checkpoint, baseSha: null }, { ...checkpoint, phase: 'bad id' }, { runId }]) {
+      assert.equal(parseResumeCheckpoint(JSON.stringify(bad)), null);
+    }
+
+    assert.equal(gatesRunId(`GATES RUN ${runId}\nGATES OK`), runId);
+    assert.equal(gatesRunId(`GATES RUN ${runId}\r\nGATES OK`), runId);
+    assert.equal(gatesRunId(`prefix GATES RUN ${runId}\nGATES OK`), null);
+    assert.equal(gatesRunId(`RUN ${runId}\nGATES OK`), null);
+
+    const gatesLog = `GATES RUN ${runId}\nGATES OK`;
+    const reviewGate = { runId, initialPass: true, blockers: [] };
+    const baseArgs = { checkpoint, gatesLog, reviewGate, mainSha: base };
+    const resumed = resumePlan(baseArgs);
+    assert.equal(resumed.verdict, 'resume at gates');
+    assert.equal(resumed.runId, runId);
+    assert.equal(resumed.phase, 'gates');
+    assert.equal(resumed.baseSha, base);
+    assert.deepEqual(resumed.reviewGate, reviewGate);
+    assert.equal(resumePlan({ ...baseArgs, checkpoint: null }).verdict, 'full');
+    assert.equal(resumePlan({ ...baseArgs, mainSha: '' }).verdict, 'full');
+    assert.equal(resumePlan({ ...baseArgs, checkpoint: { ...checkpoint, baseSha: `${base}00` } }).verdict, 'full');
+    assert.equal(resumePlan({ ...baseArgs, gatesLog: `GATES RUN other\nGATES OK` }).verdict, 'full');
+    assert.equal(resumePlan({ ...baseArgs, gatesLog: `GATES RUN ${runId}\nGATES FAIL` }).verdict, 'full');
+    assert.equal(resumePlan({ ...baseArgs, gatesLog: `GATES OK` }).verdict, 'full');
+    assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, runId: 'other' } }).verdict, 'full');
+    assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, initialPass: false } }).verdict, 'full');
+    assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, blockers: ['x'] } }).verdict, 'full');
   }), { numRuns: RUNS });
 });
 

@@ -28,7 +28,9 @@ try {
       files.push(hint);
     }
   }
+  const runId = String(process.env.TF_MVP_RUN_ID || '');
   const state = {
+    ...(/^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {}),
     cycle,
     files,
     sha256: createHash('sha256').update(JSON.stringify(files)).digest('hex'),

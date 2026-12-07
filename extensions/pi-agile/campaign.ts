@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildLeaf, codeFields, guardrailConflict, loadTemplates, safeId, type LeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 import { installedHotPathScope } from "../../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs";
+import { parseResumeCheckpoint, resumePlan } from "../../docs/plans/taskflow-pilot/mvp/scripts/lib/resume-plan.mjs";
 import { listChildIds, readEpic, runBd, showIssues, type BdIssue, type BdRunner } from "./bd.ts";
 
 export { buildQueuedLeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
@@ -111,7 +113,7 @@ export function sharedStateScope(leaf: { filesHint: string }, repo: string, work
 }
 
 /** Read bd and packaged templates, but do not generate flow files or materialize runtime artifacts. */
-export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { run?: BdRunner } = {}) {
+export async function buildCampaignDef(input: CampaignInput, { run = runBd, headSha }: { run?: BdRunner; headSha?: () => string | undefined } = {}) {
   const epic = input.epic?.trim();
   if (Boolean(epic) === Boolean(input.tasks)) throw new Error("provide exactly one of epic or tasks");
   if (!input.repo?.trim()) throw new Error("repo is required");
@@ -202,6 +204,25 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
   const tailRunId = randomUUID().replaceAll("-", "");
   const mergeLock = slash(path.resolve(input.mergeLock ?? path.join(tmpdir(), `tf-leaf-mvp-merge-${repoKey}.lock`)));
   const templates = await loadTemplates();
+  const readResume = (worktree: string) => {
+    try {
+      const head = (headSha?.() ?? spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8", shell: false, windowsHide: true }).stdout.trim());
+      if (!head || !fs.existsSync(worktree)) return { verdict: "full", reason: "no worktree or main SHA" };
+      const meta = path.join(worktree, ".taskflow-mvp");
+      const read = (name: string) => fs.existsSync(path.join(meta, name)) ? fs.readFileSync(path.join(meta, name), "utf8") : null;
+      let reviewGate: unknown = null;
+      try { const raw = read("review-gate.json"); reviewGate = raw ? JSON.parse(raw) : null; } catch { reviewGate = null; }
+      return resumePlan({
+        checkpoint: parseResumeCheckpoint(read("resume-checkpoint.json")),
+        gatesLog: read("gates.log") ?? "",
+        reviewGate,
+        mainSha: head,
+      });
+    } catch {
+      // Hot launch path: a doubt about a resume artifact must degrade to an honest full restart.
+      return { verdict: "full", reason: "resume probe failed" };
+    }
+  };
   const phaseId = (id: string) => `leaf-${id}`;
   const phases: LeafDef["phases"] = ordered.map((leaf, index) => {
     const model = workModels[index % workModels.length];
@@ -210,13 +231,32 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd }: { 
     const worktreeCwd = slash(path.join(root, leaf.id));
     const branch = `tf-campaign/${leaf.id}`;
     const def = buildLeaf(leaf, templates, {
-      repo, mergeLock, taskId: leaf.id, filesHint: leaf.filesHint,
+      repo, mergeLock, taskId: leaf.id, filesHint: leaf.filesHint, runId: tailRunId,
       ...(input.bdBin?.trim() ? { bdBin: input.bdBin.trim() } : {}),
       worktreeCwd, branch,
       acceptanceFile: `${packetDir}/acceptance.md`, criteriaFile: `${packetDir}/criteria.md`,
       testCommand: input.testCommand, sessionId: `${sessionId}-worker`, plannerSessionId: `${sessionId}-planner`,
       queueParent: epic ?? "", plannerModel: model, flowProjectRoot: repo, tailRunId,
     }, model, reviewerModel, false, input.debug === true);
+    const resume = readResume(worktreeCwd);
+    if (resume.verdict.startsWith("resume at ") && resume.runId) {
+      const kept = new Set(["prepare-packet", "preflight", "gates", "gates-retry", "recheck", "merge-gate", "merge", "bd-owner", "bd-export", "report", "cleanup"]);
+      def.phases = def.phases
+        .filter((phase) => kept.has(phase.id))
+        .map((phase) => ({ ...phase, dependsOn: (phase.dependsOn ?? []).filter((dependency: string) => kept.has(dependency)) }));
+      const override = (id: string, prefix: string, value: string) => {
+        const phase = def.phases.find((candidate) => candidate.id === id);
+        if (!phase?.run) return;
+        const index = phase.run.findIndex((entry: string) => entry.startsWith(prefix));
+        if (index === -1) phase.run.push(`${prefix}${value}`);
+        else phase.run[index] = `${prefix}${value}`;
+      };
+      override("preflight", "TF_MVP_RESUME_RUN_ID=", resume.runId);
+      override("merge-gate", "TF_MVP_REVIEW_GATE_JSON=", JSON.stringify(resume.reviewGate));
+      override("merge-gate", "TF_MVP_FINAL_CYCLE_JSON=", JSON.stringify({ done: true, blockers: [] }));
+      override("report", "TF_MVP_RESUMED_FROM=", resume.phase);
+      notes.push(`resumed ${leaf.id} at ${resume.phase} (checkpoint ${resume.runId})`);
+    }
     // The engine's finally for a fatal leaf (pi-agile-y0x.1): a terminal onFail hook fires when
     // the leaf run ends failed, and its command re-runs the SAME cleanup entry the success path
     // uses (phase-runner -> cleanup.mjs -> releaseWorkspace), so a phase that dies mid-leaf can

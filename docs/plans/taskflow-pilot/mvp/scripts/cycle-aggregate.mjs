@@ -167,7 +167,9 @@ try {
   const blockersFile = `.taskflow-mvp/blockers-cycle-${cycle}.json`;
   const minorFile = `.taskflow-mvp/minor-findings-cycle-${cycle}.json`;
   fs.writeFileSync(path.join(cwd, minorFile), `${JSON.stringify(minorFindings, null, 2)}\n`, 'utf8');
-  fs.writeFileSync(path.join(cwd, blockersFile), `${JSON.stringify({ cycle, needsFix: fixableBlockers.length > 0, blockers: fixableBlockers, blocked: ownerBlocked, needsAttention, structuredBlockers: structured.filter((entry) => fixableBlockers.includes(entry.blocker)) }, null, 2)}\n`, 'utf8');
+  const runId = String(process.env.TF_MVP_RUN_ID || '');
+  const stamp = /^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {};
+  fs.writeFileSync(path.join(cwd, blockersFile), `${JSON.stringify({ ...stamp, cycle, needsFix: fixableBlockers.length > 0, blockers: fixableBlockers, blocked: ownerBlocked, needsAttention, structuredBlockers: structured.filter((entry) => fixableBlockers.includes(entry.blocker)) }, null, 2)}\n`, 'utf8');
   console.log(JSON.stringify({
     cycle,
     done,

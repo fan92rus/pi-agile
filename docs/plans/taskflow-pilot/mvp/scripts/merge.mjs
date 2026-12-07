@@ -13,6 +13,9 @@ import { relativeImportSpecifiers } from './lib/import-specifiers.mjs';
 // node_modules is a link into the base repository, so the merge window must leave that tree alone.
 import { assertDependencyTreeIntact, dependencyTreeEntries } from './preflight.mjs';
 
+const runId = String(process.env.TF_MVP_RUN_ID || '');
+const stamp = /^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {};
+
 function run(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
   if (r.error) throw r.error;
@@ -275,10 +278,10 @@ try {
         } catch { unresolved.push(file); }
       }
       if (resolvedFiles.length) {
-        writeFileSync(join(worktree, '.taskflow-mvp', 'merge-resolution.json'), `${JSON.stringify({ status: 'union-resolved', files: resolvedFiles, branch }, null, 2)}\n`, 'utf8');
+        writeFileSync(join(worktree, '.taskflow-mvp', 'merge-resolution.json'), `${JSON.stringify({ ...stamp, status: 'union-resolved', files: resolvedFiles, branch }, null, 2)}\n`, 'utf8');
       }
       if (unresolved.length) {
-        writeFileSync(join(worktree, '.taskflow-mvp', 'merge-conflict.json'), `${JSON.stringify({ status: 'conflict', files: unresolved, branch }, null, 2)}\n`, 'utf8');
+        writeFileSync(join(worktree, '.taskflow-mvp', 'merge-conflict.json'), `${JSON.stringify({ ...stamp, status: 'conflict', files: unresolved, branch }, null, 2)}\n`, 'utf8');
         runAllow(['merge', '--abort'], repo);
         throw new Error(`unresolved merge conflict in ${unresolved.join(', ')}; resolve manually or rerun a conflict workflow`);
       }
@@ -336,6 +339,7 @@ try {
     try {
       mkdirSync(artifactDir, { recursive: true });
       writeFileSync(join(artifactDir, 'operator-stash.json'), `${JSON.stringify({
+        ...stamp,
         status: 'stash-retained',
         reason: popError,
         wip: operatorWip.split(/\r?\n/).filter(Boolean),
@@ -349,6 +353,7 @@ try {
   const operatorStashRetained = Boolean(popError && operatorStash);
   mkdirSync(join(worktree, '.taskflow-mvp'), { recursive: true });
   writeFileSync(join(worktree, '.taskflow-mvp', 'merge-commit.txt'), `${sha}\n`, 'utf8');
+  writeFileSync(join(worktree, '.taskflow-mvp', 'merge-state.json'), `${JSON.stringify({ ...stamp, sha }, null, 2)}\n`, 'utf8');
   let campaignId;
   try { campaignId = JSON.parse(readFileSync(join(worktree, '.taskflow-mvp', 'task.json'), 'utf8')).parent; }
   catch { campaignId = undefined; }

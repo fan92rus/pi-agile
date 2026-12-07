@@ -10,6 +10,8 @@ import { suiteEnv } from './lib/suite-env.mjs';
 const fail = (m) => { console.error(`GATES FAIL: ${m}`); process.exit(1); };
 const mode = process.argv[2];
 if (!['full', 'retry', 'quick'].includes(mode)) fail('mode must be full, retry, or quick');
+const runId = String(process.env.TF_MVP_RUN_ID || '');
+const logStamp = /^[A-Za-z0-9._-]+$/.test(runId) ? `GATES RUN ${runId}\n` : '';
 // Validate the shared suite-lock wait at phase start (audit 2026-12-04, leaf pi-agile-7c6.2):
 // 'abc' used to become a NaN deadline and withLock waited on `Date.now() > NaN` forever, so
 // the phase template killed gates inside the window. One parser, shared with merge.mjs.
@@ -66,7 +68,7 @@ if (mode !== 'quick') {
     const test = spawnSync(executable, args, { cwd, encoding: 'utf8', shell: useShell, windowsHide: true, env });
     const log = `${test.stdout || ''}${test.stderr || ''}`;
     fs.mkdirSync(path.join(cwd, '.taskflow-mvp'), { recursive: true });
-    fs.writeFileSync(path.join(cwd, '.taskflow-mvp', 'gates.log'), log, 'utf8');
+    fs.writeFileSync(path.join(cwd, '.taskflow-mvp', 'gates.log'), `${logStamp}${log}`, 'utf8');
     if (test.error || test.status !== 0) {
       const failing = log.split(/\r?\n/).filter((line) => /^not ok /.test(line)).slice(0, 10);
       const detail = failing.length ? `\nfailing tests:\n${failing.join('\n')}` : '';
@@ -95,7 +97,7 @@ if (mode !== 'quick') {
     const result = await withLock(suiteLock, runSuite, { waitMs, ownerEnv: SUITE_LOCK_OWNER_ENV });
     if (!result.passed) {
       const priorLog = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
-      fs.writeFileSync(logFile, `GATES FAIL: ${result.message}\n${priorLog}`, 'utf8');
+      fs.writeFileSync(logFile, `GATES FAIL: ${result.message}\n${logStamp}${priorLog}`, 'utf8');
       if (mode === 'full') console.log(JSON.stringify({ needsRepair: true, reason: result.message }));
       else fail('tests still fail after repair');
     } else {

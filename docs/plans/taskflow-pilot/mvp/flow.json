@@ -89,7 +89,8 @@
     "queuePath": {"type":"string","default":"","description":"campaign queue JSON"},
     "plannerSessionId": {"type":"string","default":"tf-leaf-mvp-planner"},
     "roundDigest": {"type":"string","default":""},
-    "tailRunId": {"type":"string","default":"legacy","description":"campaign-launch id stamped on tail failure artifacts"}
+    "tailRunId": {"type":"string","default":"legacy","description":"campaign-launch id stamped on tail failure artifacts"},
+    "runId": {"type":"string","default":"legacy","description":"current run id stamped on phase artifacts"}
   },
   "phases": [
     {
@@ -171,7 +172,8 @@
         "full",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
         "TF_MVP_FILES_HINT={args.filesHint}",
-        "TF_MVP_TEST_COMMAND={args.testCommand}"
+        "TF_MVP_TEST_COMMAND={args.testCommand}",
+        "TF_MVP_RUN_ID={args.runId}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 1500000,
@@ -196,7 +198,7 @@
     {
       "id": "gates-retry",
       "type": "script",
-      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "gates", "retry", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_TEST_COMMAND={args.testCommand}"],
+      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "gates", "retry", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_TEST_COMMAND={args.testCommand}", "TF_MVP_RUN_ID={args.runId}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 1500000,
       "dependsOn": ["gates", "gates-repair"]
@@ -302,7 +304,8 @@
         "rework-input",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
         "TF_MVP_REVIEW_CORRECTNESS_JSON={steps.review-correctness.output}",
-        "TF_MVP_REVIEW_GUARDRAILS_JSON={steps.review-guardrails.output}"
+        "TF_MVP_REVIEW_GUARDRAILS_JSON={steps.review-guardrails.output}",
+        "TF_MVP_RUN_ID={args.runId}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 300000,
@@ -320,7 +323,8 @@
         "review-gate",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
         "TF_MVP_REVIEW_CORRECTNESS_JSON={steps.review-correctness.output}",
-        "TF_MVP_REVIEW_GUARDRAILS_JSON={steps.review-guardrails.output}"
+        "TF_MVP_REVIEW_GUARDRAILS_JSON={steps.review-guardrails.output}",
+        "TF_MVP_RUN_ID={args.runId}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 300000,
@@ -384,7 +388,8 @@
         "recheck",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
         "TF_MVP_FILES_HINT={args.filesHint}",
-        "TF_MVP_TEST_COMMAND={args.testCommand}"
+        "TF_MVP_TEST_COMMAND={args.testCommand}",
+        "TF_MVP_RUN_ID={args.runId}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 1500000,
@@ -419,7 +424,8 @@
         "snapshot",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
         "TF_MVP_CYCLE=0",
-        "TF_MVP_FILES_HINT={args.filesHint}"
+        "TF_MVP_FILES_HINT={args.filesHint}",
+        "TF_MVP_RUN_ID={args.runId}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 300000,
@@ -491,7 +497,8 @@
         "TF_MVP_TASK_ID={args.taskId}",
         "TF_MVP_FILES_HINT={args.filesHint}",
         "TF_MVP_TEST_COMMAND={args.testCommand}",
-        "TF_MVP_MERGE_LOCK={args.mergeLock}"
+        "TF_MVP_MERGE_LOCK={args.mergeLock}",
+        "TF_MVP_RUN_ID={args.runId}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-repo",
       "timeout": 1800000,

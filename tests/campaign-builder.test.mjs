@@ -29,15 +29,64 @@ function fixture(rows, children = {}, repo = path.join(os.tmpdir(), 'campaign-bu
   };
   return {
     calls,
-    build: (selection, options = {}) => buildCampaignDef({
+    build: (selection, options = {}, runtime = {}) => buildCampaignDef({
       repo, testCommand: 'npm run gate', workModels: ['worker/a', 'worker/b'], reviewerModel: 'reviewer/a',
       concurrency: 2, worktreeRoot: path.join(os.tmpdir(), 'campaign-builder-fixture-worktrees'),
       mergeLock: path.join(os.tmpdir(), 'campaign-builder-fixture.lock'), ...selection, ...options,
-    }, { run }),
+    }, { run, ...runtime }),
   };
 }
 
 const leaves = (def) => def.phases.filter((phase) => phase.type === 'flow');
+
+async function seedResume(worktree, { runId = 'run-1', base = 'abc12345', stamped = true } = {}) {
+  const meta = path.join(worktree, '.taskflow-mvp');
+  await fs.mkdir(meta, { recursive: true });
+  await fs.writeFile(path.join(meta, 'base-sha.txt'), `${base}\n`);
+  await fs.writeFile(path.join(meta, 'gates.log'), stamped ? `GATES RUN ${runId}\nGATES OK\n` : 'GATES OK\n');
+  await fs.writeFile(path.join(meta, 'review-gate.json'), JSON.stringify(stamped
+    ? { runId, initialPass: true, blockers: [] } : { initialPass: true, blockers: [] }));
+  await fs.writeFile(path.join(meta, 'resume-checkpoint.json'), JSON.stringify(stamped
+    ? { runId, baseSha: base, phase: 'gates' } : { runId: 'other', baseSha: base, phase: 'gates' }));
+}
+
+const phaseIds = (leaf) => leaf.def.phases.map((phase) => phase.id);
+const phaseById = (leaf, id) => leaf.def.phases.find((phase) => phase.id === id);
+
+test('a stamped checkpoint on the current base emits a truncated resume def', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'campaign-resume-ok-'));
+  try {
+    await seedResume(path.join(root, 'T-a'));
+    const fx = fixture([row('T-a')]);
+    const { def, notes } = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345' });
+    const leaf = leaves(def)[0];
+    assert.ok(!phaseIds(leaf).includes('work'), 'agent phases are skipped');
+    assert.ok(!phaseIds(leaf).includes('review-correctness'));
+    for (const id of ['gates', 'gates-retry', 'recheck', 'merge-gate', 'merge', 'report']) {
+      assert.ok(phaseIds(leaf).includes(id), `${id} remains in the resumed def`);
+    }
+    assert.ok(notes.some((note) => /resumed T-a at gates/.test(note)));
+    assert.ok(phaseById(leaf, 'preflight').run.includes('TF_MVP_RESUME_RUN_ID=run-1'));
+    assert.ok(phaseById(leaf, 'report').run.includes('TF_MVP_RESUMED_FROM=gates'));
+    const mergeGate = phaseById(leaf, 'merge-gate').run;
+    assert.ok(mergeGate.some((entry) => entry.includes('"runId":"run-1"')));
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('a moved base or absent stamps degrades to a full def', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'campaign-resume-full-'));
+  try {
+    await seedResume(path.join(root, 'T-a'), { base: 'oldbase00' });
+    const fx = fixture([row('T-a')]);
+    const moved = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'newbase00' });
+    assert.ok(phaseIds(leaves(moved.def)[0]).includes('work'));
+    assert.ok(!moved.notes.some((note) => /resumed T-a/.test(note)));
+    await seedResume(path.join(root, 'T-a'), { stamped: false });
+    const unstamped = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345' });
+    assert.ok(phaseIds(leaves(unstamped.def)[0]).includes('work'));
+    assert.ok(!unstamped.notes.some((note) => /resumed T-a/.test(note)));
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
 
 test('epic selects open code leaves in dependency order and wires only blocking edges', async () => {
   const fx = fixture([

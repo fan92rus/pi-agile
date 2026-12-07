@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { reviewExcerpt, reviewObject } from './reviewer-json.mjs';
+import { gatesRunId } from './lib/resume-plan.mjs';
 
 const fail = (message) => { console.error(`REVIEW GATE FAIL: ${message}`); process.exit(1); };
 function parseJson(value, label) {
@@ -29,7 +30,9 @@ try {
   const initialPass = verdictsPass && blockers.length === 0;
   const blockersFile = path.join(dir, 'blockers.json');
   const needsFix = blockers.length > 0;
+  const runId = String(process.env.TF_MVP_RUN_ID || '');
   const gate = {
+    ...(/^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {}),
     initialPass,
     needsFix,
     finalCycleNeeded: needsFix,
@@ -41,6 +44,18 @@ try {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(blockersFile, `${JSON.stringify({ needsFix, blockers }, null, 2)}\n`, 'utf8');
   fs.writeFileSync(path.join(dir, 'review-gate.json'), `${JSON.stringify(gate, null, 2)}\n`, 'utf8');
+  const baseFile = path.join(dir, 'base-sha.txt');
+  const gatesLog = path.join(dir, 'gates.log');
+  if (initialPass && gate.runId && fs.existsSync(baseFile) && fs.existsSync(gatesLog)) {
+    const gates = fs.readFileSync(gatesLog, 'utf8');
+    if (gatesRunId(gates) === gate.runId && /^GATES OK\s*$/m.test(gates)) {
+      fs.writeFileSync(path.join(dir, 'resume-checkpoint.json'), `${JSON.stringify({
+        runId: gate.runId,
+        baseSha: fs.readFileSync(baseFile, 'utf8').trim(),
+        phase: 'gates',
+      }, null, 2)}\n`, 'utf8');
+    }
+  }
   console.log(JSON.stringify(gate));
 } catch (e) {
   fail(e.message);

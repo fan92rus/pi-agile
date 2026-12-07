@@ -10,6 +10,14 @@ function run(args, cwd) {
   return r.stdout.trim();
 }
 function fail(message) { console.error(`MERGE GATE FAIL: ${message}`); process.exit(1); }
+function stampedForCurrentRun(file, runId) {
+  if (!runId || !/^[A-Za-z0-9._-]+$/.test(runId) || !existsSync(file)) return false;
+  try {
+    const raw = readFileSync(file, 'utf8');
+    if (file.endsWith('.patch')) return raw.startsWith(`RUN ${runId}\n`);
+    return JSON.parse(raw)?.runId === runId;
+  } catch { return false; }
+}
 function parseOrNull(raw) {
   if (!raw) return null;
   try { return JSON.parse(raw); } catch { return null; }
@@ -17,6 +25,7 @@ function parseOrNull(raw) {
 try {
   const repo = process.env.TF_MVP_REPO;
   const branch = process.env.TF_MVP_BRANCH;
+  const runId = String(process.env.TF_MVP_RUN_ID || '');
   if (!repo || !branch) throw new Error('TF_MVP_REPO and TF_MVP_BRANCH are required');
   // Only .beads dirt is fatal here: merge.mjs commits issues.jsonl itself and any other .beads
   // change is unexpected state. Operator WIP elsewhere in the tree is merge.mjs's job (it stashes
@@ -49,9 +58,17 @@ try {
     const finalArtifacts = [
       join(worktree, '.taskflow-mvp', 'diff-cycle-1.patch'),
       join(worktree, '.taskflow-mvp', 'blockers-cycle-1.json'),
-      join(worktree, '.taskflow-mvp', 'snapshots', 'cycle-1'),
     ];
-    if (finalArtifacts.some((file) => existsSync(file))) throw new Error('final cycle artifacts exist but its result is missing');
+    const snapshotDir = join(worktree, '.taskflow-mvp', 'snapshots', 'cycle-1');
+    const snapshotState = join(snapshotDir, 'snapshot-state.json');
+    // Physical files from an earlier run are not evidence for this run: only artifacts stamped
+    // with the current tailRunId count. Preflight still cleans them defensively (pi-agile-5oj.3).
+    // An unstamped snapshot directory is treated as current rather than silently trusted.
+    const snapshotIsCurrent = existsSync(snapshotDir)
+      && (!existsSync(snapshotState) || stampedForCurrentRun(snapshotState, runId));
+    if (snapshotIsCurrent || finalArtifacts.some((file) => stampedForCurrentRun(file, runId))) {
+      throw new Error('final cycle artifacts exist but its result is missing');
+    }
     // A worktree artifact may belong to a previous run. Only accept provenance passed
     // explicitly by this run; preflight also clears on-disk review artifacts on reuse.
     const reviewGate = parseOrNull(process.env.TF_MVP_REVIEW_GATE_JSON);

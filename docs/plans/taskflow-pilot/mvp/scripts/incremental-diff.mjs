@@ -36,9 +36,11 @@ try {
     .filter((section) => !section.includes('snapshot-state.json'));
   const patch = sections.filter((s) => s.trim()).join('');
   const dir = path.join(cwd, '.taskflow-mvp');
+  const runId = String(process.env.TF_MVP_RUN_ID || '');
+  const stampedPatch = /^[A-Za-z0-9._-]+$/.test(runId) ? `RUN ${runId}\n${patch}` : patch;
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `diff-cycle-${cycle}.patch`), patch, 'utf8');
-  fs.writeFileSync(path.join(dir, 'fix-summary.json'), `${JSON.stringify({ cycle, summary: fixSummary }, null, 2)}\n`, 'utf8');
+  fs.writeFileSync(path.join(dir, `diff-cycle-${cycle}.patch`), stampedPatch, 'utf8');
+  fs.writeFileSync(path.join(dir, 'fix-summary.json'), `${JSON.stringify({ ...(/^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {}), cycle, summary: fixSummary }, null, 2)}\n`, 'utf8');
   const hashFile = (file) => {
     if (!file || !fs.existsSync(file)) return '<missing>';
     return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -49,7 +51,7 @@ try {
   const fingerprint = createHash('sha256')
     .update(JSON.stringify({
       cycle,
-      patch: createHash('sha256').update(patch).digest('hex'),
+      patch: createHash('sha256').update(stampedPatch).digest('hex'),
       criteria: hashFile(criteriaFile),
       acceptance: hashFile(acceptanceFile),
       testCommand,
