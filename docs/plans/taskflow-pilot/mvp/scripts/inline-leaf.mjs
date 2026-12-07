@@ -203,12 +203,15 @@ const GUARDRAIL_PROHIBITIONS = [
   { rule: 4, pattern: /\breset\s+--hard\b|\bauto[- ]revert\b/i },
 ];
 const NEGATED = /\b(?:no|not|never|without|must not|do not|don't|forbid|forbidden|prohibit|prohibited)\b/i;
+const CLAUSE_BREAK = /(?<=[.;!?\n])\s*|[,;]\s*|\s+(?:then|and|but)\s+/i;
 
 /** Return {rule, text} when acceptance positively demands an action the guardrails forbid. */
 export function guardrailConflict(acceptance) {
-  const segments = String(acceptance ?? '').split(/(?<=[.;!?\n])\s*/).map((part) => part.trim()).filter(Boolean);
+  // A negation only applies to its own clause: "Do not call bd show, then run bd update" still
+  // contains a positive prohibited action in the second clause.
+  const clauses = String(acceptance ?? '').split(CLAUSE_BREAK).map((part) => part.trim()).filter(Boolean);
   for (const { rule, pattern } of GUARDRAIL_PROHIBITIONS) {
-    const match = segments.find((segment) => pattern.test(segment) && !NEGATED.test(segment));
+    const match = clauses.find((clause) => pattern.test(clause) && !NEGATED.test(clause));
     if (match) return { rule, text: match };
   }
   return null;

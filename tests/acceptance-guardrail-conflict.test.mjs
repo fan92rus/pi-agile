@@ -34,6 +34,12 @@ test('guardrailConflict ignores negative mentions of prohibited actions', () => 
   assert.equal(guardrailConflict('does not git push the branch'), null);
 });
 
+test('guardrailConflict does not let an earlier negation hide a later prohibited clause', () => {
+  assert.equal(guardrailConflict('Do not call bd show, then run bd update to close the task').rule, 1);
+  assert.equal(guardrailConflict('no bd calls from worker; run bd show after timeout').rule, 1);
+  assert.equal(guardrailConflict('Do not call bd show and never push'), null);
+});
+
 test('guardrailConflict catches commit, push and reset-hard requirements', () => {
   assert.equal(guardrailConflict('git push the branch').rule, 3);
   assert.equal(guardrailConflict('git commit the patch').rule, 2);

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { runBd } from '../mvp/scripts/lib/bd-boundary.mjs';
+import { codeFields } from '../mvp/scripts/inline-leaf.mjs';
 import { validatePlanSpec } from './plan-spec.mjs';
 
 const fail = (message) => { throw new Error(`plan-apply: ${message}`); };
@@ -18,6 +19,7 @@ function shownDescription(raw) {
 }
 
 function replaceFirst(text, pattern, replacement, field) {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
   let replaced = false;
   const lines = text.split(/\r?\n/).map((line) => {
     if (!replaced && pattern.test(line)) {
@@ -27,12 +29,16 @@ function replaceFirst(text, pattern, replacement, field) {
     return line;
   });
   if (!replaced) fail(`original description has no ${field} field`);
-  return lines.join('\n');
+  return lines.join(eol);
 }
 
 export function buildAmendedDescription(original, canonical) {
   let body = replaceFirst(original, /^\s*(?:Files:|Файлы:)/i, `Files: ${canonical.filesHint}`, 'Files');
   body = replaceFirst(body, /^\s*acceptance:/i, `Acceptance: ${canonical.acceptance}`, 'acceptance');
+  const fields = codeFields(body);
+  if (fields.fieldProblems?.length || fields.filesProblems?.length) {
+    fail(`amended body invalid: ${[...fields.fieldProblems, ...fields.filesProblems].join('; ')}`);
+  }
   return body;
 }
 

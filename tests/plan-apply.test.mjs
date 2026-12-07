@@ -7,15 +7,14 @@ import path from 'node:path';
 import { validatePlanSpec } from '../docs/plans/taskflow-pilot/campaign/plan-spec.mjs';
 import { applyPlan, buildAmendedDescription } from '../docs/plans/taskflow-pilot/campaign/plan-apply.mjs';
 
-function fixture(t, { amendedFiles = 'docs/x.mjs,tests/parser.test.mjs', amendedAcceptance = 'Implement the validator' } = {}) {
+function fixture(t, { amendedFiles = 'docs/x.mjs,tests/parser.test.mjs', amendedAcceptance = 'Implement the validator', original = 'Discovered-from T-other\n\nFiles: docs/x.mjs\nAcceptance: old scope\n\nRationale stays verbatim.', bodyOriginal = original } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-apply-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'docs'));
   fs.mkdirSync(path.join(dir, 'tests'));
   fs.writeFileSync(path.join(dir, 'docs', 'x.mjs'), '');
-  const original = 'Discovered-from T-other\n\nFiles: docs/x.mjs\nAcceptance: old scope\n\nRationale stays verbatim.';
   const originalFile = path.join(dir, 'original.md');
-  fs.writeFileSync(originalFile, original);
+  fs.writeFileSync(originalFile, bodyOriginal);
   const shim = path.join(dir, 'bd-shim.mjs');
   fs.writeFileSync(shim, [
     "import fs from 'node:fs';",
@@ -75,6 +74,23 @@ test('applyPlan refuses a tampered sha256 before any bd write', (t) => {
   const file = path.join(fx.dir, 'tampered.json');
   fs.writeFileSync(file, JSON.stringify(tampered));
   assert.throws(() => applyPlan({ repo: fx.dir, leafId: 'T', planFile: file }), /sha256 mismatch/);
+  assert.deepEqual(calls(fx.log).map((call) => call[0]), ['show']);
+});
+
+test('buildAmendedDescription preserves CRLF line endings', () => {
+  const body = buildAmendedDescription(
+    'Intro\r\nFiles: a.mjs\r\nAcceptance: old\r\nTail',
+    { filesHint: 'b.mjs', acceptance: 'new' });
+  assert.match(body, /^Intro\r\nFiles: b\.mjs\r\nAcceptance: new\r\nTail$/);
+});
+
+test('applyPlan refuses a body whose duplicate field markers survive the amendment', (t) => {
+  const fx = fixture(t, {
+    bodyOriginal: 'Files: docs/x.mjs\nФайлы: docs/y.mjs\nAcceptance: old scope',
+    amendedFiles: 'docs/x.mjs',
+    amendedAcceptance: 'old scope',
+  });
+  assert.throws(() => applyPlan({ repo: fx.dir, leafId: 'T', planFile: fx.planFile }), /duplicate Files/);
   assert.deepEqual(calls(fx.log).map((call) => call[0]), ['show']);
 });
 
