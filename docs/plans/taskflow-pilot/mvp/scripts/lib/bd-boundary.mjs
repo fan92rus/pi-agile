@@ -36,6 +36,9 @@ const READ_ACTIONS = new Set(['show', 'list', 'ls', 'query', 'search', 'stats', 
 // Actions whose first positional argument names an issue (the success line reports it as target).
 const TARGET_ACTIONS = new Set(['update', 'close', 'reopen', 'edit', 'delete', 'show', 'sync']);
 const ALLOW_EMPTY_FLAG = '--allow-empty-description';
+const DEFAULT_READ_TIMEOUT_MS = 30_000;
+const DEFAULT_WRITE_TIMEOUT_MS = 120_000;
+// Read actions retain timeoutMs = 30_000; all actions pass the effective timeout as timeout: timeoutMs.
 
 /** Parse TF_MVP_BD_BIN the way every phase script always has: whitespace split, quotes stripped. */
 export function parseBdCommand(env = process.env) {
@@ -191,7 +194,7 @@ export function runBd(args, options = {}) {
   const {
     repo = process.cwd(),
     env = process.env,
-    timeoutMs = 30_000,
+    timeoutMs,
     allowEmptyDescription = false,
     normalize,
     log = (line) => console.log(line),
@@ -206,15 +209,40 @@ export function runBd(args, options = {}) {
   const action = filtered.find((arg) => !String(arg).startsWith('-'));
   if (!action) throw new BdBoundaryError('bd invocation has no action', 'USAGE');
   validateBdMutationArgs(filtered, { repo, action, allowEmptyDescription: allowEmpty });
-  const bdCmd = parseBdCommand(env);
-  const result = spawnSync(bdCmd[0], [...bdCmd.slice(1), ...filtered], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
-  if (result.error) throw new BdBoundaryError(`bd ${action} failed to start: ${result.error.message}`, 'SPAWN_FAILED');
-  if (result.status !== 0) {
-    throw new BdBoundaryError(`bd ${action} exited ${result.status}: ${(result.stderr || result.stdout || '').trim()}`, 'BD_EXIT');
-  }
   const actionIndex = filtered.findIndex((arg) => !String(arg).startsWith('-'));
   const next = filtered[actionIndex + 1];
   const target = TARGET_ACTIONS.has(action) && next !== undefined && !String(next).startsWith('-') ? next : undefined;
+  const effectiveTimeoutMs = timeoutMs ?? (READ_ACTIONS.has(action) ? DEFAULT_READ_TIMEOUT_MS : DEFAULT_WRITE_TIMEOUT_MS);
+  const bdCmd = parseBdCommand(env);
+  const result = spawnSync(bdCmd[0], [...bdCmd.slice(1), ...filtered], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: effectiveTimeoutMs });
+  if (result.error) {
+    if (result.error.code === 'ETIMEDOUT' && action === 'close' && target) {
+      let observedState = 'unavailable';
+      let verifiedClosed = false;
+      try {
+        waitForQuiescence(repo);
+        const records = fs.readFileSync(path.join(repo, '.beads', 'issues.jsonl'), 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+        const issue = records.find((record) => String(record.id) === String(target));
+        observedState = issue?.status ?? 'target not found';
+        verifiedClosed = String(issue?.status).toLowerCase() === 'closed';
+      } catch (error) {
+        observedState = `unavailable: ${error.message}`;
+      }
+      if (!verifiedClosed) {
+        throw new BdBoundaryError(`bd ${action} timed out after ${effectiveTimeoutMs}ms; observed state: ${observedState}; original error: ${result.error.message}`, 'BD_TIMEOUT');
+      }
+      log(`BD OK (verified after timeout): close ${target}`);
+      const shouldNormalize = normalize === undefined ? !READ_ACTIONS.has(action) : Boolean(normalize);
+      if (!shouldNormalize) return { ...result, timeoutVerified: true };
+      const normalizeOptions = normalize !== null && typeof normalize === 'object' ? normalize : {};
+      return { ...result, timeoutVerified: true, normalization: normalizeAfterBdWrite(repo, normalizeOptions) };
+    }
+    if (result.error.code === 'ETIMEDOUT') throw new BdBoundaryError(`bd ${action} timed out after ${effectiveTimeoutMs}ms: ${result.error.message}`, 'BD_TIMEOUT');
+    throw new BdBoundaryError(`bd ${action} failed to start: ${result.error.message}`, 'SPAWN_FAILED');
+  }
+  if (result.status !== 0) {
+    throw new BdBoundaryError(`bd ${action} exited ${result.status}: ${(result.stderr || result.stdout || '').trim()}`, 'BD_EXIT');
+  }
   log(`BD OK: ${action}${target ? ` ${target}` : ''}`);
   const shouldNormalize = normalize === undefined ? !READ_ACTIONS.has(action) : Boolean(normalize);
   if (!shouldNormalize) return result;

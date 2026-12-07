@@ -100,6 +100,39 @@ test('empty --description and missing/empty --body-file are refused unless expli
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('timed-out close verifies exported state, while open state and timed-out create fail without retry', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-boundary-timeout-'));
+  try {
+    const repo = makeRepo(dir);
+    const issues = path.join(repo, '.beads', 'issues.jsonl');
+    fs.writeFileSync(issues, `${JSON.stringify({ id: 'X-0', status: 'open' })}\n`);
+    const { bin, log } = writeBdFixture(dir, `
+const args = process.argv.slice(2);
+if (args[0] === 'close') fs.appendFileSync(${JSON.stringify(issues)}, JSON.stringify({ id: args[1], status: args[1] === 'X-1' ? 'closed' : 'open' }) + '\\n');
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500);
+`);
+    const env = bdEnv(dir, bin);
+    const lines = [];
+    const closed = runBd(['close', 'X-1'], { repo, env: { ...env, CLOSE_STATUS: 'closed' }, timeoutMs: 1000, normalize: false, log: (line) => lines.push(line) });
+    assert.equal(closed.timeoutVerified, true);
+    assert.deepEqual(lines, ['BD OK (verified after timeout): close X-1']);
+    assert.throws(() => runBd(['close', 'X-2'], { repo, env, timeoutMs: 1000, normalize: false }), (error) => {
+      assert.equal(error.code, 'BD_TIMEOUT');
+      assert.match(error.message, /close timed out after 1000ms/);
+      assert.match(error.message, /observed state: open/);
+      return true;
+    });
+    fs.rmSync(log, { force: true });
+    assert.throws(() => runBd(['create', 'title'], { repo, env, timeoutMs: 1000, normalize: false }), (error) => {
+      assert.equal(error.code, 'BD_TIMEOUT', 'timed-out create keeps its ordinary timeout failure');
+      assert.match(error.message, /create timed out after 1000ms/);
+      return true;
+    });
+    const calls = fs.readFileSync(log, 'utf8').trim().split('\\n').map((line) => JSON.parse(line));
+    assert.deepEqual(calls, [['create', 'title']], 'timed-out create is invoked exactly once and never probed');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('normalizeAfterBdWrite re-commits the dolt-server late rewrite of .beads/**', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-boundary-late-'));
   try {
