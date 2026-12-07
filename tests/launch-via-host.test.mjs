@@ -97,6 +97,40 @@ test("start forwards bdBin to every leaf def for repos without their own beads d
   assert.equal(b.def.args.bdBin.default, bdBin);
 });
 
+test("runLaunch skips dead detached campaigns but rejects live and non-detached duplicates", async () => {
+  const { opts, host, launches } = fixture();
+  const originalKill = process.kill;
+  try {
+    process.kill = (pid) => { if (pid === 98765) { const error = new Error("dead"); error.code = "ESRCH"; throw error; } };
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-old", cwd: opts.cwd, detached: true, pid: 98765 }];
+    await runLaunch({ ...base, action: "start" }, opts);
+    assert.equal(launches.length, 1, "stale detached state does not block launch");
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-live", cwd: opts.cwd, detached: true, pid: 98766 }];
+    process.kill = () => {};
+    await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /live run .* already running/);
+    process.kill = () => { const error = new Error("denied"); error.code = "EPERM"; throw error; };
+    await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /live run .* already running/);
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-session", cwd: opts.cwd, detached: false }];
+    await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /live run .* already running/);
+  } finally { process.kill = originalKill; }
+});
+
+test("taskflow launch duplicate guard skips dead detached runs and retains live/non-detached rejection", async () => {
+  const originalKill = process.kill;
+  const ctx = { cwd: process.cwd(), ui: {} };
+  const host = { listRuns: () => [], async launch() { return { runId: "new", state: {} }; } };
+  const manage = taskflowLaunchTool({}, ctx, () => host);
+  try {
+    process.kill = () => { const error = new Error("dead"); error.code = "ESRCH"; throw error; };
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-old", cwd: ctx.cwd, detached: true, pid: 98765 }];
+    assert.equal((await manage({ flow: "agile-campaign-new" })).ok, true);
+    process.kill = () => {};
+    await assert.rejects(async () => { const result = await manage({ flow: "agile-campaign-new" }); if (!result.ok) throw new Error(result.error.message); }, /live run .* already running/);
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-session", cwd: ctx.cwd, detached: false }];
+    await assert.rejects(async () => { const result = await manage({ flow: "agile-campaign-new" }); if (!result.ok) throw new Error(result.error.message); }, /live run .* already running/);
+  } finally { process.kill = originalKill; }
+});
+
 test("host without listRuns/list is rejected by the duplicate-run guard", async () => {
   const { opts, launches } = fixture();
   const host = { launch: async () => assert.fail("must not launch without duplicate-run protection") };

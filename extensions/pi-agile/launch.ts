@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { readEpic, runBd, type BdIssue, type BdRunner } from "./bd.ts";
 import { buildCampaignDef } from "./campaign.ts";
 import { codeFields } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
-import { ORCHESTRATOR_TARGET_ENV, launchTaskflow, resolveOrchestratorTarget, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
+import { isLiveCampaignRun, ORCHESTRATOR_TARGET_ENV, launchTaskflow, resolveOrchestratorTarget, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
 import { packageRoot } from "./taskflow-install.ts";
 import { checkModels, cliModelProbe, describeModelProblem, type ModelListProbe } from "./model-check.ts";
 import { launchProgress } from "./status.ts";
@@ -335,7 +335,7 @@ export async function runLaunch(
     const host = await opts.getHost(cwd);
     const listRuns = host.listRuns ?? host.list;
     if (typeof listRuns !== "function") throw new Error("Cannot start campaign: Taskflow host must provide listRuns() or list() for duplicate-run protection");
-    const live = listRuns.call(host).find((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && path.resolve(run.cwd) === cwd);
+    const live = listRuns.call(host).find((run) => isLiveCampaignRun(run) && path.resolve(run.cwd) === cwd);
     if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${cwd}`);
     const { runId, state } = await launchTaskflow(host, {
       define: def, ownership: "detached", attachUi: input.attachUi === false ? undefined : opts.ui,

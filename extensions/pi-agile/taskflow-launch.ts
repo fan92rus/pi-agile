@@ -102,6 +102,19 @@ export async function launchTaskflow(
   }
 }
 
+/** Detached campaign state can outlive its process; only such runs need a pid liveness check. */
+export function isLiveCampaignRun(run: { status: string; flowName: string; detached?: boolean; pid?: unknown }): boolean {
+  if (run.status !== "running" || !run.flowName.startsWith("agile-campaign-")) return false;
+  if (!run.detached) return true;
+  if (!Number.isInteger(run.pid) || (run.pid as number) < 1) return false;
+  try {
+    process.kill(run.pid as number, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 export interface TaskflowLaunchInput {
   flow?: string;
   args?: Record<string, unknown>;
@@ -161,7 +174,7 @@ export function taskflowLaunchTool(
         if (flow.startsWith("agile-campaign-")) {
           const listRuns = host.listRuns ?? host.list;
           if (typeof listRuns !== "function") throw new Error("Cannot start campaign: Taskflow host must provide listRuns() or list() for duplicate-run protection");
-          const live = listRuns.call(host).find((run) => run.status === "running" && run.flowName.startsWith("agile-campaign-") && resolve(run.cwd) === resolve(ctx.cwd));
+          const live = listRuns.call(host).find((run) => isLiveCampaignRun(run) && resolve(run.cwd) === resolve(ctx.cwd));
           if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${resolve(ctx.cwd)}`);
         }
         return { ok: true as const, result: await launchTaskflow(host, {
