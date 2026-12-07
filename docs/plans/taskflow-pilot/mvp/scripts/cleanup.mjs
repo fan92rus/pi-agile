@@ -48,6 +48,22 @@ try {
     }
   }
 
+  const gatesLog = path.join(worktree, '.taskflow-mvp', 'gates.log');
+  const copiedGatesLog = path.join(resultsDir, `${taskId}.gates.log`);
+  const copiedGatesLogForRun = path.join(resultsDir, `${taskId}.${runId}.gates.log`);
+  if (fs.existsSync(gatesLog)) {
+    fs.mkdirSync(resultsDir, { recursive: true });
+    fs.copyFileSync(gatesLog, copiedGatesLog);
+    fs.copyFileSync(gatesLog, copiedGatesLogForRun);
+    if (!fs.readFileSync(copiedGatesLog).equals(fs.readFileSync(gatesLog))) throw new Error('gates log copy verification failed');
+    if (!fs.readFileSync(copiedGatesLogForRun).equals(fs.readFileSync(gatesLog))) throw new Error('run-scoped gates log copy verification failed');
+  } else {
+    for (const destination of [copiedGatesLog, copiedGatesLogForRun]) {
+      if (fs.existsSync(destination)) fs.rmSync(destination);
+    }
+    console.log(`CLEANUP: gates log absent; skipping copy (${gatesLog})`);
+  }
+
   // The boundary releases the workspace: unlink the node_modules junction BEFORE
   // `git worktree remove --force` (a recursive delete walks the link into the base repo's
   // node_modules on Windows), remove the worktree (unlocking a locked one first), prune and

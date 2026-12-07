@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cleanup = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'cleanup.mjs');
 
-test('cleanup unlinks the shared node_modules before removing the worktree', () => {
+test('cleanup copies gates.log byte-for-byte, including named failure details, before releasing the worktree', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cleanup-deps-'));
   try {
     const repo = path.join(dir, 'repo');
@@ -41,6 +41,8 @@ test('cleanup unlinks the shared node_modules before removing the worktree', () 
     const meta = path.join(worktree, '.taskflow-mvp');
     fs.mkdirSync(meta, { recursive: true });
     fs.writeFileSync(path.join(meta, 'result.json'), '{"status":"merged"}\n');
+    const gatesLog = Buffer.from('GATES FAIL: tests still fail after repair\nnot ok 7 - named failing test\n');
+    fs.writeFileSync(path.join(meta, 'gates.log'), gatesLog);
 
     const result = spawnSync(process.execPath, [cleanup], {
       cwd: repo,
@@ -59,8 +61,35 @@ test('cleanup unlinks the shared node_modules before removing the worktree', () 
     assert.equal(fs.existsSync(worktree), false, 'the worktree is gone');
     assert.equal(fs.existsSync(path.join(repo, 'node_modules', 'dep', 'index.js')), true,
       'the base repo must keep its dependencies through a worktree removal');
-    assert.equal(fs.existsSync(path.join(repo, '.pi', 'taskflows', 'results', 'leaf-1.json')), true,
+    const results = path.join(repo, '.pi', 'taskflows', 'results');
+    assert.equal(fs.existsSync(path.join(results, 'leaf-1.json')), true,
       'the result artifact is still copied out');
+    for (const name of ['leaf-1.gates.log', 'leaf-1.legacy.gates.log']) {
+      assert.deepEqual(fs.readFileSync(path.join(results, name)), gatesLog,
+        `${name} preserves GATES FAIL and named failing-test details byte-for-byte`);
+    }
+
+    const missingWorktree = path.join(dir, 'wt-missing-log');
+    assert.equal(git(['worktree', 'add', '-q', '-b', 'tf-campaign/leaf-missing', missingWorktree, 'HEAD']).status, 0);
+    fs.mkdirSync(path.join(missingWorktree, '.taskflow-mvp'), { recursive: true });
+    fs.mkdirSync(results, { recursive: true });
+    fs.writeFileSync(path.join(results, 'leaf-missing.json'), '{"status":"stale"}');
+    fs.writeFileSync(path.join(results, 'leaf-missing.run-2.json'), '{"status":"stale"}');
+    const missing = spawnSync(process.execPath, [cleanup], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...process.env, TF_MVP_REPO: repo, TF_MVP_WORKTREE_CWD: missingWorktree,
+        TF_MVP_BRANCH: 'tf-campaign/leaf-missing', TF_MVP_TASK_ID: 'leaf-missing', TF_MVP_RUN_ID: 'run-2' },
+    });
+    const missingText = missing.stdout + missing.stderr;
+    assert.equal(missing.status, 0, `cleanup without gates.log failed: ${missingText}`);
+    assert.match(missingText, /gates log absent; skipping copy/, 'absent gates.log has a named no-op diagnostic');
+    assert.match(missingText, /result artifact absent; removed stale repo copy/, 'absent result removes stale shared copy');
+    assert.match(missingText, /result artifact absent; removed stale run-scoped copy/, 'absent result removes stale run-scoped copy');
+    assert.equal(fs.existsSync(path.join(results, 'leaf-missing.json')), false);
+    assert.equal(fs.existsSync(path.join(results, 'leaf-missing.run-2.json')), false);
+    assert.equal(fs.existsSync(path.join(results, 'leaf-missing.gates.log')), false);
+    assert.equal(fs.existsSync(path.join(results, 'leaf-missing.run-2.gates.log')), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
