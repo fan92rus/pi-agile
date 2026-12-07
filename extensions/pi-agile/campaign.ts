@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildLeaf, codeFields, guardrailConflict, loadTemplates, safeId, type LeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
+import { installedHotPathScope } from "../../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs";
 import { listChildIds, readEpic, runBd, showIssues, type BdIssue, type BdRunner } from "./bd.ts";
 
 export { buildQueuedLeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
@@ -105,31 +106,6 @@ export function sharedStateScope(leaf: { filesHint: string }, repo: string, work
         }
       }
     }
-  }
-  return null;
-}
-
-/**
- * A leaf whose scope is one of the files the campaign itself executes from the installed plugin
- * cannot see its own fix at its own gates/merge (pi-agile-xa0.1, pi-agile-p7l.1): the frozen def
- * points at the live install, not at the leaf worktree. Refuse such a leaf at launch and require a
- * direct main-landing plus release sync.
- */
-const INSTALLED_HOT_PATHS = new Set([
-  "docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
-  "docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs",
-  "docs/plans/taskflow-pilot/mvp/scripts/merge.mjs",
-  "docs/plans/taskflow-pilot/mvp/flow.json",
-  "docs/plans/taskflow-pilot/mvp/loop-flow.json",
-  "docs/plans/taskflow-pilot/mvp/final-cycle.json",
-  "docs/plans/taskflow-pilot/campaign/integration.mjs",
-  "docs/plans/taskflow-pilot/campaign/report.mjs",
-]);
-
-export function installedHotPathScope(leaf: { filesHint: string }): string | null {
-  for (const raw of leaf.filesHint.split(",").map((entry) => entry.trim()).filter(Boolean)) {
-    const normalized = slash(raw).replace(/^\.\//, "").toLowerCase();
-    if (INSTALLED_HOT_PATHS.has(normalized) || normalized.startsWith("extensions/pi-agile/")) return raw;
   }
   return null;
 }

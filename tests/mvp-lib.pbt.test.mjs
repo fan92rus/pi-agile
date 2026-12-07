@@ -15,6 +15,7 @@ import {
 import { parseCommand } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/test-command.mjs';
 import { suiteEnv, strippedKeys, LOCK_KEYS, LEAF_PREFIXES, RUNNER_KEYS } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/suite-env.mjs';
 import { normalizeAggregate, normalizeFix } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/cycle-contract.mjs';
+import { INSTALLED_HOT_PATHS, installedHotPathScope } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs';
 
 const RUNS = 300;
 const segment = fc.stringMatching(/^[A-Za-z0-9._-]{1,12}$/);
@@ -213,6 +214,21 @@ test('the command parser reports the resolved executable and shell need', () => 
   assert.equal(cjs.useShell, process.platform === 'win32');
   assert.deepEqual(parseCommand('  node   a  ').args, ['a'], 'repeated whitespace never yields empty tokens');
   assert.throws(() => parseCommand(undefined), /empty/);
+});
+
+test('installed hot-path scope is exact for listed files and the whole extension namespace', () => {
+  for (const file of INSTALLED_HOT_PATHS) {
+    assert.equal(installedHotPathScope(file), file, 'a listed path is always refused as written');
+    assert.ok(installedHotPathScope(`./${file.toUpperCase()}`),
+      'normalization does not let a listed path escape by case or ./');
+  }
+  assert.equal(installedHotPathScope('extensions/pi-agile/index.ts'), 'extensions/pi-agile/index.ts');
+  assert.equal(installedHotPathScope('tests/a.test.mjs'), null);
+  fc.assert(fc.property(relativePath, (file) => {
+    const listed = INSTALLED_HOT_PATHS.has(file.toLowerCase());
+    const extension = file.toLowerCase().startsWith('extensions/pi-agile/');
+    assert.equal(Boolean(installedHotPathScope(file)), listed || extension);
+  }), { numRuns: RUNS });
 });
 
 test('suite-env keeps the lock family and strips the leaf family', () => {

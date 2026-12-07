@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+/** Deterministic gate for the prelaunch plan stage. No bd, no git, no agent calls. */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+import { codeFields, guardrailConflict } from '../mvp/scripts/inline-leaf.mjs';
+import { installedHotPathScope } from '../mvp/scripts/lib/installed-hot-path.mjs';
+
+const FORBIDDEN_PREFIXES = ['.beads/', '.taskflow-mvp/'];
+
+function firstField(description, pattern) {
+  const line = String(description).split(/\r?\n/).find((entry) => pattern.test(entry));
+  return line ? line.replace(pattern, '').trim() : '';
+}
+
+function asList(value, field) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !item.trim())) {
+    throw new Error(`${field} must be an array of non-empty strings`);
+  }
+  return value.map((item) => item.trim());
+}
+
+/**
+ * @param {{plan: object, original?: string, repo?: string}} input
+ * @returns {{version:number, analysis:string, criteria:Array<{criterion:string,check:string}>,
+ *   filesHint:string, acceptance:string, tests:string[], risks:string[],
+ *   amendment:{changed:boolean, filesHint:string, acceptance:string}, sha256:string}}
+ */
+export function validatePlanSpec({ plan, original = '', repo = process.cwd() }) {
+  const errors = [];
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Error('plan must be a JSON object');
+  const analysis = String(plan.analysis ?? '').trim();
+  if (!analysis) errors.push('analysis is empty');
+
+  const criteria = Array.isArray(plan.criteria) ? plan.criteria : [];
+  if (!criteria.length) errors.push('criteria is empty');
+  const cleanCriteria = [];
+  criteria.forEach((item, index) => {
+    if (!item || typeof item !== 'object'
+      || typeof item.criterion !== 'string' || !item.criterion.trim()
+      || typeof item.check !== 'string' || !item.check.trim()) {
+      errors.push(`criteria[${index}] needs non-empty criterion and check`);
+      return;
+    }
+    cleanCriteria.push({ criterion: item.criterion.trim(), check: item.check.trim() });
+  });
+
+  let tests = [];
+  let risks = [];
+  try { tests = asList(plan.tests, 'tests'); } catch (error) { errors.push(error.message); }
+  try { risks = asList(plan.risks, 'risks'); } catch (error) { errors.push(error.message); }
+
+  const originalFields = codeFields(String(original));
+  const originalFilesHint = firstField(original, /^\s*(?:Files:|Файлы:)/i);
+  const originalAcceptance = firstField(original, /^\s*acceptance:/i);
+  const amendment = plan.amendment && typeof plan.amendment === 'object' ? plan.amendment : {};
+  const filesHint = String(amendment.filesHint ?? originalFilesHint ?? originalFields.filesHint ?? '').trim();
+  const acceptance = String(amendment.acceptance ?? originalAcceptance ?? originalFields.acceptance ?? '').trim();
+  const amendedFields = codeFields(`Files: ${filesHint}\nAcceptance: ${acceptance}`);
+  errors.push(...amendedFields.fieldProblems.map((problem) => `amendment: ${problem}`));
+  errors.push(...amendedFields.filesProblems.map((problem) => `amendment: ${problem}`));
+  if (!filesHint) errors.push('amendment: filesHint is empty');
+  if (!acceptance) errors.push('amendment: acceptance is empty');
+
+  const conflict = guardrailConflict(acceptance);
+  if (conflict) errors.push(`amendment: acceptance contradicts guardrail rule (${conflict.rule}): ${conflict.text}`);
+  const hotPath = installedHotPathScope(filesHint);
+  if (hotPath) errors.push(`amendment: installed hot-path scope ${hotPath}`);
+
+  const normalizedPaths = filesHint.split(',').map((entry) => entry.trim().replaceAll('\\', '/')).filter(Boolean);
+  for (const file of normalizedPaths) {
+    if (FORBIDDEN_PREFIXES.some((prefix) => file.toLowerCase().startsWith(prefix))) {
+      errors.push(`amendment: forbidden path ${file}`);
+      continue;
+    }
+    const target = path.resolve(repo, file);
+    if (!fs.existsSync(target) && !fs.existsSync(path.dirname(target))) {
+      errors.push(`amendment: parent directory does not exist for ${file}`);
+    }
+  }
+
+  if (errors.length) throw new Error(`PLAN SPEC INVALID: ${errors.join('; ')}`);
+
+  const changed = filesHint !== originalFilesHint || acceptance !== originalAcceptance;
+  const canonical = {
+    version: 1,
+    analysis,
+    criteria: cleanCriteria,
+    filesHint: amendedFields.filesHint,
+    acceptance: amendedFields.acceptance,
+    tests,
+    risks,
+    amendment: { changed, filesHint: amendedFields.filesHint, acceptance: amendedFields.acceptance },
+  };
+  canonical.sha256 = createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+  return canonical;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [repo, planFile, originalFile] = process.argv.slice(2);
+  if (!repo || !planFile) {
+    console.error('usage: node plan-spec.mjs <repo> <plan.json> [original-description.txt]');
+    process.exit(1);
+  }
+  try {
+    const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+    const original = originalFile ? fs.readFileSync(originalFile, 'utf8') : '';
+    const canonical = validatePlanSpec({ plan, repo, original });
+    process.stdout.write(`${JSON.stringify(canonical, null, 2)}\n`);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}
