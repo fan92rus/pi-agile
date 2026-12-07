@@ -1,9 +1,17 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { reviewExcerpt, reviewObject } from './reviewer-json.mjs';
 import { gatesRunId } from './lib/resume-plan.mjs';
 
 const fail = (message) => { console.error(`REVIEW GATE FAIL: ${message}`); process.exit(1); };
+function reviewedDiffSha256(cwd) {
+  if (process.env.TF_MVP_DIFF_SHA256) return process.env.TF_MVP_DIFF_SHA256.trim();
+  const result = spawnSync('git', ['diff', '--binary', 'HEAD'], { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  if (result.status !== 0) return null;
+  return createHash('sha256').update(result.stdout).digest('hex');
+}
 function parseJson(value, label) {
   if (!value) return null;
   const parsed = reviewObject(value);
@@ -49,10 +57,12 @@ try {
   if (initialPass && gate.runId && fs.existsSync(baseFile) && fs.existsSync(gatesLog)) {
     const gates = fs.readFileSync(gatesLog, 'utf8');
     if (gatesRunId(gates) === gate.runId && /^GATES OK\s*$/m.test(gates)) {
+      const diffSha256 = reviewedDiffSha256(cwd);
       fs.writeFileSync(path.join(dir, 'resume-checkpoint.json'), `${JSON.stringify({
         runId: gate.runId,
         baseSha: fs.readFileSync(baseFile, 'utf8').trim(),
         phase: 'gates',
+        ...(diffSha256 ? { diffSha256 } : {}),
       }, null, 2)}\n`, 'utf8');
     }
   }

@@ -258,6 +258,9 @@ test('resume plan only resumes a fully stamped checkpoint on the same base', () 
   fc.assert(fc.property(id, sha, arbitraryPhase, (runId, base, phase) => {
     const checkpoint = { runId, baseSha: base, phase: 'gates' };
     assert.deepEqual(parseResumeCheckpoint(JSON.stringify(checkpoint)), checkpoint);
+    const withDiff = { ...checkpoint, diffSha256: 'a'.repeat(64) };
+    assert.deepEqual(parseResumeCheckpoint(JSON.stringify(withDiff)), withDiff);
+    assert.equal(parseResumeCheckpoint(JSON.stringify({ ...checkpoint, diffSha256: 'not-a-hash' })), null);
     const parsedPhase = parseResumeCheckpoint(JSON.stringify({ ...checkpoint, phase }));
     if (phase === 'gates') assert.deepEqual(parsedPhase, { ...checkpoint, phase });
     else assert.equal(parsedPhase, null, 'only an allowlisted phase can resume');

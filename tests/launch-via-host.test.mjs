@@ -216,3 +216,15 @@ test("start names a persistent attach failure instead of returning a detached ru
     /Cannot attach campaign campaign-run-42.*view rejected/,
   );
 });
+
+test("a persistent attach failure stops the just-launched run", async () => {
+  const { opts, host } = fixture();
+  const stopped = [];
+  host.attach = async () => { throw new Error("view rejected"); };
+  host.stop = (runId) => { stopped.push(runId); return { runId, status: "stopped" }; };
+  await assert.rejects(
+    runLaunch({ ...base, action: "start" }, opts),
+    /launched run campaign-run-42 was stopped/,
+  );
+  assert.deepEqual(stopped, ["campaign-run-42"]);
+});

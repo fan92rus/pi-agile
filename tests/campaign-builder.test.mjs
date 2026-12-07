@@ -38,6 +38,7 @@ function fixture(rows, children = {}, repo = path.join(os.tmpdir(), 'campaign-bu
 }
 
 const leaves = (def) => def.phases.filter((phase) => phase.type === 'flow');
+const RESUME_DIFF = 'a'.repeat(64);
 
 async function seedResume(worktree, { runId = 'run-1', base = 'abc12345', stamped = true } = {}) {
   const meta = path.join(worktree, '.taskflow-mvp');
@@ -47,7 +48,8 @@ async function seedResume(worktree, { runId = 'run-1', base = 'abc12345', stampe
   await fs.writeFile(path.join(meta, 'review-gate.json'), JSON.stringify(stamped
     ? { runId, initialPass: true, blockers: [] } : { initialPass: true, blockers: [] }));
   await fs.writeFile(path.join(meta, 'resume-checkpoint.json'), JSON.stringify(stamped
-    ? { runId, baseSha: base, phase: 'gates' } : { runId: 'other', baseSha: base, phase: 'gates' }));
+    ? { runId, baseSha: base, phase: 'gates', diffSha256: RESUME_DIFF }
+    : { runId: 'other', baseSha: base, phase: 'gates', diffSha256: RESUME_DIFF }));
 }
 
 const phaseIds = (leaf) => leaf.def.phases.map((phase) => phase.id);
@@ -58,7 +60,7 @@ test('a stamped checkpoint on the current base emits a truncated resume def', as
   try {
     await seedResume(path.join(root, 'T-a'));
     const fx = fixture([row('T-a')]);
-    const { def, notes } = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345' });
+    const { def, notes } = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345', diffSha256: () => RESUME_DIFF });
     const leaf = leaves(def)[0];
     assert.ok(!phaseIds(leaf).includes('work'), 'agent phases are skipped');
     assert.ok(!phaseIds(leaf).includes('review-correctness'));
@@ -78,13 +80,17 @@ test('a moved base or absent stamps degrades to a full def', async () => {
   try {
     await seedResume(path.join(root, 'T-a'), { base: 'oldbase00' });
     const fx = fixture([row('T-a')]);
-    const moved = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'newbase00' });
+    const moved = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'newbase00', diffSha256: () => RESUME_DIFF });
     assert.ok(phaseIds(leaves(moved.def)[0]).includes('work'));
     assert.ok(!moved.notes.some((note) => /resumed T-a/.test(note)));
     await seedResume(path.join(root, 'T-a'), { stamped: false });
-    const unstamped = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345' });
+    const unstamped = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345', diffSha256: () => RESUME_DIFF });
     assert.ok(phaseIds(leaves(unstamped.def)[0]).includes('work'));
     assert.ok(!unstamped.notes.some((note) => /resumed T-a/.test(note)));
+    await seedResume(path.join(root, 'T-a'));
+    const changedDiff = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345', diffSha256: () => 'b'.repeat(64) });
+    assert.ok(phaseIds(leaves(changedDiff.def)[0]).includes('work'), 'a changed reviewed diff forces full work');
+    assert.ok(!changedDiff.notes.some((note) => /resumed T-a/.test(note)));
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 

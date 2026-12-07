@@ -339,7 +339,18 @@ export async function runLaunch(
       define: def, ownership: "detached", attachUi: undefined,
       timeoutMs: launchTimeoutMs,
     }, { orchestratorTarget });
-    if (wantsAttach) await attachLaunchedRun(host, runId, opts.ui);
+    if (wantsAttach) {
+      try {
+        await attachLaunchedRun(host, runId, opts.ui);
+      } catch (error) {
+        let stopped = false;
+        try { stopped = Boolean(host.stop?.(runId)); } catch { /* keep the original attach failure authoritative */ }
+        const lifecycle = stopped
+          ? `; launched run ${runId} was stopped`
+          : `; launched run ${runId} remains detached, stop it before retrying`;
+        throw new Error(`Cannot attach campaign ${runId} to the live UI${lifecycle}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      }
+    }
     return { action: "start" as const, cwd, runId, ...launchProgress(state, leafIds), leafIds, notes, ...(wantsAttach ? { attached: true } : {}) };
   } finally {
     if (debug) {

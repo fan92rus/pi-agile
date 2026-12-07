@@ -113,7 +113,7 @@ export function sharedStateScope(leaf: { filesHint: string }, repo: string, work
 }
 
 /** Read bd and packaged templates, but do not generate flow files or materialize runtime artifacts. */
-export async function buildCampaignDef(input: CampaignInput, { run = runBd, headSha }: { run?: BdRunner; headSha?: () => string | undefined } = {}) {
+export async function buildCampaignDef(input: CampaignInput, { run = runBd, headSha, diffSha256 }: { run?: BdRunner; headSha?: () => string | undefined; diffSha256?: () => string | undefined } = {}) {
   const epic = input.epic?.trim();
   if (Boolean(epic) === Boolean(input.tasks)) throw new Error("provide exactly one of epic or tasks");
   if (!input.repo?.trim()) throw new Error("repo is required");
@@ -204,6 +204,12 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd, head
   const tailRunId = randomUUID().replaceAll("-", "");
   const mergeLock = slash(path.resolve(input.mergeLock ?? path.join(tmpdir(), `tf-leaf-mvp-merge-${repoKey}.lock`)));
   const templates = await loadTemplates();
+  const currentDiffHash = (worktree: string) => {
+    if (diffSha256) return diffSha256();
+    const result = spawnSync("git", ["diff", "--binary", "HEAD"], { cwd: worktree, encoding: "utf8", shell: false, windowsHide: true });
+    if (result.status !== 0) return undefined;
+    return createHash("sha256").update(result.stdout).digest("hex");
+  };
   const readResume = (worktree: string) => {
     try {
       const head = (headSha?.() ?? spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8", shell: false, windowsHide: true }).stdout.trim());
@@ -212,12 +218,18 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd, head
       const read = (name: string) => fs.existsSync(path.join(meta, name)) ? fs.readFileSync(path.join(meta, name), "utf8") : null;
       let reviewGate: unknown = null;
       try { const raw = read("review-gate.json"); reviewGate = raw ? JSON.parse(raw) : null; } catch { reviewGate = null; }
-      return resumePlan({
-        checkpoint: parseResumeCheckpoint(read("resume-checkpoint.json")),
+      const checkpoint = parseResumeCheckpoint(read("resume-checkpoint.json"));
+      const resume = resumePlan({
+        checkpoint,
         gatesLog: read("gates.log") ?? "",
         reviewGate,
         mainSha: head,
       });
+      if (resume.verdict.startsWith("resume at ") && checkpoint?.diffSha256) {
+        const current = currentDiffHash(worktree);
+        if (!current || current !== checkpoint.diffSha256) return { verdict: "full", reason: "checkpoint diff changed" };
+      }
+      return resume;
     } catch {
       // Hot launch path: a doubt about a resume artifact must degrade to an honest full restart.
       return { verdict: "full", reason: "resume probe failed" };

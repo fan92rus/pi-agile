@@ -12,10 +12,11 @@ export function parseResumeCheckpoint(raw) {
   let parsed;
   try { parsed = JSON.parse(raw); } catch { return null; }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  const { runId, baseSha, phase } = parsed;
+  const { runId, baseSha, phase, diffSha256 } = parsed;
   if (![runId, baseSha, phase].every((value) => typeof value === 'string' && SAFE.test(value))) return null;
   if (!RESUME_PHASES.includes(phase)) return null;
-  return { runId, baseSha, phase };
+  if (diffSha256 !== undefined && !(typeof diffSha256 === 'string' && /^[a-f0-9]{64}$/i.test(diffSha256))) return null;
+  return { runId, baseSha, phase, ...(diffSha256 ? { diffSha256 } : {}) };
 }
 
 export function gatesRunId(log) {

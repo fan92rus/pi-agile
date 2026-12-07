@@ -50,14 +50,14 @@ test('review gate stamps its result and only writes a resume checkpoint for curr
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'base-sha.txt'), 'abc12345\n');
     fs.writeFileSync(path.join(dir, 'gates.log'), 'GATES RUN run-1\nGATES OK\n');
-    const result = run(cwd, [], {}, { TF_MVP_RUN_ID: 'run-1' });
+    const result = run(cwd, [], {}, { TF_MVP_RUN_ID: 'run-1', TF_MVP_DIFF_SHA256: 'a'.repeat(64) });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).runId, 'run-1');
     const checkpoint = JSON.parse(fs.readFileSync(path.join(dir, 'resume-checkpoint.json'), 'utf8'));
-    assert.deepEqual(checkpoint, { runId: 'run-1', baseSha: 'abc12345', phase: 'gates' });
+    assert.deepEqual(checkpoint, { runId: 'run-1', baseSha: 'abc12345', phase: 'gates', diffSha256: 'a'.repeat(64) });
     fs.rmSync(path.join(dir, 'resume-checkpoint.json'));
     fs.writeFileSync(path.join(dir, 'gates.log'), 'GATES RUN old-run\nGATES OK\n');
-    assert.equal(run(cwd, [], {}, { TF_MVP_RUN_ID: 'run-1' }).status, 0);
+    assert.equal(run(cwd, [], {}, { TF_MVP_RUN_ID: 'run-1', TF_MVP_DIFF_SHA256: 'a'.repeat(64) }).status, 0);
     assert.equal(fs.existsSync(path.join(dir, 'resume-checkpoint.json')), false, 'foreign gates stamp must not create a checkpoint');
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 });
