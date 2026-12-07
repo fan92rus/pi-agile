@@ -1,0 +1,74 @@
+#!/usr/bin/env node
+/** Apply an approved prelaunch plan to bd through the single bd boundary. No agent calls. */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { runBd } from '../mvp/scripts/lib/bd-boundary.mjs';
+import { validatePlanSpec } from './plan-spec.mjs';
+
+const fail = (message) => { throw new Error(`plan-apply: ${message}`); };
+
+function shownDescription(raw) {
+  const parsed = JSON.parse(raw);
+  const row = Array.isArray(parsed) ? parsed[0] : parsed;
+  if (!row || typeof row.description !== 'string') fail('bd show returned no description');
+  return row.description;
+}
+
+function replaceFirst(text, pattern, replacement, field) {
+  let replaced = false;
+  const lines = text.split(/\r?\n/).map((line) => {
+    if (!replaced && pattern.test(line)) {
+      replaced = true;
+      return replacement;
+    }
+    return line;
+  });
+  if (!replaced) fail(`original description has no ${field} field`);
+  return lines.join('\n');
+}
+
+export function buildAmendedDescription(original, canonical) {
+  let body = replaceFirst(original, /^\s*(?:Files:|Файлы:)/i, `Files: ${canonical.filesHint}`, 'Files');
+  body = replaceFirst(body, /^\s*acceptance:/i, `Acceptance: ${canonical.acceptance}`, 'acceptance');
+  return body;
+}
+
+export function applyPlan({ repo, leafId, planFile, execute = true }) {
+  if (!repo || !leafId || !planFile) fail('usage: node plan-apply.mjs <repo> <leafId> <plan.json>');
+  let plan;
+  try { plan = JSON.parse(fs.readFileSync(planFile, 'utf8')); } catch (error) { fail(`invalid plan.json: ${error.message}`); }
+  let shown;
+  try {
+    shown = runBd(['show', leafId, '--json'], { repo, normalize: false });
+  } catch (error) { fail(`bd show failed: ${error.message}`); }
+  const original = shownDescription(shown.stdout);
+  let canonical;
+  try { canonical = validatePlanSpec({ plan, repo, original }); }
+  catch (error) { fail(error.message); }
+  if (plan.sha256 !== canonical.sha256) fail(`plan sha256 mismatch: ${plan.sha256} != ${canonical.sha256}`);
+  if (!canonical.amendment.changed) return { applied: false, reason: 'no-op' };
+
+  const body = buildAmendedDescription(original, canonical);
+  const bodyFile = path.join(os.tmpdir(), `plan-apply-${process.pid}-${Date.now()}.md`);
+  fs.writeFileSync(bodyFile, body, 'utf8');
+  try {
+    if (execute) runBd(['update', leafId, '--body-file', bodyFile], { repo, normalize: false });
+  } finally {
+    fs.rmSync(bodyFile, { force: true });
+  }
+  return { applied: true, filesHint: canonical.filesHint, acceptance: canonical.acceptance };
+}
+
+if (process.argv[1] && process.argv[1].endsWith('plan-apply.mjs')) {
+  try {
+    const [repo, leafId, planFile] = process.argv.slice(2);
+    const result = applyPlan({ repo, leafId, planFile });
+    process.stdout.write(`${result.applied ? 'PLAN APPLY OK' : 'PLAN APPLY NO-OP'}\n`);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}

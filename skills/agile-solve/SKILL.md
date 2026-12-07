@@ -50,6 +50,39 @@ when_not_to_use: >-
    `release.ps1 -Sync` — только при работе над самим pi-agile: это синхронизация
    live install и живого skill, а не универсальный шаг кампании.
 
+## Prelaunch plan review (обязательный prolog)
+
+Перед `agile_run` каждый открытый лист проходит отдельную дорабочую ветку.
+Она последовательная и заканчивается **до** сборки campaign def — иначе
+`args.filesHint` замораживается старым и `preflight.mjs` падает с drift.
+
+1. Для листа вызови planner-агента (свежий, `workModels[leafIndex % len]`,
+   по умолчанию `openai-codex/gpt-6-luna`; инструменты read/grep/find/ls/bash,
+   **без bd/commit/push**). Он читает bd-тело листа и repo, пишет `plan.json`
+   с полями `analysis`, `criteria[{criterion,check}]`, `filesHint`, `tests`,
+   `risks`, `amendment{filesHint,acceptance}`. Планирование **имеет право**
+   расширить `Files:` и уточнить acceptance, но каждое новое поле должно быть
+   обосновано `file:line` call site.
+2. Прогони детерминированный ворота ДО ревью:
+   `node docs/plans/taskflow-pilot/campaign/plan-spec.mjs <repo> <plan.json> <original.txt>`.
+   Он отклоняет conflict с guardrail, installed hot-path (`merge.mjs`,
+   `flow.json`, `extensions/pi-agile/*`), пустые/непроверяемые критерии и
+   несуществующие parent directory; выводит канонический `plan.json` с `sha256`.
+3. Свежий reviewer (`reviewModels[0]`, не planner) проверяет только то, что
+   машина не может: измеримость критериев, полноту call sites, реальность
+   targeted tests. Цикл 1 — полный; циклы 2–3 — только прошлые блокеры.
+   Новый блокер принимается только с `file:line`. После 3 циклов без сходимости
+   лист **не идёт в работу**: `needsAttention`, заводится bd-правка, перезапуск.
+4. Одобренный план примени: `node .../plan-apply.mjs <repo> <leafId> <plan.json>`.
+   Скрипт меняет только поля Files-/Файлы- и acceptance через общий bd-boundary,
+   сохраняя остальное тело; при `no-op` bd не трогается, при расхождении `sha256`
+   отказывается. Затем `bd export -o .beads/issues.jsonl`, точечный commit и
+   только после этого `agile_run`.
+5. Замер первой волны: для каждого листа запиши `$ planner`, `$ review`, число
+   циклов плана и число дефектов, пойманных до работы, во временный файл вне репо
+   и перенеси итог в комментарий эпика. Это решение, включать ли prolog
+   permanently, принимается по цифрам, не по интуиции.
+
 ## Порядок работы
 
 1. Проверь, что репозиторий чист, общий гейт зелёный, а открытые прямые листья

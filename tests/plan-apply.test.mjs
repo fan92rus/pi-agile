@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { validatePlanSpec } from '../docs/plans/taskflow-pilot/campaign/plan-spec.mjs';
+import { applyPlan, buildAmendedDescription } from '../docs/plans/taskflow-pilot/campaign/plan-apply.mjs';
+
+function fixture(t, { amendedFiles = 'docs/x.mjs,tests/parser.test.mjs', amendedAcceptance = 'Implement the validator' } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-apply-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'docs'));
+  fs.mkdirSync(path.join(dir, 'tests'));
+  fs.writeFileSync(path.join(dir, 'docs', 'x.mjs'), '');
+  const original = 'Discovered-from T-other\n\nFiles: docs/x.mjs\nAcceptance: old scope\n\nRationale stays verbatim.';
+  const originalFile = path.join(dir, 'original.md');
+  fs.writeFileSync(originalFile, original);
+  const shim = path.join(dir, 'bd-shim.mjs');
+  fs.writeFileSync(shim, [
+    "import fs from 'node:fs';",
+    "const log = process.env.PLAN_APPLY_LOG;",
+    "const args = process.argv.slice(2);",
+    "fs.appendFileSync(log, JSON.stringify(args) + '\\n');",
+    "if (args[0] === 'show') process.stdout.write(JSON.stringify([{id: 'T', description: fs.readFileSync(process.env.PLAN_APPLY_ORIGINAL_FILE, 'utf8')}]));",
+    "if (args[0] === 'update') fs.writeFileSync(process.env.PLAN_APPLY_BODY_OUT, fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'));",
+  ].join('\n'));
+  const log = path.join(dir, 'calls.log');
+  fs.writeFileSync(log, '');
+  const bodyOut = path.join(dir, 'body.md');
+  process.env.TF_MVP_BD_BIN = `"${process.execPath}" "${shim}"`;
+  process.env.PLAN_APPLY_LOG = log;
+  process.env.PLAN_APPLY_ORIGINAL_FILE = originalFile;
+  process.env.PLAN_APPLY_BODY_OUT = bodyOut;
+  const plan = validatePlanSpec({
+    plan: {
+      analysis: 'Only docs/x.mjs owns the parser.',
+      criteria: [{ criterion: 'bad marker rejected', check: 'node --test tests/parser.test.mjs' }],
+      tests: ['node --test tests/parser.test.mjs'],
+      risks: [],
+      amendment: { filesHint: amendedFiles, acceptance: amendedAcceptance },
+    },
+    repo: dir,
+    original,
+  });
+  const planFile = path.join(dir, 'plan.json');
+  fs.writeFileSync(planFile, JSON.stringify(plan));
+  return { dir, log, bodyOut, original, plan, planFile };
+}
+
+const calls = (log) => fs.readFileSync(log, 'utf8').split(/\r?\n/).filter(Boolean).map(JSON.parse);
+
+test('applyPlan replaces only the two fields and preserves the rest of the bd body', (t) => {
+  const fx = fixture(t);
+  const result = applyPlan({ repo: fx.dir, leafId: 'T', planFile: fx.planFile });
+  assert.deepEqual(result, { applied: true, filesHint: fx.plan.filesHint, acceptance: fx.plan.acceptance });
+  const body = fs.readFileSync(fx.bodyOut, 'utf8');
+  assert.match(body, /^Discovered-from T-other/m);
+  assert.match(body, /Files: docs\/x\.mjs,tests\/parser\.test\.mjs/);
+  assert.match(body, /Acceptance: Implement the validator/);
+  assert.match(body, /Rationale stays verbatim\./);
+  assert.equal(calls(fx.log).at(-1)[0], 'update');
+});
+
+test('applyPlan is a no-op when the amendment changes nothing', (t) => {
+  const fx = fixture(t, { amendedFiles: 'docs/x.mjs', amendedAcceptance: 'old scope' });
+  const result = applyPlan({ repo: fx.dir, leafId: 'T', planFile: fx.planFile });
+  assert.deepEqual(result, { applied: false, reason: 'no-op' });
+  assert.deepEqual(calls(fx.log).map((call) => call[0]), ['show']);
+});
+
+test('applyPlan refuses a tampered sha256 before any bd write', (t) => {
+  const fx = fixture(t);
+  const tampered = { ...fx.plan, sha256: '0'.repeat(64) };
+  const file = path.join(fx.dir, 'tampered.json');
+  fs.writeFileSync(file, JSON.stringify(tampered));
+  assert.throws(() => applyPlan({ repo: fx.dir, leafId: 'T', planFile: file }), /sha256 mismatch/);
+  assert.deepEqual(calls(fx.log).map((call) => call[0]), ['show']);
+});
+
+test('buildAmendedDescription fails when a required field is absent', () => {
+  assert.throws(() => buildAmendedDescription('no fields here', {
+    filesHint: 'a.mjs', acceptance: 'do it',
+  }), /no Files field/);
+});
