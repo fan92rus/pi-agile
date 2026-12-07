@@ -15,7 +15,7 @@ import {
 import { parseCommand } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/test-command.mjs';
 import { suiteEnv, strippedKeys, LOCK_KEYS, LEAF_PREFIXES, RUNNER_KEYS } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/suite-env.mjs';
 import { normalizeAggregate, normalizeFix } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/cycle-contract.mjs';
-import { INSTALLED_HOT_PATHS, installedHotPathScope } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs';
+import { INSTALLED_HOT_PATHS, installedHotPathScope, normalizeScopePath } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs';
 
 const RUNS = 300;
 const segment = fc.stringMatching(/^[A-Za-z0-9._-]{1,12}$/);
@@ -228,6 +228,20 @@ test('installed hot-path scope is exact for listed files and the whole extension
     const listed = INSTALLED_HOT_PATHS.has(file.toLowerCase());
     const extension = file.toLowerCase().startsWith('extensions/pi-agile/');
     assert.equal(Boolean(installedHotPathScope(file)), listed || extension);
+  }), { numRuns: RUNS });
+});
+
+test('scope normalization resolves dot segments but refuses rooted and escaping paths', () => {
+  assert.equal(normalizeScopePath('./docs/../docs/x.mjs'), 'docs/x.mjs');
+  assert.equal(normalizeScopePath('docs\\x.mjs'), 'docs/x.mjs');
+  assert.equal(normalizeScopePath('../x.mjs'), null);
+  assert.equal(normalizeScopePath('C:/x.mjs'), null);
+  assert.equal(normalizeScopePath('/x.mjs'), null);
+  const safePath = fc.array(fc.stringMatching(/^[A-Za-z0-9_-]{1,12}$/), { minLength: 1, maxLength: 4 })
+    .map((parts) => parts.join('/'));
+  fc.assert(fc.property(safePath, (file) => {
+    assert.equal(normalizeScopePath(`./${file}`), file.toLowerCase());
+    assert.equal(normalizeScopePath(`../${file}`), null);
   }), { numRuns: RUNS });
 });
 

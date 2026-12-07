@@ -57,6 +57,34 @@ test('validatePlanSpec refuses empty or malformed criteria', (t) => {
   assert.throws(() => validatePlanSpec({ plan: plan({ criteria: [{ criterion: 'x' }] }), repo }), /criteria\[0\]/);
 });
 
+test('validatePlanSpec rejects traversal into forbidden and hot-path directories', (t) => {
+  const repo = repoFixture(t);
+  assert.throws(() => validatePlanSpec({
+    plan: plan({ amendment: { filesHint: 'docs/../.beads/issues.jsonl', acceptance: 'ok' } }), repo,
+  }), /forbidden path/);
+  assert.throws(() => validatePlanSpec({
+    plan: plan({ amendment: { filesHint: 'docs/../docs/plans/taskflow-pilot/mvp/scripts/merge.mjs', acceptance: 'ok' } }), repo,
+  }), /installed hot-path scope/);
+  assert.throws(() => validatePlanSpec({
+    plan: plan({ amendment: { filesHint: 'C:/tmp/x.mjs', acceptance: 'ok' } }), repo,
+  }), /absolute or escaping path/);
+  assert.throws(() => validatePlanSpec({
+    plan: plan({ amendment: { filesHint: '/tmp/x.mjs', acceptance: 'ok' } }), repo,
+  }), /absolute or escaping path/);
+});
+
+test('validatePlanSpec rejects duplicate field markers in the original body', (t) => {
+  const repo = repoFixture(t);
+  const original = 'Files: docs/x.mjs\nФайлы: docs/y.mjs\nAcceptance: old scope';
+  assert.throws(() => validatePlanSpec({ plan: plan(), repo, original }), /original: duplicate Files/);
+});
+
+test('installedHotPathScope resolves traversal before matching', () => {
+  assert.equal(installedHotPathScope('docs/../docs/plans/taskflow-pilot/mvp/scripts/merge.mjs'),
+    'docs/../docs/plans/taskflow-pilot/mvp/scripts/merge.mjs');
+  assert.equal(installedHotPathScope('C:/tmp/x.mjs'), null);
+});
+
 test('installedHotPathScope is shared with the launch-time guard', () => {
   assert.equal(installedHotPathScope('docs/plans/taskflow-pilot/mvp/scripts/merge.mjs'),
     'docs/plans/taskflow-pilot/mvp/scripts/merge.mjs');

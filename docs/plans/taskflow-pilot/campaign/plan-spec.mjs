@@ -7,13 +7,42 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { codeFields, guardrailConflict } from '../mvp/scripts/inline-leaf.mjs';
-import { installedHotPathScope } from '../mvp/scripts/lib/installed-hot-path.mjs';
+import { INSTALLED_HOT_PATHS, normalizeScopePath } from '../mvp/scripts/lib/installed-hot-path.mjs';
 
 const FORBIDDEN_PREFIXES = ['.beads/', '.taskflow-mvp/'];
 
 function firstField(description, pattern) {
   const line = String(description).split(/\r?\n/).find((entry) => pattern.test(entry));
   return line ? line.replace(pattern, '').trim() : '';
+}
+
+function canonicalFilesHint(raw, repo, errors) {
+  const canonical = [];
+  for (const entry of String(raw).split(',').map((item) => item.trim()).filter(Boolean)) {
+    const normalized = normalizeScopePath(entry);
+    if (!normalized) { errors.push(`amendment: absolute or escaping path ${entry}`); continue; }
+    const target = path.resolve(repo, normalized);
+    const relative = path.relative(repo, target).replaceAll('\\', '/');
+    if (!relative || relative === '..' || relative.startsWith('../') || path.isAbsolute(relative)) {
+      errors.push(`amendment: path escapes repo ${entry}`);
+      continue;
+    }
+    const lower = relative.toLowerCase();
+    if (FORBIDDEN_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+      errors.push(`amendment: forbidden path ${entry}`);
+      continue;
+    }
+    if (INSTALLED_HOT_PATHS.has(lower) || lower.startsWith('extensions/pi-agile/')) {
+      errors.push(`amendment: installed hot-path scope ${entry}`);
+      continue;
+    }
+    if (!fs.existsSync(target) && !fs.existsSync(path.dirname(target))) {
+      errors.push(`amendment: parent directory does not exist for ${entry}`);
+      continue;
+    }
+    canonical.push(relative);
+  }
+  return [...new Set(canonical)].join(',');
 }
 
 function asList(value, field) {
@@ -55,37 +84,26 @@ export function validatePlanSpec({ plan, original = '', repo = process.cwd() }) 
   try { risks = asList(plan.risks, 'risks'); } catch (error) { errors.push(error.message); }
 
   const originalFields = codeFields(String(original));
+  errors.push(...originalFields.fieldProblems.map((problem) => `original: ${problem}`));
+  errors.push(...originalFields.filesProblems.map((problem) => `original: ${problem}`));
   const originalFilesHint = firstField(original, /^\s*(?:Files:|Файлы:)/i);
   const originalAcceptance = firstField(original, /^\s*acceptance:/i);
   const amendment = plan.amendment && typeof plan.amendment === 'object' ? plan.amendment : {};
-  const filesHint = String(amendment.filesHint ?? originalFilesHint ?? originalFields.filesHint ?? '').trim();
+  const rawFilesHint = String(amendment.filesHint ?? originalFilesHint ?? originalFields.filesHint ?? '').trim();
   const acceptance = String(amendment.acceptance ?? originalAcceptance ?? originalFields.acceptance ?? '').trim();
+  if (!rawFilesHint) errors.push('amendment: filesHint is empty');
+  if (!acceptance) errors.push('amendment: acceptance is empty');
+  const filesHint = canonicalFilesHint(rawFilesHint, repo, errors);
   const amendedFields = codeFields(`Files: ${filesHint}\nAcceptance: ${acceptance}`);
   errors.push(...amendedFields.fieldProblems.map((problem) => `amendment: ${problem}`));
   errors.push(...amendedFields.filesProblems.map((problem) => `amendment: ${problem}`));
-  if (!filesHint) errors.push('amendment: filesHint is empty');
-  if (!acceptance) errors.push('amendment: acceptance is empty');
 
   const conflict = guardrailConflict(acceptance);
   if (conflict) errors.push(`amendment: acceptance contradicts guardrail rule (${conflict.rule}): ${conflict.text}`);
-  const hotPath = installedHotPathScope(filesHint);
-  if (hotPath) errors.push(`amendment: installed hot-path scope ${hotPath}`);
-
-  const normalizedPaths = filesHint.split(',').map((entry) => entry.trim().replaceAll('\\', '/')).filter(Boolean);
-  for (const file of normalizedPaths) {
-    if (FORBIDDEN_PREFIXES.some((prefix) => file.toLowerCase().startsWith(prefix))) {
-      errors.push(`amendment: forbidden path ${file}`);
-      continue;
-    }
-    const target = path.resolve(repo, file);
-    if (!fs.existsSync(target) && !fs.existsSync(path.dirname(target))) {
-      errors.push(`amendment: parent directory does not exist for ${file}`);
-    }
-  }
 
   if (errors.length) throw new Error(`PLAN SPEC INVALID: ${errors.join('; ')}`);
 
-  const changed = filesHint !== originalFilesHint || acceptance !== originalAcceptance;
+  const changed = filesHint !== originalFields.filesHint || acceptance !== originalAcceptance;
   const canonical = {
     version: 1,
     analysis,
