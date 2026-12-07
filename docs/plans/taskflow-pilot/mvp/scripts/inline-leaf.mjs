@@ -192,6 +192,28 @@ fs.writeFileSync(criteriaFile, criteria, 'utf8');
 `;
 
 /** @param {Leaf} leaf */
+// Guardrail rules (1)-(4) are written into every leaf's criteria by packetInput below. Acceptance
+// text must not positively require one of those actions: a fresh reviewer can only block, and the
+// worker has no permitted way to satisfy both instructions. The negation guard keeps safety text
+// such as "no bd calls from worker" from being mistaken for a requirement.
+const GUARDRAIL_PROHIBITIONS = [
+  { rule: 1, pattern: /\bbd\s+(?:show|list|ls|query|search|stats|info|where|create|update|close|reopen|edit|delete|export|sync)\b|\b(?:call|run|invoke|execute|add|use|spawn|perform)\s+(?:a\s+|the\s+)?(?:bd|bd command)\b/i },
+  { rule: 2, pattern: /\bgit\s+commit\b|\b(?:make|create)\s+(?:a\s+)?commit\b|\bcommit\s+(?:the\s+)?(?:patch|changes?|tree)\b/i },
+  { rule: 3, pattern: /\bgit\s+push\b|\bpush\s+(?:to\s+)?(?:the\s+)?remote\b/i },
+  { rule: 4, pattern: /\breset\s+--hard\b|\bauto[- ]revert\b/i },
+];
+const NEGATED = /\b(?:no|not|never|without|must not|do not|don't|forbid|forbidden|prohibit|prohibited)\b/i;
+
+/** Return {rule, text} when acceptance positively demands an action the guardrails forbid. */
+export function guardrailConflict(acceptance) {
+  const segments = String(acceptance ?? '').split(/(?<=[.;!?\n])\s*/).map((part) => part.trim()).filter(Boolean);
+  for (const { rule, pattern } of GUARDRAIL_PROHIBITIONS) {
+    const match = segments.find((segment) => pattern.test(segment) && !NEGATED.test(segment));
+    if (match) return { rule, text: match };
+  }
+  return null;
+}
+
 function packetInput(leaf) {
   const acceptance = [
     `# Acceptance — ${leaf.id}`, '', `- Title: ${leaf.title}`, `- Acceptance: ${leaf.acceptance}`,
