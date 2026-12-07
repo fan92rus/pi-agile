@@ -62,7 +62,10 @@ const PROBED_HOOKS = ['pre-commit'];
 // set GIT_INDEX_FILE, so a hook whose failure depends on the staged tree can probe green and still
 // kill the real commit (pi-agile-eax.7, run mxbgw675-41bb45). Recognising the line in the failed
 // commit output is the only reliable signal in that case.
-const BEADS_EXPORT_OUTPUT = /Exported \d+ issues to .*\.beads[\\/]issues\.jsonl/i;
+// bd prints "Exported N issues and M memories to ..." when memories are configured, so the
+// export line from the auu.5 merge (run mxdjkfgq-1d759e) did not match the old issues-only
+// pattern and the raw hook output became an opaque MERGE FAIL. Accept the optional memories tail.
+const BEADS_EXPORT_OUTPUT = /Exported \d+ issues(?: and \d+ memories)? to .*\.beads[\\/]issues\.jsonl/i;
 // git commit --no-verify does not suppress prepare-commit-msg, post-commit or post-merge.
 // Internal commits therefore retry with an empty core.hooksPath, which neutralises the whole
 // configured hook directory rather than one hook name at a time.

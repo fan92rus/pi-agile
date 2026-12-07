@@ -112,6 +112,27 @@ test('a beads prepare-commit-msg failure survives --no-verify and is retried wit
   assert.match(git(fx.repo, ['log', '--merges', '--oneline']).stdout, /Merge branch/);
 });
 
+test('a beads export line with a memories count is recognised as a hook failure', (t) => {
+  // Regression for pi-agile-auu.5, run mxdjkfgq-1d759e: bd printed
+  // "Exported 304 issues and 1 memories to ...issues.jsonl". The issues-only pattern missed it,
+  // so failedRepoHook returned null and merge.mjs died with the raw hook line as MERGE FAIL.
+  const fx = fixture(t, 0);
+  const hook = path.join(fx.repo, '.beads', 'hooks', 'prepare-commit-msg');
+  fs.writeFileSync(hook, '#!/bin/sh\nif [ -n "$GIT_INDEX_FILE" ]; then\n  echo "Exported 304 issues and 1 memories to D:/repo/.beads/issues.jsonl"\n  exit 3\nfi\nexit 0\n');
+  fs.chmodSync(hook, 0o755);
+  const emptyHooks = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-hook-empty-'));
+  git(fx.repo, ['add', '.beads/hooks/prepare-commit-msg']);
+  git(fx.repo, ['-c', `core.hooksPath=${emptyHooks}`, 'commit', '-q', '-m', 'add prepare hook']);
+
+  const result = runMerge(fx);
+  assert.equal(result.status, 0, `the merge must not abort on the hook failure:\n${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /MERGE OK/);
+  assert.match(result.stderr, /repo-local hook 'prepare-commit-msg' exited (?:1|3)/);
+  assert.match(result.stderr, /Exported 304 issues and 1 memories/);
+  assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /MERGE FAIL/);
+  assert.match(git(fx.repo, ['log', '--merges', '--oneline']).stdout, /Merge branch/);
+});
+
 test('a failing bd export hook that drops staged export does not abort the merge', (t) => {
   const fx = fixture(t, 0);
   // prepare-commit-msg probes green without GIT_INDEX_FILE, then rewrites the staged beads
