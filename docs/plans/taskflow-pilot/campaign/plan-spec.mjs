@@ -21,8 +21,16 @@ function canonicalFilesHint(raw, repo, errors) {
   for (const entry of String(raw).split(',').map((item) => item.trim()).filter(Boolean)) {
     const normalized = normalizeScopePath(entry);
     if (!normalized) { errors.push(`amendment: absolute or escaping path ${entry}`); continue; }
-    const target = path.resolve(repo, normalized);
-    const relative = path.relative(repo, target).replaceAll('\\', '/');
+    const repoReal = fs.realpathSync(repo);
+    const target = path.resolve(repoReal, normalized);
+    let existing = target;
+    const suffix = [];
+    while (!fs.existsSync(existing)) {
+      suffix.unshift(path.basename(existing));
+      existing = path.dirname(existing);
+    }
+    const resolvedTarget = path.resolve(fs.realpathSync(existing), ...suffix);
+    const relative = path.relative(repoReal, resolvedTarget).replaceAll('\\', '/');
     if (!relative || relative === '..' || relative.startsWith('../') || path.isAbsolute(relative)) {
       errors.push(`amendment: path escapes repo ${entry}`);
       continue;
@@ -45,12 +53,16 @@ function canonicalFilesHint(raw, repo, errors) {
   return [...new Set(canonical)].join(',');
 }
 
-function isVerifiableCheck(check) {
+function isVerifiableCheck(check, repo) {
   const value = check.trim();
   if (/[\r\n;&|`$<>]/.test(value)) return false;
-  return /^node\s+--test(?:\s+\S.*)?$/.test(value)
-    || /^npm\s+run\s+[A-Za-z0-9:_-]+(?:\s+\S.*)?$/.test(value)
-    || /^[A-Za-z0-9._/-]+:[1-9]\d*$/.test(value);
+  if (/^node\s+--test(?:\s+\S.*)?$/.test(value)
+    || /^npm\s+run\s+[A-Za-z0-9:_-]+(?:\s+\S.*)?$/.test(value)) return true;
+  const reference = /^([A-Za-z0-9._/-]+):([1-9]\d*)$/.exec(value);
+  if (!reference) return false;
+  const target = path.resolve(repo, reference[1]);
+  return fs.existsSync(target) && fs.statSync(target).isFile()
+    && Number(reference[2]) <= fs.readFileSync(target, 'utf8').split(/\r?\n/).length;
 }
 
 function asList(value, field) {
@@ -84,7 +96,7 @@ export function validatePlanSpec({ plan, original = '', repo = process.cwd() }) 
       return;
     }
     const check = item.check.trim();
-    if (!isVerifiableCheck(check)) errors.push(`criteria[${index}].check must be a runnable test command or path:line reference`);
+    if (!isVerifiableCheck(check, repo)) errors.push(`criteria[${index}].check must be a runnable test command or path:line reference`);
     cleanCriteria.push({ criterion: item.criterion.trim(), check });
   });
 

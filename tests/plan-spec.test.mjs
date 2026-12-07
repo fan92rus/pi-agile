@@ -48,11 +48,39 @@ test('validatePlanSpec rejects unverifiable criteria checks with their index', (
   }
 });
 
-test('validatePlanSpec accepts supported criterion checks', (t) => {
+test('validatePlanSpec accepts supported runnable commands and in-range path line checks', (t) => {
   const repo = repoFixture(t);
-  for (const check of ['node --test tests/parser.test.mjs', 'npm run test:unit', 'docs/x.mjs:12']) {
+  fs.writeFileSync(path.join(repo, 'docs', 'x.mjs'), 'one\ntwo\n');
+  for (const check of ['node --test tests/parser.test.mjs', 'npm run test:unit', 'docs/x.mjs:2']) {
     assert.doesNotThrow(() => validatePlanSpec({ plan: plan({ criteria: [{ criterion: 'x', check }] }), repo }));
   }
+});
+
+test('validatePlanSpec rejects path line checks for missing files and out-of-range lines', (t) => {
+  const repo = repoFixture(t);
+  for (const check of ['docs/missing.mjs:1', 'docs/x.mjs:2']) {
+    assert.throws(() => validatePlanSpec({ plan: plan({ criteria: [{ criterion: 'x', check }] }), repo }),
+      /criteria\[0\]\.check/);
+  }
+});
+
+test('validatePlanSpec rejects symlink scope escaping the repository', (t) => {
+  const repo = repoFixture(t);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-spec-outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(outside, 'secret.mjs'), '');
+  fs.symlinkSync(outside, path.join(repo, 'external'), 'dir');
+  assert.throws(() => validatePlanSpec({ plan: plan({ amendment: { filesHint: 'external/secret.mjs', acceptance: 'ok' } }), repo }),
+    /path escapes repo/);
+});
+
+test('validatePlanSpec canonicalizes an in-repository symlink scope', (t) => {
+  const repo = repoFixture(t);
+  fs.mkdirSync(path.join(repo, 'docs', 'real'));
+  fs.writeFileSync(path.join(repo, 'docs', 'real', 'inside.mjs'), '');
+  fs.symlinkSync(path.join(repo, 'docs', 'real'), path.join(repo, 'docs', 'alias'), 'dir');
+  const result = validatePlanSpec({ plan: plan({ amendment: { filesHint: 'docs/alias/inside.mjs', acceptance: 'ok' } }), repo });
+  assert.equal(result.filesHint, 'docs/real/inside.mjs');
 });
 
 test('validatePlanSpec refuses an installed hot path in the proposed filesHint', (t) => {
