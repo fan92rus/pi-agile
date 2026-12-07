@@ -45,6 +45,14 @@ function canonicalFilesHint(raw, repo, errors) {
   return [...new Set(canonical)].join(',');
 }
 
+function isVerifiableCheck(check) {
+  const value = check.trim();
+  if (/[\r\n;&|`$<>]/.test(value)) return false;
+  return /^node\s+--test(?:\s+\S.*)?$/.test(value)
+    || /^npm\s+run\s+[A-Za-z0-9:_-]+(?:\s+\S.*)?$/.test(value)
+    || /^[A-Za-z0-9._/-]+:[1-9]\d*$/.test(value);
+}
+
 function asList(value, field) {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !item.trim())) {
@@ -75,7 +83,9 @@ export function validatePlanSpec({ plan, original = '', repo = process.cwd() }) 
       errors.push(`criteria[${index}] needs non-empty criterion and check`);
       return;
     }
-    cleanCriteria.push({ criterion: item.criterion.trim(), check: item.check.trim() });
+    const check = item.check.trim();
+    if (!isVerifiableCheck(check)) errors.push(`criteria[${index}].check must be a runnable test command or path:line reference`);
+    cleanCriteria.push({ criterion: item.criterion.trim(), check });
   });
 
   let tests = [];

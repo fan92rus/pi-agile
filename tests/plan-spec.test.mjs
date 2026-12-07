@@ -32,7 +32,27 @@ test('validatePlanSpec accepts a justified new file and returns a canonical sha2
   assert.equal(result.filesHint, 'docs/x.mjs,tests/parser.test.mjs');
   assert.equal(result.acceptance, 'Implement the validator');
   assert.equal(result.amendment.changed, true);
-  assert.match(result.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(result.sha256, '6eca06d8be9edb6d0596b1c673b59274166524c3232fe0f7fe4ffe8958a97a14');
+});
+
+test('validatePlanSpec rejects unverifiable criteria checks with their index', (t) => {
+  const repo = repoFixture(t);
+  for (const check of [
+    'ok', 'looks good', 'verify manually',
+    'node --test tests/parser.test.mjs ; verify manually',
+    'node --test\nverify manually',
+    'npm run test:unit && bd close x',
+  ]) {
+    assert.throws(() => validatePlanSpec({ plan: plan({ criteria: [{ criterion: 'x', check }] }), repo }),
+      /criteria\[0\]\.check/);
+  }
+});
+
+test('validatePlanSpec accepts supported criterion checks', (t) => {
+  const repo = repoFixture(t);
+  for (const check of ['node --test tests/parser.test.mjs', 'npm run test:unit', 'docs/x.mjs:12']) {
+    assert.doesNotThrow(() => validatePlanSpec({ plan: plan({ criteria: [{ criterion: 'x', check }] }), repo }));
+  }
 });
 
 test('validatePlanSpec refuses an installed hot path in the proposed filesHint', (t) => {
