@@ -3,6 +3,29 @@ import path from 'node:path';
 import process from 'node:process';
 
 const fail = (m) => { console.error(`CYCLE AGGREGATE FAIL: ${m}`); process.exit(1); };
+
+// A reviewer can restate the same blocking finding with different words every cycle. Exact
+// string matching cannot see that, and structured drift detection only sees blockers carrying
+// file:line evidence. Compare the meaningful tokens of string blockers so two restatements of
+// one finding still stop the loop with a named needsAttention.
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'prior', 'previous', 'review',
+  'reviewer', 'correctness', 'guardrails', 'blocker', 'code', 'fix', 'fixed', 'worker', 'cycle', 'patch', 'empty', 'needs',
+  'needed', 'must', 'may', 'can', 'cannot', 'not', 'no', 'same', 'still', 'unresolved', 'without',
+  'authorized', 'exception', 'revised', 'requirement', 'requirements', 'requires', 'required',
+  'issue', 'found', 'added', 'appears', 'instead', 'because', 'which', 'were', 'was', 'are', 'is',
+]);
+function topicTokens(text) {
+  return new Set(String(text).toLowerCase().match(/[a-z0-9][a-z0-9_.-]{1,}/g)?.filter((token) => !STOP_WORDS.has(token)) ?? []);
+}
+function sameTopic(a, b) {
+  const first = topicTokens(a);
+  const second = topicTokens(b);
+  if (first.size < 2 || second.size < 2) return false;
+  const shared = [...first].filter((token) => second.has(token)).length;
+  return shared >= 2 && shared / Math.min(first.size, second.size) >= 0.55;
+}
+
 function parse(name) {
   const raw = process.env[name];
   if (!raw) return null;
@@ -52,12 +75,14 @@ try {
   const firstSeen = new Map();
   let immediatelyPrevious = new Set();
   let twoCyclesBack = new Set();
-  for (let previousCycle = Math.max(1, cycle - 2); previousCycle < cycle; previousCycle += 1) {
+  const recent = [];
+  for (let previousCycle = Math.max(1, cycle - 3); previousCycle < cycle; previousCycle += 1) {
     try {
       const artifact = JSON.parse(fs.readFileSync(path.join(dir, `blockers-cycle-${previousCycle}.json`), 'utf8'));
       if (artifact.cycle !== previousCycle || !Array.isArray(artifact.blockers)
         || artifact.blockers.some((blocker) => typeof blocker !== 'string')) continue;
       const validBlockers = artifact.blockers;
+      recent.push({ cycle: previousCycle, blockers: validBlockers });
       if (previousCycle === cycle - 2) twoCyclesBack = new Set(validBlockers);
       if (previousCycle === cycle - 1) immediatelyPrevious = new Set(validBlockers);
       for (const blocker of validBlockers) {
@@ -89,6 +114,16 @@ try {
   const parked = blockers.length > 0 && fixableBlockers.length === 0 && ownerBlocked.length > 0;
   const repeated = cycle >= 3 && fixableBlockers.find((blocker) => firstSeen.has(blocker)
     && immediatelyPrevious.has(blocker) && twoCyclesBack.has(blocker));
+  let semanticRepeat = null;
+  if (cycle >= 3 && !repeated) {
+    for (const blocker of fixableBlockers) {
+      const matches = recent.filter((item) => item.blockers.some((old) => sameTopic(old, blocker)));
+      if (matches.some((item) => item.cycle === cycle - 1) && matches.length >= 2) {
+        semanticRepeat = { blocker, firstCycle: Math.min(...matches.map((item) => item.cycle)) };
+        break;
+      }
+    }
+  }
   const driftScopes = [];
   if (cycle >= 4) {
     for (const current of structured.filter((entry) => fixableBlockers.includes(entry.blocker))) {
@@ -116,14 +151,16 @@ try {
   const drift = driftScopes.find((scope) => scope.evidenceIsUnchanged) || driftScopes[0];
   const driftStops = cycle >= 5 && driftScopes.some((scope) => scope.evidenceIsUnchanged);
   const exhausted = cycle >= max;
-  const done = blockers.length === 0 || exhausted || Boolean(repeated) || parked || driftStops;
+  const done = blockers.length === 0 || exhausted || Boolean(repeated) || Boolean(semanticRepeat) || parked || driftStops;
   const needsAttention = parked
     ? `parked: owner-blocked artifacts required: ${artifacts.join(', ')}`
     : fixableBlockers.length && exhausted
     ? `final review still blocked after ${max} cycles: ${blockers.join('; ')}`
     : repeated
       ? `unchanged reviewer blocker repeated: ${repeated} (first seen cycle ${firstSeen.get(repeated)})`
-      : drift
+      : semanticRepeat
+        ? `same reviewer blocker repeated with different wording: ${semanticRepeat.blocker} (first seen cycle ${semanticRepeat.firstCycle})`
+        : drift
         ? `same-scope blocker drift at ${drift.file} (first seen cycle ${drift.firstSeen})`
         : null;
   fs.mkdirSync(dir, { recursive: true });
