@@ -63,20 +63,24 @@ when_not_to_use: >-
    `risks`, `amendment{filesHint,acceptance}`. Планирование **имеет право**
    расширить `Files:` и уточнить acceptance, но каждое новое поле должно быть
    обосновано `file:line` call site.
-2. Прогони детерминированный ворота ДО ревью:
-   `node docs/plans/taskflow-pilot/campaign/plan-spec.mjs <repo> <plan.json> <original.txt>`.
+2. Прогони детерминированный ворота ДО ревью и СОХРАНИ его stdout — это и есть
+   канонический план, который позже получит `plan-apply.mjs`:
+   `node docs/plans/taskflow-pilot/campaign/plan-spec.mjs <repo> <draft.json> <original.txt> > <plan.json>.tmp && mv -f <plan.json>.tmp <plan.json>`.
+   Если валидатор отказал, `mv` не выполняется и старый `plan.json` не портится.
    Он отклоняет conflict с guardrail, installed hot-path (`merge.mjs`,
-   `flow.json`, `extensions/pi-agile/*`), пустые/непроверяемые критерии и
-   несуществующие parent directory; выводит канонический `plan.json` с `sha256`.
+   `flow.json`, `extensions/pi-agile/*`), traversal/absolute paths, дубли полей,
+   пустые критерии и несуществующие parent directory.
 3. Свежий reviewer (`reviewModels[0]`, не planner) проверяет только то, что
    машина не может: измеримость критериев, полноту call sites, реальность
    targeted tests. Цикл 1 — полный; циклы 2–3 — только прошлые блокеры.
    Новый блокер принимается только с `file:line`. После 3 циклов без сходимости
    лист **не идёт в работу**: `needsAttention`, заводится bd-правка, перезапуск.
-4. Одобренный план примени: `node .../plan-apply.mjs <repo> <leafId> <plan.json>`.
+4. Одобренный план примени: `node .../plan-apply.mjs <repo> <leafId> <plan.json>`,
+   где `<plan.json>` — файл из шага 2 с его `sha256`, а не черновик planner'а.
    Скрипт меняет только поля Files-/Файлы- и acceptance через общий bd-boundary,
-   сохраняя остальное тело; при `no-op` bd не трогается, при расхождении `sha256`
-   отказывается. Затем `bd export -o .beads/issues.jsonl`, точечный commit и
+   сохраняя остальное тело и EOL; при `no-op` bd не трогается, при расхождении
+   `sha256` или невалидном итоговом теле отказывается. Затем
+   `bd export -o .beads/issues.jsonl`, точечный commit и
    только после этого `agile_run`.
 5. Замер первой волны: для каждого листа запиши `$ planner`, `$ review`, число
    циклов плана и число дефектов, пойманных до работы, во временный файл вне репо
