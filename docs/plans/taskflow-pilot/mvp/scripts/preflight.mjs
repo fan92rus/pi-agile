@@ -136,7 +136,23 @@ export const WORKTREE_ADD_ATTEMPTS = 3;
 // 100% with zero changes minutes later.
 export const WORKTREE_ADD_BACKOFF_MS = [500, 2_000, 5_000];
 
-export const spawnGit = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+// The per-call timeout (ms) for `git worktree add`, default 30 s. TF_MVP_WORKTREE_TIMEOUT_MS
+// overrides it (positive integer, milliseconds) for slow mounts (network drives, antivirus
+// scans) where 30 s is too tight; unset or empty keeps the historical 30 s behavior. The variable
+// applies ONLY to `git worktree add`; every other git call keeps the default timeout.
+export const WORKTREE_ADD_TIMEOUT_DEFAULT_MS = 30_000;
+
+export function worktreeAddTimeoutMs(env = process.env) {
+  const raw = env?.TF_MVP_WORKTREE_TIMEOUT_MS;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return WORKTREE_ADD_TIMEOUT_DEFAULT_MS;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`TF_MVP_WORKTREE_TIMEOUT_MS must be a positive integer number of milliseconds; got "${raw}"`);
+  }
+  return value;
+}
+
+export const spawnGit = (cwd, args, timeoutMs = WORKTREE_ADD_TIMEOUT_DEFAULT_MS) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
@@ -186,26 +202,39 @@ function parseWorktreeList(stdout) {
   return entries;
 }
 
-// Full diagnostics per failure: exit code AND the complete git stderr. The old error carried only
-// whatever survived in stderr, and on Windows the progress line ("Updating files: 10% ...") was
-// often all that reached the campaign error, hiding the real cause (pi-agile-vae).
-const gitFailure = (args, result) => [
+// A spawnSync result means "timed out" when the kill carries ETIMEDOUT, or when the process died
+// by signal with no spawn error at all (measured on Node v22 Windows: timeout -> { status: null,
+// signal: 'SIGTERM', error: 'spawnSync git ETIMEDOUT' }; the ETIMEDOUT branch is the real
+// discriminator, the signal clause is a belt-and-braces fallback).
+export function isTimeoutResult(result) {
+  if (result?.error && /ETIMEDOUT/.test(String(result.error.message ?? ''))) return true;
+  return result?.status === null && Boolean(result?.signal) && !result?.error;
+}
+
+// Full diagnostics per failure: the timeout value OR the exit code, AND the complete git stderr.
+// The old error carried only whatever survived in stderr, and on Windows the progress line
+// ("Updating files: 10% ...") was often all that reached the campaign error, hiding the real
+// cause (pi-agile-vae).
+const gitFailure = (args, result, timeoutMs) => [
   `git ${args.join(' ')}`,
-  result.error ? `spawn error: ${result.error.message}` : `exit code: ${result.status}`,
+  isTimeoutResult(result) ? `timed out after ${timeoutMs} ms`
+    : result.error ? `spawn error: ${result.error.message}`
+    : `exit code: ${result.status}`,
   `stderr: ${(result.stderr || '').trim() || '(empty)'}`,
   (result.stdout || '').trim() ? `stdout: ${result.stdout.trim()}` : null,
 ].filter(Boolean).join('; ');
 
-function addWorktreeWithRetry({ repo, worktree, branch, git, sleep, log }) {
+function addWorktreeWithRetry({ repo, worktree, branch, git, sleep, log, timeoutMs }) {
   const failures = [];
   for (let attempt = 1; attempt <= WORKTREE_ADD_ATTEMPTS; attempt += 1) {
     const args = ['worktree', 'add', '-b', branch, worktree, 'HEAD'];
-    const result = git(repo, args);
+    // The timeout rides as the third git argument; injected test gits ignore it.
+    const result = git(repo, args, timeoutMs);
     if (!result.error && result.status === 0) {
       if (failures.length) log(`WORKSPACE: git worktree add succeeded on attempt ${attempt}/${WORKTREE_ADD_ATTEMPTS} after ${failures.length} transient failure(s)`);
       return;
     }
-    const detail = gitFailure(args, result);
+    const detail = gitFailure(args, result, timeoutMs);
     failures.push(detail);
     log(`WORKSPACE: ${detail}`);
     // One backoff step per failure (0.5 s, 2 s, 5 s): a transient Windows file lock clears in
@@ -259,7 +288,8 @@ function removeWorktreeWorkspace({ repo, worktree, git, log, locked = false }) {
 
 // Reuse path of acquisition: a healthy worktree already sitting at the target path on the
 // target branch. Dirty work is preserved as a salvage patch, the branch is re-pointed at the
-// fresh base, and the PREVIOUS run's cycle bookkeeping is cleared.
+// fresh base, and the PREVIOUS run's cycle bookkeeping is cleared. A worktree whose HEAD cannot
+// be resolved is refused by name instead of salvaged - the salvage path needs a diffable HEAD.
 function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, resumeRunId, git, log }) {
   const run = (cwd, args) => {
     const result = git(cwd, args);
@@ -293,7 +323,13 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, re
   }
   const checkpointFile = path.join(worktree, '.taskflow-mvp', 'resume-checkpoint.json');
   const checkpoint = parseResumeCheckpoint(fs.existsSync(checkpointFile) ? fs.readFileSync(checkpointFile, 'utf8') : null);
-  const workHead = run(worktree, ['rev-parse', 'HEAD']).stdout.trim();
+  // Explicit HEAD check: `run` only throws on a spawn error, so a non-zero `rev-parse HEAD`
+  // (corrupt worktree, deleted branch ref) used to pass silently into the salvage path.
+  const workHeadResult = git(worktree, ['rev-parse', 'HEAD']);
+  if (workHeadResult.error || workHeadResult.status !== 0) {
+    throw new Error(`Existing worktree at ${worktree} has no resolvable HEAD; remove it and retry`);
+  }
+  const workHead = workHeadResult.stdout.trim();
   if (resumeRunId && checkpoint?.runId === resumeRunId && checkpoint.baseSha === baseSha && workHead === baseSha) {
     // A current-run stamped checkpoint is the one exception to physical cleanup: the source
     // diff AND the stamped review artifacts are exactly what a truncated resume def needs.
@@ -356,11 +392,14 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, re
  * A stale LOCKED worktree is unlocked and removed; an existing branch checked out nowhere is
  * deleted; a branch checked out in ANOTHER worktree is refused with the owning path; the fresh
  * `git worktree add` retries transient failures (2-3 attempts, 0.5/2/5 s backoff) while recording
- * full git stderr + exit code per attempt. Returns { mode: 'created' | 'reused' } so the caller
- * can release only what it created on a fatal step.
+ * full git stderr + exit code per attempt, under TF_MVP_WORKTREE_TIMEOUT_MS (default 30 s) - the
+ * variable is read once per acquisition and applies ONLY to the `git worktree add` call. Returns
+ * { mode: 'created' | 'reused' } so the caller can release only what it created on a fatal step.
  */
 export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf', runId = 'unknown-run', resumeRunId, git = spawnGit, sleep = sleepSync, log = (message) => console.log(message) }) {
   if (!repo || !worktree || !branch) throw new Error('acquireWorkspace: repo, worktree and branch are required');
+  // Read the env override BEFORE any git call: an invalid value must fail before side effects.
+  const addTimeoutMs = worktreeAddTimeoutMs();
   const run = (cwd, args) => {
     const result = git(cwd, args);
     if (result.error) throw new Error(`git ${args.join(' ')} timed out or failed in ${cwd}: ${result.error.message}`);
@@ -404,7 +443,7 @@ export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
   }
 
   // 3. Fresh acquisition: retry + full diagnostics live in the boundary, not in the caller.
-  addWorktreeWithRetry({ repo, worktree, branch, git, sleep, log });
+  addWorktreeWithRetry({ repo, worktree, branch, git, sleep, log, timeoutMs: addTimeoutMs });
   return { mode: 'created' };
 }
 
