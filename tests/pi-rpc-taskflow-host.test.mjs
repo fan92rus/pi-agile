@@ -58,7 +58,8 @@ async function canonicalLines(renderer) {
 
 function helperSource() {
   const send = `const send = (customType, value) => pi.sendMessage({ customType, content: [{ type: "text", text: JSON.stringify(value) }], details: value }, { triggerTurn: false });`;
-  return `export default function rpcHostHelper(pi) {
+  return `import { pathToFileURL } from "node:url";
+export default function rpcHostHelper(pi) {
   ${send}
   const runTool = async (args, ctx) => {
     const { taskflowLaunchTool } = await import(${JSON.stringify(factoryUrl)});
@@ -89,6 +90,21 @@ function helperSource() {
         send("rpc-host-stop-result", result);
       } catch (error) {
         send("rpc-host-stop-result", { ok: false, error: { message: error.message } });
+      }
+    },
+  });
+  pi.registerCommand("rpc-host-render", {
+    description: "Render an inline run state through the canonical taskflow renderer",
+    handler: async (args) => {
+      try {
+        const renderer = process.env.PI_RPC_TASKFLOW_RENDERER;
+        if (!renderer) throw new Error("PI_RPC_TASKFLOW_RENDERER is required for canonical widget lines");
+        const { renderProgress } = await import(pathToFileURL(renderer).href);
+        const plainTheme = { fg: (_color, text) => text, bold: (text) => text };
+        const state = JSON.parse(args);
+        send("rpc-host-render-result", { ok: true, rid: state.__rid ?? "", lines: renderProgress(state, plainTheme).split("\\n") });
+      } catch (error) {
+        send("rpc-host-render-result", { ok: false, error: { message: error.message } });
       }
     },
   });
@@ -365,6 +381,155 @@ register(new URL("./hooks.mjs", import.meta.url).href);
       ok: true, result: fixture.state,
     });
     await waitForProcessExit(pid);
+  } finally {
+    if (client) await client.close();
+    else child.kill("SIGKILL");
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      try { await fs.rm(tempRoot, { recursive: true, force: true }); break; }
+      catch (error) {
+        if (error.code !== "EBUSY" && error.code !== "EPERM") throw error;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    }
+  }
+}));
+
+// ---------------------------------------------------------------------------
+// Iteration metrics (issue fb75): rendered through the REAL Pi child against
+// the vendored canonical renderer — expected strings come from renderProgress
+// output, never from the issue's stylized examples.
+// ---------------------------------------------------------------------------
+
+function usageOf(cost) {
+  return { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, cost, contextTokens: 0, turns: 1 };
+}
+
+/** One running retry-gate (retry.max=3 → 4 attempts) plus a done upstream. */
+function iterState(attempts) {
+  const now = Date.now();
+  const review = {
+    id: "work-review", status: "running", startedAt: now - 18000,
+    usage: usageOf(0.04), liveText: "reviewing",
+  };
+  if (attempts !== undefined) review.attempts = attempts;
+  if (attempts >= 2) {
+    review.iterationUsage = usageOf(0.01);
+    review.iterationStartedAt = now - 18000;
+  }
+  return {
+    runId: "rpc-host-iter-run",
+    flowName: "metrics-flow",
+    status: "running",
+    def: {
+      name: "metrics-flow",
+      budget: { maxUSD: 5 },
+      phases: [
+        { id: "work-author", type: "agent", task: "write" },
+        { id: "work-review", type: "gate", task: "review", dependsOn: ["work-author"], onBlock: "retry", retry: { max: 3 } },
+      ],
+    },
+    phases: {
+      "work-author": { id: "work-author", status: "done", output: "ok", usage: usageOf(0.03), startedAt: now - 120000, endedAt: now - 100000 },
+      "work-review": review,
+    },
+    createdAt: now - 120000,
+    updatedAt: now,
+    cwd: process.cwd(),
+  };
+}
+
+/** Two active iterative phases (gate + loop) — the header must name the first
+ *  in DAG order and take max(attempts) across them. */
+function multiIterState() {
+  const now = Date.now();
+  return {
+    runId: "rpc-host-multi-run",
+    flowName: "metrics-flow",
+    status: "running",
+    def: {
+      name: "metrics-flow",
+      budget: { maxUSD: 5 },
+      phases: [
+        { id: "work-author", type: "agent", task: "write" },
+        { id: "work-review", type: "gate", task: "review", dependsOn: ["work-author"], onBlock: "retry", retry: { max: 3 } },
+        { id: "work-polish", type: "loop", task: "polish", maxIterations: 5 },
+      ],
+    },
+    phases: {
+      "work-author": { id: "work-author", status: "done", output: "ok", usage: usageOf(0.03), startedAt: now - 120000, endedAt: now - 100000 },
+      "work-review": { id: "work-review", status: "running", startedAt: now - 18000, usage: usageOf(0.04), attempts: 2, iterationUsage: usageOf(0.01), iterationStartedAt: now - 18000, liveText: "reviewing" },
+      "work-polish": { id: "work-polish", status: "running", startedAt: now - 120000, usage: usageOf(0.02), attempts: 3, iterationUsage: usageOf(0.02), iterationStartedAt: now - 31000, liveText: "polishing" },
+    },
+    createdAt: now - 120000,
+    updatedAt: now,
+    cwd: process.cwd(),
+  };
+}
+
+test("RPC render of iteration metrics through the real Pi child: first iteration plain, second adds one-line metrics", { timeout: 180000 }, async () => retryStartupOnce(async () => {
+  const cli = findCli();
+  assert.ok(cli, "Pi CLI entry point must be installed for the RPC harness");
+  const renderer = findRenderer();
+  assert.ok(renderer, "the installed canonical pi-taskflow renderer is required");
+
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "pi-rpc-iter-"));
+  const helper = path.join(tempRoot, "rpc-helper.mjs");
+  await fs.writeFile(helper, helperSource());
+
+  const child = spawn(process.execPath, [
+    cli, "--mode", "rpc", "--no-session", "--no-extensions", "--no-skills", "--no-mcp",
+    "--no-context-files", "-e", helper,
+  ], {
+    cwd: tempRoot,
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      NODE_PATH: moduleRoots().join(path.delimiter),
+      PI_RPC_TASKFLOW_RENDERER: renderer,
+    },
+  });
+  let client;
+  try {
+    client = new RpcClient(child);
+    let renderSeq = 0;
+    const render = async (state) => {
+      // Each request carries a unique rid so waitFor cannot match a stale
+      // earlier result frame (frames accumulate for the whole session).
+      const rid = `render-${++renderSeq}`;
+      const prompt = await client.command({
+        type: "prompt",
+        message: `/rpc-host-render ${JSON.stringify({ ...state, __rid: rid })}`,
+      });
+      assert.equal(prompt.success, true, prompt.error);
+      const frame = await client.waitFor((f) =>
+        customTypeOf(f) === "rpc-host-render-result" && textOf(f)?.includes(`"rid":"${rid}"`));
+      const result = JSON.parse(textOf(frame));
+      assert.equal(result.ok, true, JSON.stringify(result.error));
+      return result.lines;
+    };
+
+    // attempts=1 (first iteration): header stays current — no iter/cur segments.
+    const first = await render(iterState(1));
+    const firstHeader = first[0];
+    assert.ok(!firstHeader.includes("iter "), `first iteration must not show iter: ${firstHeader}`);
+    assert.ok(!firstHeader.includes("cur "), `first iteration must not show cur: ${firstHeader}`);
+    assert.ok(firstHeader.includes("$0.07/$5"), `current cost/budget tail must remain: ${firstHeader}`);
+
+    // attempts=2: ONE header line carries iter 2/4, cur, total and budget.
+    const second = await render(iterState(2));
+    const header = second[0];
+    assert.ok(header.includes("iter 2/4"), `header must show iter 2/4: ${header}`);
+    assert.match(header, /cur \$0\.01\/\d+[sm]/, `header must show current-attempt cost/time: ${header}`);
+    assert.match(header, /total \$0\.07\/\d+m\d\ds/, `header must show run totals: ${header}`);
+    assert.ok(header.includes("budget $5"), `declared budget must show: ${header}`);
+    assert.equal(second.filter((line) => line.includes("iter ")).length, 1, "metrics must stay in the single header line");
+    assert.ok(second.some((line) => line.includes("↻2")), "the active iterative phase row must show ↻2");
+
+    // Two active iterative phases: name the first in DAG order, max(attempts).
+    const multi = await render(multiIterState());
+    assert.ok(multi[0].includes("work-polish iter 3/5"), `multi-active header must name the phase: ${multi[0]}`);
+    assert.ok(multi.some((line) => line.includes("↻3")) && multi.some((line) => line.includes("↻2")), "both active iterative rows show their iteration");
   } finally {
     if (client) await client.close();
     else child.kill("SIGKILL");
