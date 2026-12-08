@@ -16,7 +16,7 @@ phase is tested with Node's TypeScript stripping disabled when available.
 
 `tests/pi-rpc-campaign-launch.test.mjs` runs a fixture epic using the real
 `pi-taskflow/host` with no host shim. It checks the campaign report for
-`status: "merged"`, `merged: true` and `bdClosed: true`, verifies the Taskflow
+`status: "merged"`, `merged: true` and `brClosed: true`, verifies the Taskflow
 widget and exactly one `taskflow-run-result`, and checks that no orphan survives
 stop. This is separate from the historical adapter proofs below.
 
@@ -77,9 +77,9 @@ Practical conclusion: reviewer session reuse gives a *stable hot prefix* for the
 
 ## Campaign layer proof
 
-This early proof built a Taskflow DAG from ready bd leaves using saved leaf defs. A final deterministic `campaign-report` checked leaf result artifacts. The current inline launch retains the same report boundary.
+This early proof built a Taskflow DAG from ready br leaves using saved leaf defs. A final deterministic `campaign-report` checked leaf result artifacts. The current inline launch retains the same report boundary.
 
-Synthetic two-leaf campaign `tf-campaign-mvp-mwzccj7w-e809b0`: completed 3/3; both leaves `merged`, `bdClosed true`, blockers empty, final report `status: merged`. Leaves ran with `concurrency: 1` because each merges into the same base branch.
+Synthetic two-leaf campaign `tf-campaign-mvp-mwzccj7w-e809b0`: completed 3/3; both leaves `merged`, `brClosed true`, blockers empty, final report `status: merged`. Leaves ran with `concurrency: 1` because each merges into the same base branch.
 
 At the time, the repo had no eligible ready code leaves after `pi-agile-8en`; `pi-agile-2nh` and `pi-agile-337` lacked the `Files:`/`Acceptance:` code-leaf shape and were intentionally filtered out.
 
@@ -87,7 +87,7 @@ At the time, the repo had no eligible ready code leaves after `pi-agile-8en`; `p
 
 Синтетический прогон `tf-leaf-mvp-TEST-1-mwz7k01r-d8c206`: completed 19/19, `final-cycles` завершился на `cycle=2` с `done=true`, blockers пуст, merge `1461622`, cleanup удалил worktree/branch. Reviewer'ы получали `.taskflow-mvp/diff-cycle-N.patch` и untrusted `fixSummary`; worker/fix и reviewer-сессии configured as `cleanup: keep`.
 
-Два живых прогона на synthetic bd task `TEST-1` в throwaway repo `D:/tmp/tf-leaf-mvp-repo` с `bd` shim.
+Два живых прогона на synthetic br task `TEST-1` в throwaway repo `D:/tmp/tf-leaf-mvp-repo` с `br` shim.
 
 | Run | Режим | Фаз | Статус | fresh | cacheRead | turns | commit | escalation |
 |---|---|---:|---|---:|---:|---:|---|---|
@@ -99,8 +99,8 @@ At the time, the repo had no eligible ready code leaves after `pi-agile-8en`; `p
 - preflight → task-packet → work → gates → diff;
 - два первых reviewer → rework-input → fix → recheck;
 - diff-final → два финальных reviewer → rework-input-final;
-- merge-gate → merge → bd-owner → bd-export → report;
-- status `merged`, `bdClosed: true`, `needsAttention: null`.
+- merge-gate → merge → br-owner → br-export → report;
+- status `merged`, `brClosed: true`, `needsAttention: null`.
 
 ## Escalation proof
 
@@ -122,14 +122,14 @@ Supervisor ответил `ALPHA`. Worker продолжил в том же turn
 
 1. `model` не интерполируется через `{args.X}` — модель зашита в `flow.json`; смена модели пока делается правкой flow.
 2. `cwd` из args требует `type: relative-path`, поэтому абсолютные пути зашиты literal в flow.
-3. Reviewer нельзя просить проверять «worker не вызывал bd/commit/push» по файлам — это проверяют детерминированные script phases. Иначе reviewer блокирует по недоказуемому критерию.
+3. Reviewer нельзя просить проверять «worker не вызывал br/commit/push» по файлам — это проверяют детерминированные script phases. Иначе reviewer блокирует по недоказуемому критерию.
 4. Нужна вторая пара reviewer после fix: первая пара evaluates пре-fix diff, а fix может изменить код.
 5. merge phase должен коммитить worker changes в feature branch до rebase, иначе rebase падает на unstaged changes.
-6. `bd close` делает грязным `.beads/issues.jsonl`; `bd-export` должен разрешить только это загрязнение и закоммитить отдельным commit.
+6. `br close` делает грязным `.beads/issues.jsonl`; `br-export` должен разрешить только это загрязнение и закоммитить отдельным commit.
 
 ## Campaign vs agile-loop на одной пачке задач
 
-Одни и те же два реальных bd-листа с пересекающимися файлами:
+Одни и те же два реальных br-листа с пересекающимися файлами:
 
 ```text
 pi-agile-wa6.1 — waveA() в lib/wave-overlap.mjs + тест
@@ -138,7 +138,7 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 
 Оба прогона шли с `concurrency/maxParallel = 2`, `testCommand = npm test`, одним спринтом и авто-мержем. Первая попытка agile-loop была отброшена: ревьюер `zcode/glm-5.4` вне `modelScope`; в-table ниже только успешный прогон с `opencode-go/hy4-flash-free`.
 
-| Прогон | Результат | Wall | Children / фазы | Tokens | Cost | Turn'ы | bd |
+| Прогон | Результат | Wall | Children / фазы | Tokens | Cost | Turn'ы | br |
 |---|---|---:|---:|---:|---:|---:|---|
 | taskflow campaign `tf-campaign-real-overlap-mx05rjzt-51ed66` | 2 merged, 3/3 done | 775.8 s | 2 flow-фазы (внутри 19 phased-шагов на лист) | 320,117 fresh + 659,712 cacheRead | $0.0405 | 46 | оба листа + эпик закрыты |
 | agile-loop `4dfb8128-321e-4423-b582-4d06b542ccd3` | 2 merged, 0 failed | 1091.8 s (по status; analytics: 985.2 s) | 11 детей | 191,938 (172,455 in / 19,483 out) | $0.0092 | 70 | оба листа закрыты, эпик остался открытым |
@@ -158,7 +158,7 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 
 Отдельный пункт «дать ревьюеру только diff» я сознательно **не включил как общее правило**. Ранее уже были ложные blockers именно из-за размытых критериев; ревьюер начинает выдумывать проверки и провоцирует дополнительный rework-цикл, который свежевает ревьюера и съедает больше токенов, чем экономит короткий prompt. Оставляем: acceptance + criteria + filesHint + diff. Из лишнего убраны только инструкции, основанные на недоверенных заметках worker, там где они не нужны.
 
-Живое доказательство: synthetic campaign `tf-token-opt-mx0bewp7-08dc61` — 2/2 done, merge и bd close зелёные; clean-skip path снова проходит после обработки `{steps.final-cycles.output}` как пропущенного выхода. В result и campaign summary записаны реальные `66,801` fresh и `200,704` cacheRead, совпадающие с usage campaign run state. Полный `npm test`: 258/258.
+Живое доказательство: synthetic campaign `tf-token-opt-mx0bewp7-08dc61` — 2/2 done, merge и br close зелёные; clean-skip path снова проходит после обработки `{steps.final-cycles.output}` как пропущенного выхода. В result и campaign summary записаны реальные `66,801` fresh и `200,704` cacheRead, совпадающие с usage campaign run state. Полный `npm test`: 258/258.
 
 ## A/B: старый flow против token-оптимизации
 
@@ -175,7 +175,7 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 - new default: **−46.2% fresh**, **−49.7% cacheRead**, **−84.6% cost**, **−51.1% turns**, **−41.1% wall**.
 - new при том же ревьюере `gpt-6-luna`: **−68.6% fresh**, **−45.5% cacheRead**, **−62.5% cost**, **−51.1% turns**, **−49.7% wall**.
 
-Вывод: большая часть выигрыша в токенах и turns дают clean-skip + корректный cross-run cache; смена ревьюера на `hy4-flash-free` даёт дополнительный выигрыш именно в деньгах. В варианте с тем же `gpt-6-luna` первые ревью попали в cross-run cache, поэтому fresh упал сильнее, а cacheRead остался высоким — это ожидаемый эффект стабильного fingerprint. Все шесть прогонов завершились `2/2 done`, merge и bd close зелёные.
+Вывод: большая часть выигрыша в токенах и turns дают clean-skip + корректный cross-run cache; смена ревьюера на `hy4-flash-free` даёт дополнительный выигрыш именно в деньгах. В варианте с тем же `gpt-6-luna` первые ревью попали в cross-run cache, поэтому fresh упал сильнее, а cacheRead остался высоким — это ожидаемый эффект стабильного fingerprint. Все шесть прогонов завершились `2/2 done`, merge и br close зелёные.
 
 ## Cross-repository final gates
 
@@ -198,39 +198,39 @@ pi-agile-wa6.2 — waveB() в lib/wave-overlap.mjs + тест
 Run-state evidence boundary (DYN-4): a raw Taskflow run-state artifact records the
 engine's observed phase/run statuses and can establish that the engine reached
 `completed` (or that a phase recorded a failure). It does **not** by itself prove
-that a leaf was merged, bd was closed, or that the campaign's semantic outcome
+that a leaf was merged, br was closed, or that the campaign's semantic outcome
 was successful. Those claims require the corresponding leaf result and the
 separate `campaign-report` artifact; only `campaign-<name>.json` with
-`status: "merged"`, all leaves merged and bd-closed, and empty blockers supports
+`status: "merged"`, all leaves merged and br-closed, and empty blockers supports
 the campaign-success claim. `completed` in run state and `merged` in campaign
 report are distinct outcomes, not interchangeable labels.
 
 - Epics: `pi-agile-ya6` (fork TaskFlow, 3 leaves) and `pi-agile-o9e` (pi-agile, 3 leaves). All six leaves are closed.
-- Fork campaign final report: `D:/tmp/taskflow-upstream/.pi/taskflows/results/campaign-tf-retire-sync-final.json` — `status: merged`, all leaves `merged: true`, `bdClosed: true`, `needsAttention: null`, `blockers: []`; final fork merge `e471445`.
-- pi-agile campaign final report: `.pi/taskflows/results/campaign-tf-async-stability-final.json` — `status: merged`, all leaves `merged: true`, `bdClosed: true`, `needsAttention: null`, `blockers: []`; final merge `f447b79`.
+- Fork campaign final report: `D:/tmp/taskflow-upstream/.pi/taskflows/results/campaign-tf-retire-sync-final.json` — `status: merged`, all leaves `merged: true`, `brClosed: true`, `needsAttention: null`, `blockers: []`; final fork merge `e471445`.
+- pi-agile campaign final report: `.pi/taskflows/results/campaign-tf-async-stability-final.json` — `status: merged`, all leaves `merged: true`, `brClosed: true`, `needsAttention: null`, `blockers: []`; final merge `f447b79`.
 - Runtime change: `action=run` rejects `detach !== true` with an actionable error; synchronous supervisor suppression/allowSupervisor crutches were removed; detached supervisor bridge remains opt-in.
 - Skill docs now state that synchronous mode is retired and campaigns must call `taskflow({ action: 'run', detach: true })`.
 - Campaign generator fix: the leaf planner expect schema no longer types optional `learned`/`leadQuestion` as strings; generated leaf-flow contracts were verified before retry.
 - New `validate:campaign-soak` CLI is registered in `package.json` and its tests are part of `npm test`.
 - Infrastructure problems fixed during the run: stale generated leaf-flow contract, concurrent campaigns racing on `.beads/issues.jsonl`, and an incompatible docs-leaf acceptance requiring worker-authored `GODEN`. Retries ran only failed leaves; merged leaves were not redone.
 - Final gates: `npm test` 288/288; fork gate `node D:/tmp/run-retire-sync-gate.mjs` 18/18; `tsc --noEmit -p packages/pi-taskflow/tsconfig.build.json` clean; installed dist SHA-256 matches rebuilt fork dist; installed skill matches repo skill.
-- User-facing effect: campaigns now have a single supported launch mode (`detach: true`) instead of a flaky sync path; planner output no longer fails on legitimate array/null optional fields; leaf retries are scoped to failed tasks instead of rerunning merged work; the shared `.beads/issues.jsonl` race was removed by serializing campaigns against the same bd file; docs gates no longer require workers to fabricate a `GODEN` verdict.
-- Measured outcomes: both final campaign reports are `status: merged` with 6/6 leaves merged and `bdClosed: true`; pi-agile suite grew from 286 to 288 tests; fork targeted gate passes 18/18; both repositories were pushed (`pi-agile` 6213295, fork `e471445`) with clean trees.
-- Remaining limitation: the campaign queue lock serializes the implemented queue and bd-related critical sections (`prepare-slot`, `epic-plan-apply`, `epic-plan-commit`); it is not a database-wide lock and does not serialize arbitrary external bd writes or unrelated phases. Concurrent campaigns sharing a bd database can therefore still modify `.beads/issues.jsonl` outside those protected sections and dirty the base repo, causing `preflight`/`merge-gate` to fail. Avoid concurrent campaigns against the same bd database unless all writers participate in the same lock.
+- User-facing effect: campaigns now have a single supported launch mode (`detach: true`) instead of a flaky sync path; planner output no longer fails on legitimate array/null optional fields; leaf retries are scoped to failed tasks instead of rerunning merged work; the shared `.beads/issues.jsonl` race was removed by serializing campaigns against the same br file; docs gates no longer require workers to fabricate a `GODEN` verdict.
+- Measured outcomes: both final campaign reports are `status: merged` with 6/6 leaves merged and `brClosed: true`; pi-agile suite grew from 286 to 288 tests; fork targeted gate passes 18/18; both repositories were pushed (`pi-agile` 6213295, fork `e471445`) with clean trees.
+- Remaining limitation: the campaign queue lock serializes the implemented queue and br-related critical sections (`prepare-slot`, `epic-plan-apply`, `epic-plan-commit`); it is not a database-wide lock and does not serialize arbitrary external br writes or unrelated phases. Concurrent campaigns sharing a br database can therefore still modify `.beads/issues.jsonl` outside those protected sections and dirty the base repo, causing `preflight`/`merge-gate` to fail. Avoid concurrent campaigns against the same br database unless all writers participate in the same lock.
 
 ## PlanEpic dynamic contour: live proof
 
 - `tf-planepic-soak3` (`tf-planepic-soak3-mx30ljx5-495b84`) finished `completed`, 12/12 phases done, with `queue-init → epic-context → epic-plan → epic-plan-apply → epic-plan-commit → prepare-slot-0 → leaf-slot-0 → ... → campaign-report`.
-- Raw proof: `.pi/taskflows/slots-tf-planepic-soak3/epic-plan-apply.json` records `applied: ["pi-agile-jjn.1"]`; run state shows `prepare-slot-0` selected `pi-agile-jjn.1`; `.pi/taskflows/results/campaign-tf-planepic-soak3.json` is `status: merged`, task `merged: true`, `bdClosed: true`, `needsAttention: null`, `blockers: []`.
-- The planner-created leaf added and registered `tests/planepic-autopick.mjs` (marker `PLANEPICK AUTOPICK OK`) in merge `8c4e0e4`; its bd issue was closed by Taskflow MVP.
+- Raw proof: `.pi/taskflows/slots-tf-planepic-soak3/epic-plan-apply.json` records `applied: ["pi-agile-jjn.1"]`; run state shows `prepare-slot-0` selected `pi-agile-jjn.1`; `.pi/taskflows/results/campaign-tf-planepic-soak3.json` is `status: merged`, task `merged: true`, `brClosed: true`, `needsAttention: null`, `blockers: []`.
+- The planner-created leaf added and registered `tests/planepic-autopick.mjs` (marker `PLANEPICK AUTOPICK OK`) in merge `8c4e0e4`; its br issue was closed by Taskflow MVP.
 - Defects found by the two fresh review agents and fixed before the green soak: missing `queue-lock.mjs`, missing untracked-file delivery in `merge.mjs`, missing `filesHint` in static and dynamic `merge`/`diff` phases, untracked files absent from `diff.patch`, unsafe stale-lock reclamation (now fail-closed via a lock directory with per-owner token files), non-atomic `epic-plan-commit` rollback, `needsLeadDecision` ids reaching the queue, stale flow files polluting taskflow discovery, and campaign reports being skipped on failed leaves.
 - Final gates after the soak: `npm test` 299/299; fork gate `node D:/tmp/run-retire-sync-gate.mjs` 18/18; `tsc --noEmit -p packages/pi-taskflow/tsconfig.build.json` clean; installed taskflow assets report `up-to-date` with no conflicts; installed skill matches the repo skill; installed `dist` SHA-256 matches the rebuilt fork `dist`.
 - TUI improvement was delivered by the `tf-tui-step-detail` campaign as `pi-agile-g2v.1`: the detached widget appends the current flow phase and compact parameters without prompts or secrets.
-- Parallelism decision: the review/verification campaign intentionally used `concurrency 1` because its leaves edited the same campaign scripts/tests and shared bd/queue state. The generator supports 1..4 and parallel leaves are safe only when their `Files:` sets do not overlap and no mutable state is shared; future independent leaves can use `concurrency 2..3`. Base-repo phases are serialized by `--mergeLock`, and non-additive conflicts go to `needsAttention` rather than being auto-resolved.
+- Parallelism decision: the review/verification campaign intentionally used `concurrency 1` because its leaves edited the same campaign scripts/tests and shared br/queue state. The generator supports 1..4 and parallel leaves are safe only when their `Files:` sets do not overlap and no mutable state is shared; future independent leaves can use `concurrency 2..3`. Base-repo phases are serialized by `--mergeLock`, and non-additive conflicts go to `needsAttention` rather than being auto-resolved.
 
 ## TUI current-step detail: campaign delivery
 
-- `tf-tui-step-detail` (`tf-tui-step-detail-mx32937j-74de70`) finished `completed` 2/2; `.pi/taskflows/results/campaign-tf-tui-step-detail.json` (in the fork repo) is `status: merged` with task `merged: true`, `bdClosed: true`, `needsAttention: null`, `blockers: []`.
+- `tf-tui-step-detail` (`tf-tui-step-detail-mx32937j-74de70`) finished `completed` 2/2; `.pi/taskflows/results/campaign-tf-tui-step-detail.json` (in the fork repo) is `status: merged` with task `merged: true`, `brClosed: true`, `needsAttention: null`, `blockers: []`.
 - `pi-agile-g2v.1` added two compact widget lines for running phases: `phase: <flow> -> <phase> [child:<id> cycle:<n>]` when an active child/cycle exists, and `params: agent=... model=... tools=... timeout=...` with placeholders for absent values. Long values are truncated; prompts, tasks and secrets are never printed. Active child definitions take precedence over parent parameters.
 - The leaf was driven through three fix cycles: first-pass `contact_supervisor` decision, then a fresh-review cycle that tightened child resolution, then a third cycle that brought the legacy fast-check oracle into the leaf file scope.
 - Generator fix: static campaigns now pass `--flowName <saved-leaf-name>` to the leaf generator so `flow.use` matches the generated flow's own `name`; without it cross-repo campaigns failed with `saved flow not found`.
@@ -253,9 +253,9 @@ This is a historical snapshot of the low-level host integration before the curre
 
 - `extensions/pi-agile/taskflow-launch.ts` exports `taskflowLaunchTool(pi, { cwd, ui }, hostFactory = createTaskflowHost)`; `extensions/pi-agile/index.ts` registers it as the `agile_taskflow` tool. The default factory imports the real host; tests inject a fake one.
 - Input: `flow` (saved flow name), optional `args`, `ownership` (`session` | `detached`), `action` (`start` by default, or `attach` | `status` | `wait` | `stop`), `runId`, `timeoutMs`. `start` forwards `{ flow, args, ownership }`; run-control forwards the required `runId` and optional `timeoutMs`.
-- Result: `{ ok: true, result }` or `{ ok: false, error: { message } }`; unknown actions and missing `runId` fail before calling the host. No `child_process` import, no bd mutation, no `process.kill`, no second TUI renderer; an untrusted inline `definition` is not forwarded. `tests/agile-taskflow-launch.test.mjs` covers each delegated field and every error branch with a fake host.
+- Result: `{ ok: true, result }` or `{ ok: false, error: { message } }`; unknown actions and missing `runId` fail before calling the host. No `child_process` import, no br mutation, no `process.kill`, no second TUI renderer; an untrusted inline `definition` is not forwarded. `tests/agile-taskflow-launch.test.mjs` covers each delegated field and every error branch with a fake host.
 
-### PI RPC proof (deterministic, no LLM/bd)
+### PI RPC proof (deterministic, no LLM/br)
 
 - `tests/pi-rpc-taskflow-host.test.mjs` + `tests/fixtures/pi-rpc-taskflow-host.json`: a real Pi CLI child in `--mode rpc` loads the real agile plugin (the tool list contains `agile_taskflow`) and invokes the adapter. Only `pi-taskflow/host` is hook-replaced by a deterministic shim that renders the widget with the **installed** `pi-taskflow/dist/render.js`. Assertions: widget lines equal canonical `renderProgress` output; exactly one `taskflow-run-result` message; run-state and detached-child records exist; `stop` kills the child and no orphan survives. Limitation: the host facade itself is shimmed here — no real host process start is proven.
 - `tests/pi-rpc-taskflow-supervisor.test.mjs` + `tests/fixtures/pi-rpc-taskflow-supervisor.json`: the same RPC/plugin setup routes the host boundary to an adapter that delegates to the **installed** `dist/host.js`, `taskflow-core` and `dist/runner.js`. A scripted detached child writes `contact_supervisor`/`need_decision` with `Which token should I return: ALPHA or BETA?`; the RPC parent observes the same `intercom_ask` on the real host wait broker, replies `ALPHA`, and the same child writes `ack.json` and a completed `final.json` with `supervisorToken: ALPHA`. Canonical widget, one terminal result, exactly one detached launch, zero session launches and no orphan are asserted. The host proxy suppresses `sendUserMessage` only to avoid starting an unattended RPC turn. This is a scripted bridge proof, not an LLM worker escalation.

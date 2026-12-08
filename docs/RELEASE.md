@@ -27,7 +27,7 @@ empty — which silently turned a failed gate into `exit 0`.
 | 4 | copies | dev == live Pi install == skill copy == managed assets, by content hash |
 | 5 | package | everything the plugin imports is inside the `npm pack` tarball |
 | 6 | live | the RPC campaign test runs against the **installed** plugin |
-| 7 | integrity | version ↔ CHANGELOG, no duplicate sections, bd export committed, `vendor/` fresh |
+| 7 | integrity | version ↔ CHANGELOG, no duplicate sections, br sync --flush-only committed, `vendor/` fresh |
 
 Layer 4 is skipped while layer 1 is red: a dirty tree is not one definite tree to compare against.
 A skipped layer prints `[SKIP]` and is counted apart from the green ones — an unchecked layer never
@@ -52,7 +52,7 @@ fork; a stale vendored Taskflow is a red release, not a warning.
 2. **Version and changelog.** Bump `package.json`, add `## X.Y.Z` to `CHANGELOG.md`. Do not leave two
    `### Fixed` sections under one version (the gate catches it).
 
-3. **Commit bd state.** `bd dolt push` or commit `.beads/issues.jsonl`; layer 7 checks it.
+3. **Commit tracker state.** Run `br sync --flush-only`, then `git add .beads/` and commit; layer 7 checks it.
 
 4. **Gate green from a clean tree.**
 

@@ -1,11 +1,11 @@
 ---
 name: agile-solve
 description: >-
-  Run a campaign of bd code leaves on Taskflow via agile_run action=start.
+  Run a campaign of br code leaves on Taskflow via agile_run action=start.
   Use for multi-task campaigns in one repository, not a single ceremony.
 when_to_use: >-
-  Several bd code leaves with a shared test gate, isolated worktrees,
-  independent reviews, automatic merges and bd close.
+  Several br code leaves with a shared test gate, isolated worktrees,
+  independent reviews, automatic merges and br close.
 when_not_to_use: >-
   A single gate-driven ceremony (ledger-solve), a single point fix, or a
   campaign requiring dynamic slot planning or per-task engine choice.
@@ -41,13 +41,13 @@ when_not_to_use: >-
    чекаута или путей вне worktree.
 4. **Во время кампании:** не вызывай `agile_taskflow action="wait"`; polling
    через `agile_status`, ответы на `contact_supervisor` — из запускающей
-   сессии. `bd create/update` в planner'е автоматически добавляет
+   сессии. `br create/update` в planner'е автоматически добавляет
    `.beads/issues.jsonl` в индекс — сразу
    `git restore --staged --worktree -- .beads/issues.jsonl`. Если planner
    повторяет один tool call 3+ раза подряд или сжигает миллионы токенов без
    прогресса — это model loop, а не работа: останови и чини prompt/модель.
 5. **После:** честность выводов — `merged` листа не равно закрытому эпику;
-   закрой эпик в bd и зафиксируй bd-экспорт по правилам репозитория.
+   закрой эпик в br и зафиксируй br-экспорт по правилам репозитория.
    `release.ps1 -Sync` — только при работе над самим pi-agile: это синхронизация
    live install и живого skill, а не универсальный шаг кампании.
 
@@ -59,7 +59,7 @@ when_not_to_use: >-
 
 1. Для листа вызови planner-агента (свежий, `workModels[leafIndex % len]`,
    по умолчанию `openai-codex/gpt-6-luna`; инструменты read/grep/find/ls/bash,
-   **без bd/commit/push**). Он читает bd-тело листа и repo, пишет `plan.json`
+   **без br/commit/push**). Он читает br-тело листа и repo, пишет `plan.json`
    с полями `analysis`, `criteria[{criterion,check}]`, `filesHint`, `tests`,
    `risks`, `amendment{filesHint,acceptance}`. Планирование **имеет право**
    расширить `Files:` и уточнить acceptance, но каждое новое поле должно быть
@@ -76,13 +76,13 @@ when_not_to_use: >-
    машина не может: измеримость критериев, полноту call sites, реальность
    targeted tests. Цикл 1 — полный; циклы 2–3 — только прошлые блокеры.
    Новый блокер принимается только с `file:line`. После 3 циклов без сходимости
-   лист **не идёт в работу**: `needsAttention`, заводится bd-правка, перезапуск.
+   лист **не идёт в работу**: `needsAttention`, заводится br-правка, перезапуск.
 4. Одобренный план примени: `node .../plan-apply.mjs <repo> <leafId> <plan.json>`,
    где `<plan.json>` — файл из шага 2 с его `sha256`, а не черновик planner'а.
-   Скрипт меняет только поля Files-/Файлы- и acceptance через общий bd-boundary,
-   сохраняя остальное тело и EOL; при `no-op` bd не трогается, при расхождении
+   Скрипт меняет только поля Files-/Файлы- и acceptance через общий br-boundary,
+   сохраняя остальное тело и EOL; при `no-op` br не трогается, при расхождении
    `sha256` или невалидном итоговом теле отказывается. Затем
-   `bd export -o .beads/issues.jsonl`, точечный commit и
+   `br sync --flush-only`, точечный commit и
    только после этого `agile_run`.
 5. Замер первой волны: для каждого листа запиши `$ planner`, `$ review`, число
    циклов плана и число дефектов, пойманных до работы, во временный файл вне репо
@@ -98,7 +98,7 @@ when_not_to_use: >-
    `dir/{a,b}.ts` или markdown-список — без пояснений в скобках и прочего
    прозового текста внутри токенов; пояснения пиши в тело `description`.
    Ошибочный токен отклоняет `agile_run` со своей ошибкой — она остаётся
-   авторитетной диагностикой (прецедент ReLampa-nwif: пояснение в скобках
+   авторитетной диагностикой (прецедент relampa-nwif: пояснение в скобках
    стоило итерации оркестратору).
 2. Из **текущей live-сессии Pi** с загруженным `pi-agile` запусти (не из внешнего `pi -p` / CLI):
 
@@ -129,11 +129,11 @@ when_not_to_use: >-
    несколько раз подряд, — признак зацикливания, а не ожидания владельца;
    проверь `liveText`/usage до того, как считать фазу живой.
 4. Проверь `.pi/taskflows/results/campaign-<name>.json`: нужен `status: "merged"`,
-   у каждого листа `merged: true`, `bdClosed: true`, пустой `blockers` и нет
+   у каждого листа `merged: true`, `brClosed: true`, пустой `blockers` и нет
    `needsAttention`. `completed` в `.pi/taskflows/runs/<name>/` показывает
    состояние Taskflow, но не подтверждает успех кампании. Подробности каждого
    листа — `.pi/taskflows/results/<taskId>.json`.
-5. Когда все листы эпика закрыты, закрой сам эпик в bd и зафиксируй bd-экспорт
+5. Когда все листы эпика закрыты, закрой сам эпик в br и зафиксируй br-экспорт
    по правилам репозитория. Если это репозиторий pi-agile, дополнительно
    `release.ps1 -Sync` и убедись, что layer 4 зелёный (живой skill и live
    install совпадают с исходником).

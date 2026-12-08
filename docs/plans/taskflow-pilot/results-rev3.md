@@ -434,8 +434,8 @@ ok 71 - budget classification beats transport look-alikes
   duration_ms: 1.0046
   type: 'test'
   ...
-# Subtest: no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with bd close and no git commit
-ok 72 - no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with bd close and no git commit
+# Subtest: no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with br close and no git commit
+ok 72 - no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with br close and no git commit
   ---
   duration_ms: 1.8703
   type: 'test'
@@ -464,14 +464,14 @@ ok 76 - no-code marker past the first 300 chars of the description does not sele
   duration_ms: 0.8516
   type: 'test'
   ...
-# Subtest: toy-falcon bd-epic: snapshot tasks, deps respected, curator/discovery skipped
-ok 77 - toy-falcon bd-epic: snapshot tasks, deps respected, curator/discovery skipped
+# Subtest: toy-falcon br-epic: snapshot tasks, deps respected, curator/discovery skipped
+ok 77 - toy-falcon br-epic: snapshot tasks, deps respected, curator/discovery skipped
   ---
   duration_ms: 2.615
   type: 'test'
   ...
-# Subtest: toy-falcon sprint-1 start: args.bdTasks snapshot -> first child is work (NO initial boundary); empty snapshot -> boundary starts
-ok 78 - toy-falcon sprint-1 start: args.bdTasks snapshot -> first child is work (NO initial boundary); empty snapshot -> boundary starts
+# Subtest: toy-falcon sprint-1 start: args.brTasks snapshot -> first child is work (NO initial boundary); empty snapshot -> boundary starts
+ok 78 - toy-falcon sprint-1 start: args.brTasks snapshot -> first child is work (NO initial boundary); empty snapshot -> boundary starts
   ---
   duration_ms: 3.6315
   type: 'test'
@@ -482,8 +482,8 @@ ok 79 - toy-falcon doneWhen: closed epic costs zero children
   duration_ms: 2.3348
   type: 'test'
   ...
-# Subtest: toy-falcon growth: bd-cursor refresh picks up a new leaf mid-campaign
-ok 80 - toy-falcon growth: bd-cursor refresh picks up a new leaf mid-campaign
+# Subtest: toy-falcon growth: br-cursor refresh picks up a new leaf mid-campaign
+ok 80 - toy-falcon growth: br-cursor refresh picks up a new leaf mid-campaign
   ---
   duration_ms: 1.2607
   type: 'test'
@@ -518,8 +518,8 @@ ok 85 - toy-falcon empty sprint: sprint 1 all failed -> NO sprint-2 boundary (no
   duration_ms: 1.5391
   type: 'test'
   ...
-# Subtest: toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the bd-cursor refresh
-ok 86 - toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the bd-cursor refresh
+# Subtest: toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the br-cursor refresh
+ok 86 - toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the br-cursor refresh
   ---
   duration_ms: 1.2288
   type: 'test'
@@ -596,8 +596,8 @@ ok 98 - no stale PLANNED markers: agile-loop.js and SKILL.md describe only imple
   duration_ms: 2.4489
   type: 'test'
   ...
-# Subtest: no `|| true` on ANY git command in ANY generated brief; bd-close git failures are explicit
-ok 99 - no `|| true` on ANY git command in ANY generated brief; bd-close git failures are explicit
+# Subtest: no `|| true` on ANY git command in ANY generated brief; br-close git failures are explicit
+ok 99 - no `|| true` on ANY git command in ANY generated brief; br-close git failures are explicit
   ---
   duration_ms: 1.9453
   type: 'test'
@@ -608,56 +608,56 @@ ok 100 - stale PLANNED markers are gone from agile-loop.js and SKILL.md (doc mat
   duration_ms: 1.6461
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close: the MERGER closes the merged leaf in bd (close steps in the merge spec, log records it); boundary carries NO bd-close; no post-loop re-close
-ok 101 - toy-falcon bd-close: the MERGER closes the merged leaf in bd (close steps in the merge spec, log records it); boundary carries NO bd-close; no post-loop re-close
+# Subtest: toy-falcon br-close: the MERGER closes the merged leaf in br (close steps in the merge spec, log records it); boundary carries NO br-close; no post-loop re-close
+ok 101 - toy-falcon br-close: the MERGER closes the merged leaf in br (close steps in the merge spec, log records it); boundary carries NO br-close; no post-loop re-close
   ---
   duration_ms: 3.0384
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close: exactly-once across a multi-merge campaign - each merger closes its own leaf, no close is ever repeated
-ok 102 - toy-falcon bd-close: exactly-once across a multi-merge campaign - each merger closes its own leaf, no close is ever repeated
+# Subtest: toy-falcon br-close: exactly-once across a multi-merge campaign - each merger closes its own leaf, no close is ever repeated
+ok 102 - toy-falcon br-close: exactly-once across a multi-merge campaign - each merger closes its own leaf, no close is ever repeated
   ---
   duration_ms: 1.3625
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close: failed leaf is never closed - NO boundary child (no refresh), no close section, the leaf is kept
-ok 103 - toy-falcon bd-close: failed leaf is never closed - NO boundary child (no refresh), no close section, the leaf is kept
+# Subtest: toy-falcon br-close: failed leaf is never closed - NO boundary child (no refresh), no close section, the leaf is kept
+ok 103 - toy-falcon br-close: failed leaf is never closed - NO boundary child (no refresh), no close section, the leaf is kept
   ---
   duration_ms: 1.0537
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close: merger bd-close failure does not sink the merge - verdict merged stands, failure logged, the post-loop child retries
-ok 104 - toy-falcon bd-close: merger bd-close failure does not sink the merge - verdict merged stands, failure logged, the post-loop child retries
+# Subtest: toy-falcon br-close: merger br-close failure does not sink the merge - verdict merged stands, failure logged, the post-loop child retries
+ok 104 - toy-falcon br-close: merger br-close failure does not sink the merge - verdict merged stands, failure logged, the post-loop child retries
   ---
   duration_ms: 1.1061
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close post-loop: the last sprint's merge is closed before return when the merger's bd-close failed and maxSprints ends the campaign
-ok 105 - toy-falcon bd-close post-loop: the last sprint's merge is closed before return when the merger's bd-close failed and maxSprints ends the campaign
+# Subtest: toy-falcon br-close post-loop: the last sprint's merge is closed before return when the merger's br-close failed and maxSprints ends the campaign
+ok 105 - toy-falcon br-close post-loop: the last sprint's merge is closed before return when the merger's br-close failed and maxSprints ends the campaign
   ---
   duration_ms: 0.8647
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close post-loop: a failed final close is logged, never thrown, and the merge verdict stands
-ok 106 - toy-falcon bd-close post-loop: a failed final close is logged, never thrown, and the merge verdict stands
+# Subtest: toy-falcon br-close post-loop: a failed final close is logged, never thrown, and the merge verdict stands
+ok 106 - toy-falcon br-close post-loop: a failed final close is logged, never thrown, and the merge verdict stands
   ---
   duration_ms: 1.3164
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close post-loop: epic-closed reached while the merger's bd-close failed (and the boundary errored) -> the post-loop child closes the merged leaf before return
-ok 107 - toy-falcon bd-close post-loop: epic-closed reached while the merger's bd-close failed (and the boundary errored) -> the post-loop child closes the merged leaf before return
+# Subtest: toy-falcon br-close post-loop: epic-closed reached while the merger's br-close failed (and the boundary errored) -> the post-loop child closes the merged leaf before return
+ok 107 - toy-falcon br-close post-loop: epic-closed reached while the merger's br-close failed (and the boundary errored) -> the post-loop child closes the merged leaf before return
   ---
   duration_ms: 1.139
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close post-loop: nothing pending after the merger closed everything -> NO post-loop child (epic-closed path unchanged)
-ok 108 - toy-falcon bd-close post-loop: nothing pending after the merger closed everything -> NO post-loop child (epic-closed path unchanged)
+# Subtest: toy-falcon br-close post-loop: nothing pending after the merger closed everything -> NO post-loop child (epic-closed path unchanged)
+ok 108 - toy-falcon br-close post-loop: nothing pending after the merger closed everything -> NO post-loop child (epic-closed path unchanged)
   ---
   duration_ms: 0.8825
   type: 'test'
   ...
-# Subtest: mergeApproval: bd-epic default is auto - merger commits on converged mechanical evidence, NO supervisor round
-ok 109 - mergeApproval: bd-epic default is auto - merger commits on converged mechanical evidence, NO supervisor round
+# Subtest: mergeApproval: br-epic default is auto - merger commits on converged mechanical evidence, NO supervisor round
+ok 109 - mergeApproval: br-epic default is auto - merger commits on converged mechanical evidence, NO supervisor round
   ---
   duration_ms: 0.7684
   type: 'test'
@@ -1058,8 +1058,8 @@ ok 175 - qa6: merger brief rebases onto main before the squash - conflicts resol
   duration_ms: 0.9155
   type: 'test'
   ...
-# Subtest: wide wave unawaited-launch contract: 2 bd-epic leaves, one sprint, no deps - all work->review->merge chains consumed, normal epic-closed stop
-ok 176 - wide wave unawaited-launch contract: 2 bd-epic leaves, one sprint, no deps - all work->review->merge chains consumed, normal epic-closed stop
+# Subtest: wide wave unawaited-launch contract: 2 br-epic leaves, one sprint, no deps - all work->review->merge chains consumed, normal epic-closed stop
+ok 176 - wide wave unawaited-launch contract: 2 br-epic leaves, one sprint, no deps - all work->review->merge chains consumed, normal epic-closed stop
   ---
   duration_ms: 22.9689
   type: 'test'
@@ -1118,8 +1118,8 @@ ok 185 - R1: an honest noStagedFiles=false report passes the repair schema and t
   duration_ms: 1.4689
   type: 'test'
   ...
-# Subtest: merge CLI exit-2 brief and already-closed bd leaf contract
-ok 186 - merge CLI exit-2 brief and already-closed bd leaf contract
+# Subtest: merge CLI exit-2 brief and already-closed br leaf contract
+ok 186 - merge CLI exit-2 brief and already-closed br leaf contract
   ---
   duration_ms: 1.9853
   type: 'test'
@@ -1142,8 +1142,8 @@ ok 189 - mergeBranch ignored .beads is closed without an export commit
   duration_ms: 0.3682
   type: 'test'
   ...
-# Subtest: mergeBranch bd spawn error is best-effort after committed merge
-ok 190 - mergeBranch bd spawn error is best-effort after committed merge
+# Subtest: mergeBranch br spawn error is best-effort after committed merge
+ok 190 - mergeBranch br spawn error is best-effort after committed merge
   ---
   duration_ms: 5121.1447
   type: 'test'
@@ -1256,8 +1256,8 @@ ok 208 - П4 collision without attempt: STOP contract stays (no duplicate create
   duration_ms: 1.5778
   type: 'test'
   ...
-# Subtest: agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, defaults)
-ok 209 - agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, defaults)
+# Subtest: agile_run: br-epic launch plan from a mocked br (open leaves, engine shape, defaults)
+ok 209 - agile_run: br-epic launch plan from a mocked br (open leaves, engine shape, defaults)
   ---
   duration_ms: 6.0224
   type: 'test'
@@ -1316,8 +1316,8 @@ ok 218 - agile_run: epic with no open leaves -> error (nothing to launch)
   duration_ms: 0.695
   type: 'test'
   ...
-# Subtest: agile_run: closed leaf whose dep is still open -> error (bd inconsistency)
-ok 219 - agile_run: closed leaf whose dep is still open -> error (bd inconsistency)
+# Subtest: agile_run: closed leaf whose dep is still open -> error (br inconsistency)
+ok 219 - agile_run: closed leaf whose dep is still open -> error (br inconsistency)
   ---
   duration_ms: 0.4089
   type: 'test'
@@ -1794,8 +1794,8 @@ ok 71 - budget classification beats transport look-alikes
   duration_ms: 1.022
   type: 'test'
   ...
-# Subtest: no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with bd close and no git commit
-ok 72 - no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with bd close and no git commit
+# Subtest: no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with br close and no git commit
+ok 72 - no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with br close and no git commit
   ---
   duration_ms: 2.108
   type: 'test'
@@ -1824,14 +1824,14 @@ ok 76 - no-code marker past the first 300 chars of the description does not sele
   duration_ms: 1.0999
   type: 'test'
   ...
-# Subtest: toy-falcon bd-epic: snapshot tasks, deps respected, curator/discovery skipped
-ok 77 - toy-falcon bd-epic: snapshot tasks, deps respected, curator/discovery skipped
+# Subtest: toy-falcon br-epic: snapshot tasks, deps respected, curator/discovery skipped
+ok 77 - toy-falcon br-epic: snapshot tasks, deps respected, curator/discovery skipped
   ---
   duration_ms: 1.9833
   type: 'test'
   ...
-# Subtest: toy-falcon sprint-1 start: args.bdTasks snapshot -> first child is work (NO initial boundary); empty snapshot -> boundary starts
-ok 78 - toy-falcon sprint-1 start: args.bdTasks snapshot -> first child is work (NO initial boundary); empty snapshot -> boundary starts
+# Subtest: toy-falcon sprint-1 start: args.brTasks snapshot -> first child is work (NO initial boundary); empty snapshot -> boundary starts
+ok 78 - toy-falcon sprint-1 start: args.brTasks snapshot -> first child is work (NO initial boundary); empty snapshot -> boundary starts
   ---
   duration_ms: 2.0321
   type: 'test'
@@ -1842,8 +1842,8 @@ ok 79 - toy-falcon doneWhen: closed epic costs zero children
   duration_ms: 0.7504
   type: 'test'
   ...
-# Subtest: toy-falcon growth: bd-cursor refresh picks up a new leaf mid-campaign
-ok 80 - toy-falcon growth: bd-cursor refresh picks up a new leaf mid-campaign
+# Subtest: toy-falcon growth: br-cursor refresh picks up a new leaf mid-campaign
+ok 80 - toy-falcon growth: br-cursor refresh picks up a new leaf mid-campaign
   ---
   duration_ms: 1.2294
   type: 'test'
@@ -1878,8 +1878,8 @@ ok 85 - toy-falcon empty sprint: sprint 1 all failed -> NO sprint-2 boundary (no
   duration_ms: 0.9732
   type: 'test'
   ...
-# Subtest: toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the bd-cursor refresh
-ok 86 - toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the bd-cursor refresh
+# Subtest: toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the br-cursor refresh
+ok 86 - toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the br-cursor refresh
   ---
   duration_ms: 1.1692
   type: 'test'
@@ -1956,8 +1956,8 @@ ok 98 - no stale PLANNED markers: agile-loop.js and SKILL.md describe only imple
   duration_ms: 2.9505
   type: 'test'
   ...
-# Subtest: no `|| true` on ANY git command in ANY generated brief; bd-close git failures are explicit
-ok 99 - no `|| true` on ANY git command in ANY generated brief; bd-close git failures are explicit
+# Subtest: no `|| true` on ANY git command in ANY generated brief; br-close git failures are explicit
+ok 99 - no `|| true` on ANY git command in ANY generated brief; br-close git failures are explicit
   ---
   duration_ms: 2.0191
   type: 'test'
@@ -1968,68 +1968,68 @@ ok 100 - stale PLANNED markers are gone from agile-loop.js and SKILL.md (doc mat
   duration_ms: 1.79
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close: the MERGER closes the merged leaf in bd (close steps in the merge spec, log records it); boundary carries NO bd-close; no post-loop re-close
-ok 101 - toy-falcon bd-close: the MERGER closes the merged leaf in bd (close steps in the merge spec, log records it); boundary carries NO bd-close; no post-loop re-close
+# Subtest: toy-falcon br-close: the MERGER closes the merged leaf in br (close steps in the merge spec, log records it); boundary carries NO br-close; no post-loop re-close
+ok 101 - toy-falcon br-close: the MERGER closes the merged leaf in br (close steps in the merge spec, log records it); boundary carries NO br-close; no post-loop re-close
   ---
   duration_ms: 1.5212
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close: exactly-once across a multi-merge campaign - each merger closes its own leaf, no close is ever repeated
-ok 102 - toy-falcon bd-close: exactly-once across a multi-merge campaign - each merger closes its own leaf, no close is ever repeated
+# Subtest: toy-falcon br-close: exactly-once across a multi-merge campaign - each merger closes its own leaf, no close is ever repeated
+ok 102 - toy-falcon br-close: exactly-once across a multi-merge campaign - each merger closes its own leaf, no close is ever repeated
   ---
   duration_ms: 2.7947
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close: failed leaf is never closed - NO boundary child (no refresh), no close section, the leaf is kept
-ok 103 - toy-falcon bd-close: failed leaf is never closed - NO boundary child (no refresh), no close section, the leaf is kept
+# Subtest: toy-falcon br-close: failed leaf is never closed - NO boundary child (no refresh), no close section, the leaf is kept
+ok 103 - toy-falcon br-close: failed leaf is never closed - NO boundary child (no refresh), no close section, the leaf is kept
   ---
   duration_ms: 0.7887
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close: merger bd-close failure does not sink the merge - verdict merged stands, failure logged, the post-loop child retries
-ok 104 - toy-falcon bd-close: merger bd-close failure does not sink the merge - verdict merged stands, failure logged, the post-loop child retries
+# Subtest: toy-falcon br-close: merger br-close failure does not sink the merge - verdict merged stands, failure logged, the post-loop child retries
+ok 104 - toy-falcon br-close: merger br-close failure does not sink the merge - verdict merged stands, failure logged, the post-loop child retries
   ---
   duration_ms: 1.3756
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close post-loop: the last sprint's merge is closed before return when the merger's bd-close failed and maxSprints ends the campaign
-ok 105 - toy-falcon bd-close post-loop: the last sprint's merge is closed before return when the merger's bd-close failed and maxSprints ends the campaign
+# Subtest: toy-falcon br-close post-loop: the last sprint's merge is closed before return when the merger's br-close failed and maxSprints ends the campaign
+ok 105 - toy-falcon br-close post-loop: the last sprint's merge is closed before return when the merger's br-close failed and maxSprints ends the campaign
   ---
   duration_ms: 0.9461
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close post-loop: a failed final close is logged, never thrown, and the merge verdict stands
-ok 106 - toy-falcon bd-close post-loop: a failed final close is logged, never thrown, and the merge verdict stands
+# Subtest: toy-falcon br-close post-loop: a failed final close is logged, never thrown, and the merge verdict stands
+ok 106 - toy-falcon br-close post-loop: a failed final close is logged, never thrown, and the merge verdict stands
   ---
   duration_ms: 0.9689
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close post-loop: epic-closed reached while the merger's bd-close failed (and the boundary errored) -> the post-loop child closes the merged leaf before return
-ok 107 - toy-falcon bd-close post-loop: epic-closed reached while the merger's bd-close failed (and the boundary errored) -> the post-loop child closes the merged leaf before return
+# Subtest: toy-falcon br-close post-loop: epic-closed reached while the merger's br-close failed (and the boundary errored) -> the post-loop child closes the merged leaf before return
+ok 107 - toy-falcon br-close post-loop: epic-closed reached while the merger's br-close failed (and the boundary errored) -> the post-loop child closes the merged leaf before return
   ---
   duration_ms: 1.0587
   type: 'test'
   ...
-# Subtest: toy-falcon bd-close post-loop: nothing pending after the merger closed everything -> NO post-loop child (epic-closed path unchanged)
-ok 108 - toy-falcon bd-close post-loop: nothing pending after the merger closed everything -> NO post-loop child (epic-closed path unchanged)
+# Subtest: toy-falcon br-close post-loop: nothing pending after the merger closed everything -> NO post-loop child (epic-closed path unchanged)
+ok 108 - toy-falcon br-close post-loop: nothing pending after the merger closed everything -> NO post-loop child (epic-closed path unchanged)
   ---
   duration_ms: 1.0554
   type: 'test'
   ...
-# Subtest: bd reconcile: a child-reported closed FAILED leaf is reopened post-loop, incident in return
-ok 109 - bd reconcile: a child-reported closed FAILED leaf is reopened post-loop, incident in return
+# Subtest: br reconcile: a child-reported closed FAILED leaf is reopened post-loop, incident in return
+ok 109 - br reconcile: a child-reported closed FAILED leaf is reopened post-loop, incident in return
   ---
   duration_ms: 1.1131
   type: 'test'
   ...
-# Subtest: bd write ban: work / rework / report-repair / repair briefs forbid worker bd close
-ok 110 - bd write ban: work / rework / report-repair / repair briefs forbid worker bd close
+# Subtest: br write ban: work / rework / report-repair / repair briefs forbid worker br close
+ok 110 - br write ban: work / rework / report-repair / repair briefs forbid worker br close
   ---
   duration_ms: 3.9117
   type: 'test'
   ...
-# Subtest: mergeApproval: bd-epic default is auto - merger commits on converged mechanical evidence, NO supervisor round
-ok 111 - mergeApproval: bd-epic default is auto - merger commits on converged mechanical evidence, NO supervisor round
+# Subtest: mergeApproval: br-epic default is auto - merger commits on converged mechanical evidence, NO supervisor round
+ok 111 - mergeApproval: br-epic default is auto - merger commits on converged mechanical evidence, NO supervisor round
   ---
   duration_ms: 1.313
   type: 'test'
@@ -2430,8 +2430,8 @@ ok 177 - qa6: merger brief rebases onto main before the squash - conflicts resol
   duration_ms: 0.9324
   type: 'test'
   ...
-# Subtest: wide wave unawaited-launch contract: 2 bd-epic leaves, one sprint, no deps - all work->review->merge chains consumed, normal epic-closed stop
-ok 178 - wide wave unawaited-launch contract: 2 bd-epic leaves, one sprint, no deps - all work->review->merge chains consumed, normal epic-closed stop
+# Subtest: wide wave unawaited-launch contract: 2 br-epic leaves, one sprint, no deps - all work->review->merge chains consumed, normal epic-closed stop
+ok 178 - wide wave unawaited-launch contract: 2 br-epic leaves, one sprint, no deps - all work->review->merge chains consumed, normal epic-closed stop
   ---
   duration_ms: 25.1439
   type: 'test'
@@ -2490,8 +2490,8 @@ ok 187 - R1: an honest noStagedFiles=false report passes the repair schema and t
   duration_ms: 1.6389
   type: 'test'
   ...
-# Subtest: merge CLI exit-2 brief and already-closed bd leaf contract
-ok 188 - merge CLI exit-2 brief and already-closed bd leaf contract
+# Subtest: merge CLI exit-2 brief and already-closed br leaf contract
+ok 188 - merge CLI exit-2 brief and already-closed br leaf contract
   ---
   duration_ms: 2.7519
   type: 'test'
@@ -2514,8 +2514,8 @@ ok 191 - mergeBranch ignored .beads is closed without an export commit
   duration_ms: 0.3524
   type: 'test'
   ...
-# Subtest: mergeBranch bd spawn error is best-effort after committed merge
-ok 192 - mergeBranch bd spawn error is best-effort after committed merge
+# Subtest: mergeBranch br spawn error is best-effort after committed merge
+ok 192 - mergeBranch br spawn error is best-effort after committed merge
   ---
   duration_ms: 3674.898
   type: 'test'
@@ -2628,8 +2628,8 @@ ok 210 - П4 collision without attempt: STOP contract stays (no duplicate create
   duration_ms: 1.4073
   type: 'test'
   ...
-# Subtest: agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, defaults)
-ok 211 - agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, defaults)
+# Subtest: agile_run: br-epic launch plan from a mocked br (open leaves, engine shape, defaults)
+ok 211 - agile_run: br-epic launch plan from a mocked br (open leaves, engine shape, defaults)
   ---
   duration_ms: 7.3734
   type: 'test'
@@ -2688,8 +2688,8 @@ ok 220 - agile_run: epic with no open leaves -> error (nothing to launch)
   duration_ms: 0.986
   type: 'test'
   ...
-# Subtest: agile_run: closed leaf whose dep is still open -> error (bd inconsistency)
-ok 221 - agile_run: closed leaf whose dep is still open -> error (bd inconsistency)
+# Subtest: agile_run: closed leaf whose dep is still open -> error (br inconsistency)
+ok 221 - agile_run: closed leaf whose dep is still open -> error (br inconsistency)
   ---
   duration_ms: 0.5044
   type: 'test'
@@ -2741,15 +2741,15 @@ correctness review:
 {"verdict":"pass","blockers":[],"evidence":["docs/plans/taskflow-pilot/PLAN.md:58","workflows/agile-loop.js:960-963","workflows/agile-loop.js:815-818","workflows/agile-loop.js:2426-2435","workflows/agile-loop.js:2444-2451","workflows/agile-loop.js:2463-2477","workflows/agile-loop.js:2568-2572","tests/agile-loop.test.mjs:2380-2402","tests/agile-loop.test.mjs:2405-2443"],"tests":"verified-by-script-phase"}
 
 guardrails review:
-{"verdict":"pass","blockers":[],"evidence":["workflows/agile-loop.js:963 — shared BD_WRITE_BAN explicitly prohibits close/create/update and is inserted into work (1394), rework (1887), repair (1462), and report-repair (1325) briefs.","workflows/agile-loop.js:2436-2477 — post-loop reconciliation identifies suspect leaves, issues `bd reopen`, records incidents, logs outcome, and persists them.","tests/agile-loop.test.mjs:2379-2403 — test covers reopening a falsely closed failed leaf and incident reporting; lines 2405-2442 cover the four brief bans.","tests/agile-loop.test.mjs:2405-2442 — brief assertions verify the prohibited operations and authorized writers. No bd executable call was added could not be independently verified: shell access was unavailable."],"tests":"verified-by-script-phase"}
+{"verdict":"pass","blockers":[],"evidence":["workflows/agile-loop.js:963 — shared BD_WRITE_BAN explicitly prohibits close/create/update and is inserted into work (1394), rework (1887), repair (1462), and report-repair (1325) briefs.","workflows/agile-loop.js:2436-2477 — post-loop reconciliation identifies suspect leaves, issues `br reopen`, records incidents, logs outcome, and persists them.","tests/agile-loop.test.mjs:2379-2403 — test covers reopening a falsely closed failed leaf and incident reporting; lines 2405-2442 cover the four brief bans.","tests/agile-loop.test.mjs:2405-2442 — brief assertions verify the prohibited operations and authorized writers. No br executable call was added could not be independently verified: shell access was unavailable."],"tests":"verified-by-script-phase"}
 
-Gate outcomes, final git state, token/time figures: appended by driver after the run. No bd command was executed by the pilot.
+Gate outcomes, final git state, token/time figures: appended by driver after the run. No br command was executed by the pilot.
 
 ---
 
 ## Итог ведущего (после прогона)
 
-**Результат:** успешный прогон `agile-leaf-pilot-mwxkqdnf-7e47f5`, status `completed`. Оба ревьюера дали `pass`, три score-гейта прошли автоматически без LLM, script-фазы сделали коммит `d036579` и fast-forward мерж в клоне, финальная проверка чистая. bd не вызывался ни одной фазой. Рабочий репозиторий не получил коммитов пилота.
+**Результат:** успешный прогон `agile-leaf-pilot-mwxkqdnf-7e47f5`, status `completed`. Оба ревьюера дали `pass`, три score-гейта прошли автоматически без LLM, script-фазы сделали коммит `d036579` и fast-forward мерж в клоне, финальная проверка чистая. br не вызывался ни одной фазой. Рабочий репозиторий не получил коммитов пилота.
 
 ### Что пошло не так до успеха (честно)
 
@@ -2773,7 +2773,7 @@ Gate outcomes, final git state, token/time figures: appended by driver after the
 ### Ограничения
 
 - Два ревьюера работали на одной модели `openai-codex/gpt-6-luna` (другие доступные модели в сессии недоступны); независимость обеспечивалась свежими сеансами, но не разными моделями.
-- Guardrails-ревьюер не смог независимо проверить отсутствие bd-вызова через shell (у него нет bash); проверка сделана статически по `tools` и `run`-командам.
+- Guardrails-ревьюер не смог независимо проверить отсутствие br-вызова через shell (у него нет bash); проверка сделана статически по `tools` и `run`-командам.
 - При падении `base` заготовка отчёта не создаётся; при падении `verify` создаётся `report-stub`, детальный отчёт дописан ведущим вручную.
 - Локальный shim `C:/Users/user/bin/true.cmd`, созданный для cmd-фикстур, удалён ведущим после прогона.
 

@@ -1,13 +1,13 @@
 # tf-leaf-mvp — one-task Taskflow MVP
 
-Leaf DAG ведёт **одну bd-задачу** от `bd show` до `bd close`. Кампания
+Leaf DAG ведёт **одну br-задачу** от `br show` до `br close`. Кампания
 встраивает один такой DAG на лист, не запуская `agile-loop.js`.
 
 ## Решения владельца (2026-11-27)
 
 1. **Merge target** — в `base` (текущая branch тестового репо), а не в фиксированный `main`.
-2. **bd export** — отдельный финальный script phase после успешного merge.
-3. **Worker tools** — давать `bash`, но worker не должен вызывать `bd`, коммитить или пушить. Нарушение ловится gates.
+2. **br sync --flush-only** — отдельный финальный script phase после успешного merge.
+3. **Worker tools** — давать `bash`, но worker не должен вызывать `br`, коммитить или пушить. Нарушение ловится gates.
 4. **Models** — активный запуск по умолчанию использует `openai-codex/gpt-6-luna` для worker и `zcode/glm-5.3-flash` для reviewer; сборщик задаёт их в inline def по `workModels` и `reviewModels`.
 
 ## Как запускается leaf
@@ -28,7 +28,7 @@ acceptance и fix summary. Динамические slot-фазы не эксп�
 
 | Arg | Required | Default | Meaning |
 |---|---|---|---|
-| `taskId` | yes | — | bd id, например `pi-agile-8en` |
+| `taskId` | yes | — | br id, например `pi-agile-8en` |
 | `repo` | yes | — | абсолютный путь к рабочему репозиторию |
 | `worktreeCwd` | yes | — | абсолютный путь к isolated worktree |
 | `branch` | yes | — | branch имени `tf-leaf-mvp/<id>` |
@@ -38,7 +38,7 @@ acceptance и fix summary. Динамические slot-фазы не эксп�
 | `testCommand` | no | `npm test` | команда гейта |
 | `sessionId` | no | `tf-leaf-mvp-<taskId>-worker` | Pi session id worker'а |
 | `forceEscalation` | no | `false` | `true` заставляет worker спросить супервизора до работы |
-| `bdBin` | no | `bd` | путь к `bd`; нужен для тестовых shim |
+| `brBin` | no | `br` | путь к `br`; нужен для тестовых shim |
 
 Аргументы в таблице относятся к внутреннему leaf def, а не к `agile_run`.
 Абсолютные `cwd` и путь до `phase-runner.mjs` подставляет inline builder при
@@ -46,13 +46,13 @@ acceptance и fix summary. Динамические slot-фазы не эксп�
 
 ## Запреты
 
-Worker и reviewer не вызывают `bd`, не коммитят, не пушат, не меняют `.beads/`.
+Worker и reviewer не вызывают `br`, не коммитят, не пушат, не меняют `.beads/`.
 
-`bd` вызывают только script-фазы:
+`br` вызывают только script-фазы:
 
-- `task-packet` — читает `bd show`;
-- `bd-owner` — закрывает задачу после merge;
-- `bd-export` — делает export и отдельный commit.
+- `task-packet` — читает `br show`;
+- `br-owner` — закрывает задачу после merge;
+- `br-export` — делает export и отдельный commit.
 
 ## Артефакты внутри `worktreeCwd`
 
@@ -91,7 +91,7 @@ preflight → task-packet → work → gates → diff
     → final-cycles (repeat ≤ N):
         incremental-diff → review-correctness/review-guardrails
         → cycle-aggregate → final-fix → recheck → snapshot → cycle-result
-      → merge-gate → merge → bd-owner → bd-export → report → cleanup
+      → merge-gate → merge → br-owner → br-export → report → cleanup
 ```
 
 На чистом ревью `review-gate` ведёт к merge-gate без исправлений. Ветка с
@@ -109,7 +109,7 @@ blockers проходит через fix, recheck и вложенные фина
 
 ### `task-packet.mjs`
 
-- `bd show <taskId> --json`;
+- `br show <taskId> --json`;
 - пишет `.taskflow-mvp/task.json`;
 - копирует acceptance в `.taskflow-mvp/acceptance.txt`;
 - output: `TASK PACKET OK`.
@@ -169,18 +169,18 @@ Output: `MERGE GATE OK` / `MERGE GATE FAIL: ...`.
 
 `reset --hard` и авто-revert чужих файлов запрещены.
 
-### `bd-owner.mjs`
+### `br-owner.mjs`
 
 - только при `MERGE OK`;
-- `bd close <taskId> --comment "taskflow MVP: <commit>"`;
-- output: `BD CLOSE OK`.
+- `br close <taskId> --comment "taskflow MVP: <commit>"`;
+- output: `BR CLOSE OK`.
 
-### `bd-export.mjs`
+### `br-export.mjs`
 
-- `bd export`;
+- `br sync --flush-only`;
 - коммитит только `.beads/issues.jsonl`;
 - если base dirty до export → failing with explicit reason;
-- output: `BD EXPORT OK <sha>`.
+- output: `BR SYNC OK <sha>`.
 
 ### `report.mjs`
 
@@ -192,7 +192,7 @@ Output: `MERGE GATE OK` / `MERGE GATE FAIL: ...`.
   "status": "merged|blocked|failed",
   "commit": "abc1234",
   "merged": true,
-  "bdClosed": true,
+  "brClosed": true,
   "blockers": [],
   "needsAttention": null,
   "freshTokens": 0,
@@ -206,11 +206,11 @@ Output: `MERGE GATE OK` / `MERGE GATE FAIL: ...`.
 
 - [ ] `npm test` проверяет inline leaf DAG и запуск кампании через реальный Taskflow host
 - [ ] preflight создаёт worktree
-- [ ] worker не вызывает bd и не коммитит
+- [ ] worker не вызывает br и не коммитит
 - [ ] gates ловит выход за `filesHint`
 - [ ] reviewer'ы независимые, свежие, кешируются по `diff+criteria`
 - [ ] escalation через `contact_supervisor` проверен хотя бы один раз
 - [ ] merge только после ok review + зелёного test gate
-- [ ] `bd close` только после merge
-- [ ] `bd export` отдельным commit
+- [ ] `br close` только после merge
+- [ ] `br sync --flush-only` отдельным commit
 - [ ] `report` печатает валидный JSON

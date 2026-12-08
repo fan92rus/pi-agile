@@ -6,14 +6,14 @@
 - Detached run failures now propagate phase id, error/stopReason and diagnostic output to the launching session.
 - Synchronous Taskflow campaign execution was retired after a post-reload smoke failure showed that supervisor escalation is unavailable; campaigns must use detached execution with `detach: true`.
 - Dynamic campaign worktrees are scoped by campaign name; preflight rejects stale worktrees from another repository or branch with a recovery hint.
-- Epic planner now commits the bd export before dynamic leaf preflight; created children no longer leave the base repo dirty and fail with `Base repo must be clean`.
+- Epic planner now commits the br sync --flush-only before dynamic leaf preflight; created children no longer leave the base repo dirty and fail with `Base repo must be clean`.
 - Epic planner prompt forbids creating repo-root scratch files such as `-`, which previously broke the clean-base gate.
 - Epic planner output contract no longer constrains optional `learned`/`leadQuestion` fields to strings.
 
 ## 0.2.9
 
 ### Added
-- Optional `--planEpic true` campaign mode: a deterministic epic context reader and trusted `epic-plan` agent decompose an epic into eligible bd leaves before dynamic slots run.
+- Optional `--planEpic true` campaign mode: a deterministic epic context reader and trusted `epic-plan` agent decompose an epic into eligible br leaves before dynamic slots run.
 - Deterministic `epic-plan-apply` gate validates created ids, labels them `tf-queued` and appends them to the campaign queue without duplicates.
 
 ## 0.2.8
@@ -24,7 +24,7 @@
 ## 0.2.7
 
 ### Changed
-- Give the leaf planner trusted Bash/bd access to create and link follow-up tasks directly; remove plan-apply.
+- Give the leaf planner trusted Bash/br access to create and link follow-up tasks directly; remove plan-apply.
 - Reuse the planner session across rounds and feed achieved-work context through round digests.
 
 ## [0.2.6] - 2026-11-29
@@ -55,13 +55,13 @@
 ## [0.2.2] - 2026-11-29
 
 ### Fixed
-- Dynamic campaign queue now records unusable ids as skipped, fails closed on non-empty pending/active/skipped, finalizes merged active tasks, and checks every bd label/update command.
+- Dynamic campaign queue now records unusable ids as skipped, fails closed on non-empty pending/active/skipped, finalizes merged active tasks, and checks every br label/update command.
 
 ## [0.2.1] - 2026-11-29
 
 ### Added
-- Leaf flows now include a read-only planning phase after gates and before review; it can create follow-up bd tasks only through a validating script, with `needsLeadDecision` parked for the leading agent.
-- Campaign generator supports `--mode dynamic`: a static slot chain re-reads the bd queue each slot, so tasks created during a run can be executed without mutating the Taskflow DAG.
+- Leaf flows now include a read-only planning phase after gates and before review; it can create follow-up br tasks only through a validating script, with `needsLeadDecision` parked for the leading agent.
+- Campaign generator supports `--mode dynamic`: a static slot chain re-reads the br queue each slot, so tasks created during a run can be executed without mutating the Taskflow DAG.
 
 ## [0.2.0] - 2026-11-29
 
@@ -82,7 +82,7 @@
 - Removed `docs/PRD.md` and `docs/TZ.md` (still available in git history).
 
 ### Added
-- `agile_run`: read-only launch station for a bd epic campaign (checks the epic in bd, snapshots open leaves, returns the engine path, args and a copyable `subagent` call; starts nothing).
+- `agile_run`: read-only launch station for a br epic campaign (checks the epic in br, snapshots open leaves, returns the engine path, args and a copyable `subagent` call; starts nothing).
 - `agile_status`: read-only progress of a launched campaign (state, result, checkpoint, last settled children).
 - `workflows/agile-loop.js`: the campaign engine, now in this repository.
 
@@ -101,7 +101,7 @@
 - Setup skill wizard (/agile setup)
 - Commands: /agile run, status, stop, config, observer
 - System prompt injection (goal + constraints + knowledge)
-- bd CLI integration layer
+- br CLI integration layer
 - Stop-check message builder (agent decides, not automated)
 - Technical specification (docs/TZ.md) and PRD (docs/PRD.md)
 

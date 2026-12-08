@@ -3,12 +3,12 @@
 **Назначение документа:** бриф для агента, который будет чинить движок
 (`workflows/agile-loop.js` + `extensions/pi-agile/*` этого репозитория).
 Каждая проблема: факты → механика → воздействие → направление фикса → критерий
-приёмки. Факты собраны оркестраторской сессией pi-goal-x; id прогонов и bd-тикетов
+приёмки. Факты собраны оркестраторской сессией pi-goal-x; id прогонов и br-тикетов
 можно проверить в `.beads` pi-goal-x и в артефактах `.agile-js/`.
 
 **Кампании-источники:**
 
-| Кампания | Эпик bd | Результат | Репо |
+| Кампания | Эпик br | Результат | Репо |
 |---|---|---|---|
 | `d692acd3-9185-4306-b2a1-9516621435fb` | gx-wb4 (лист .1 root-cause) | failed, `max-sprints reached`, 0 merged, 3 failed | pi-goal-x |
 | `327754aa-a054-401e-8134-10c07d14983f` | gx-wb4 (лист .2 фикс) | success, `epic-closed`, 1 merged, 0 failed, wall 43м | pi-goal-x |
@@ -25,9 +25,9 @@ mergeApproval `auto`.
 
 ### Факты
 
-- bd-лист `gx-wb4.1` был investigation-only: единственный deliverable — отчёт
+- br-лист `gx-wb4.1` был investigation-only: единственный deliverable — отчёт
   `reports/gx-wb4/gx-wb4.1-root-cause.md`, а `reports/` в этом репо исключён из
-  git через `.git/info/exclude` (bd stealth, прецедент E2–E4: reports никогда
+  git через `.git/info/exclude` (br stealth, прецедент E2–E4: reports никогда
   не коммитились).
 - Воркер работу выполнил, ревьюер (run `ce2ab61f`, затем `3c128185` в спринте 2)
   независимо подтвердил корректность и **сам оформил диспозицию** «empty diff
@@ -57,9 +57,9 @@ design», merge — нет.
 
 1. **Empty-diff disposition:** если (а) diff ветки против базы пуст, (б) вердикт
    ревью ok, (в) в отчёте ревью/воркера есть явная диспозиция о некодовом
-   deliverable — считать задачу merged с пометкой `no-code`, закрывать bd-лист
+   deliverable — считать задачу merged с пометкой `no-code`, закрывать br-лист
    обычным порядком.
-2. **Флаг на листе:** позволить bd-acceptance/задаче объявить
+2. **Флаг на листе:** позволить br-acceptance/задаче объявить
    `deliverable: analysis` (парсинг из текста acceptance или отдельное поле) —
    тогда merge-шаг пропускает коммит/merge и ограничивается проверкой вердикта.
 3. **Escalation по структурному фейлу** (см. ISSUE-3): повторяющийся
@@ -74,31 +74,31 @@ design», merge — нет.
 
 ---
 
-## ISSUE-2 (дёрг, повторяется в каждой кампании): bd export-commit против stealth-bd
+## ISSUE-2 (дёрг, повторяется в каждой кампании): br sync --flush-only commit против stealth-br
 
 ### Факты
 
-- Финальный шаг `final-bd-close` (run `886ea352`) выполняет `bd export` и
+- Финальный шаг `final-br-close` (run `886ea352`) выполняет `br sync --flush-only` и
   `git add .beads/issues.jsonl`. В pi-goal-x `.beads/` исключён через
-  `.git/info/exclude` (bd init --stealth) → git отказывает, `git commit` не
+  `.git/info/exclude` (br init --stealth) → git отказывает, `git commit` не
   выполняется, шаг репортит `closed: false` с честным объяснением и вопросом
   «нужно ли форсить».
-- Владельцем ранее ратифицировано: **bd export остаётся незакоммиченным
+- Владельцем ранее ратифицировано: **br sync --flush-only остаётся незакоммиченным
   (stealth by design)**, шаг export-commit в этом репо пропускается с пометкой
   closed-by-design. Движку эта ратификация неизвестна — каждый раз заново.
 
 ### Механика
 
-Шаг export-commit безусловен; нет repo-уровневой конфигурации «bd работает в
+Шаг export-commit безусловен; нет repo-уровневой конфигурации «br работает в
 stealth, экспорт не коммитим».
 
 ### Направление фикса
 
 - Детект: если `.beads/` присутствует в `.git/info/exclude` (или
   `.beads/.gitignore`-подобный признак stealth-инициализации) → пропустить
-  export-commit, репортить `"export": "closed-by-design (bd stealth)"`, не
+  export-commit, репортить `"export": "closed-by-design (br stealth)"`, не
   считать это фейлом кампании.
-- Альтернатива/дополнение: явный флаг в args кампании (`bdExportCommit: false`)
+- Альтернатива/дополнение: явный флаг в args кампании (`brSyncCommit: false`)
   + автодетект как дефолт.
 
 ### Критерий приёмки
@@ -190,24 +190,24 @@ call`; движок сам восстановился через rework + све
 ### Факты
 
 В E5 (`gx-gqf`), E6 (`gx-443`) и gx-wb4 движок завершался с `stopReason:
-epic-closed`, но **сам эпик в bd оставался OPEN** — его закрывал оркестратор
+epic-closed`, но **сам эпик в br оставался OPEN** — его закрывал оркестратор
 вручную. В E5 дополнительно на main остался незатреканный `.agile-js/`.
 
 ### Механика
 
-`doneWhen: bd-epic-closed` проверяет «все листья закрыты», но не выполняет
+`doneWhen: br-epic-closed` проверяет «все листья закрыты», но не выполняет
 закрытие самого эпика и уборку артефактов.
 
 ### Направление фикса
 
-- При `doneWhen: bd-epic-closed`: после закрытия последнего листа движок
-  выполняет `bd close <эпик>` с резюме кампании (stopReason, merges, ревью).
+- При `doneWhen: br-epic-closed`: после закрытия последнего листа движок
+  выполняет `br close <эпик>` с резюме кампании (stopReason, merges, ревью).
 - `.agile-js/` создавать внутри déjà исключаемого пути или чистить за собой;
   в финальном return перечислять оставленные файлы.
 
 ### Критерий приёмки
 
-- После кампании `bd show <эпик>` → CLOSED без ручных действий; `git status`
+- После кампании `br show <эпик>` → CLOSED без ручных действий; `git status`
   основной копии чист.
 
 ---
@@ -249,10 +249,10 @@ epic-closed`, но **сам эпик в bd оставался OPEN** — его 
   failure»); ревью с диспозицией empty-diff: `ce2ab61f`, `3c128185`.
 - Кампания 2 (успех для сравнения): run `327754aa…`, retro
   `.agile-js/327754aa-a054-401e-8134-10c07d14983f/retro-….md`, metrics.json.
-- bd: pi-goal-x, эпик `gx-wb4` (закрыт), листья `.1` (root-cause,
+- br: pi-goal-x, эпик `gx-wb4` (закрыт), листья `.1` (root-cause,
   `reports/gx-wb4/gx-wb4.1-root-cause.md`) и `.2` (фикс
   `flushScheduledContinuation`, merge `5e931cd`).
 - E6 reviewer-фейл: workflow `43f2bd82`, ребёнок `s1-t1-review`
   («Missing structured_output call», автовосстановление rework + review-r1).
-- E5 хвосты: bd `gx-gqf` закрыт оркестратором постфактум; `.agile-js/` добавлен
+- E5 хвосты: br `gx-gqf` закрыт оркестратором постфактум; `.agile-js/` добавлен
   в `.git/info/exclude` вручную.

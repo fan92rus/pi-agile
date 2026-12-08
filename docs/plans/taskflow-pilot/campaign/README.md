@@ -44,9 +44,9 @@ saved flow через `agile_taskflow` не является путём запу
 | Результат листа | `.pi/taskflows/results/<taskId>.json` |
 | Итог кампании | `.pi/taskflows/results/campaign-<name>.json` |
 
-`completed` в состоянии движка не доказывает merge или закрытие bd. Успех
+`completed` в состоянии движка не доказывает merge или закрытие br. Успех
 подтверждает `campaign-report`: `status: "merged"`, у каждого листа
-`merged: true`, `bdClosed: true`, нет блокеров или `needsAttention`.
+`merged: true`, `brClosed: true`, нет блокеров или `needsAttention`.
 Доказательства реального RPC-запуска — в [RESULTS.md](../mvp/RESULTS.md#current-inline-campaign-launch).
 
 ## Сохранённые script-фазы очереди и планирования
@@ -61,7 +61,7 @@ TypeScript loader или type stripping; `extensions/pi-agile/campaign.ts` вы�
 тот же сборщик из плагина. `dynamic-report.mjs` проверяет очередь
 и результаты. `epic-context`, `epic-plan-apply` и `epic-plan-commit` проверяются
 отдельно. Queue lock защищает их критические секции, но не произвольные записи
-в ту же bd-базу.
+в ту же br-базу.
 
 Установка managed assets остаётся неразрушающей: старые локальные копии
 генераторов могут оставаться на диске после обновления. Они не используются

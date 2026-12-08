@@ -2,7 +2,7 @@
 
 Agile/Kanban campaign engine for the [pi](https://github.com/earendil-works/pi-coding-agent) coding agent.
 
-A bd epic is a campaign. The engine takes its open leaves, curates them into waves, runs each
+A br epic is a campaign. The engine takes its open leaves, curates them into waves, runs each
 task in its own git worktree with a gated worker, a fresh reviewer, and a merger, and repeats
 in sprints until the stop criteria are met.
 
@@ -18,7 +18,7 @@ skills/agile-solve/    skill describing the engine contract for the caller
   the parent script awaits every child (discovery, curator, worker, reviewer, arbiter/merger,
   retrospective), and its completion receipt carries the whole trace.
 - **Extension** (`extensions/pi-agile/`) is a thin harness. It never runs the loop itself.
-  - `agile_run` — launch station. Read-only check of the epic in bd, snapshot of the open
+  - `agile_run` — launch station. Read-only check of the epic in br, snapshot of the open
     leaves, defaults and validation of the launch arguments. Returns the engine path, the args
     and a copyable `subagent({ ... })` call. Starts nothing, writes nothing.
   - `agile_status` — read-only progress of a launched campaign: workflow state and result,
@@ -26,7 +26,7 @@ skills/agile-solve/    skill describing the engine contract for the caller
 
 ## Quick Start
 
-1. Create a bd epic with the work as open leaves (`bd create ...`, attach them to the epic).
+1. Create a br epic with the work as open leaves (`br create ...`, attach them to the epic).
 2. In pi, plan the launch:
 
    ```
@@ -48,7 +48,7 @@ skills/agile-solve/    skill describing the engine contract for the caller
 ## Requirements
 
 - [pi](https://github.com/earendil-works/pi-coding-agent) coding agent with pi-subagents (workflow scripts)
-- [bd](https://github.com/zimash/bd) CLI for task management (the epic and its leaves live in bd)
+- [beads_rust](https://github.com/Dicklesworthstone/beads_rust) (`br`) CLI for task management (the epic and its leaves live in br)
 - Node.js >= 22 (the extension runs TypeScript directly via type stripping)
 - A git repository with a working test command
 
