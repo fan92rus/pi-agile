@@ -5,10 +5,14 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildLeaf, codeFields, guardrailConflict, loadTemplates, safeId, type LeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
+import * as inlineLeaf from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
+import type { LeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 import { installedHotPathScope } from "../../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs";
 import { parseResumeCheckpoint, resumePlan } from "../../docs/plans/taskflow-pilot/mvp/scripts/lib/resume-plan.mjs";
 import { listChildIds, readEpic, runBd, showIssues, type BdIssue, type BdRunner } from "./bd.ts";
+import { packageRoot, readVersion } from "./taskflow-install.ts";
+
+const { buildLeaf, codeFields, loadTemplates, safeId } = inlineLeaf;
 
 export { buildQueuedLeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 
@@ -112,8 +116,34 @@ export function sharedStateScope(leaf: { filesHint: string }, repo: string, work
   return null;
 }
 
+const REQUIRED_LEAF_EXPORTS: Array<[string, string]> = [
+  ["buildLeaf", "function"], ["codeFields", "function"], ["guardrailConflict", "function"],
+  ["loadTemplates", "function"], ["safeId", "object"],
+];
+
+/** Fail with the loaded extension's identity before a stale runtime can turn a missing export into a bare TypeError. */
+export function assertHotPathExports(mod: unknown = inlineLeaf): void {
+  const exports = mod as Record<string, unknown>;
+  const missing = REQUIRED_LEAF_EXPORTS
+    .filter(([name, kind]) => exports[name] === undefined || (kind === "object" ? typeof exports[name] !== "object" : typeof exports[name] !== kind))
+    .map(([name]) => name);
+  if (!missing.length) return;
+  const root = packageRoot();
+  let version = "unknown";
+  let head = "unknown";
+  try { version = readVersion(root); } catch { /* diagnostics must never mask the missing export */ }
+  try {
+    const result = spawnSync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+    });
+    if (!result.error && result.status === 0) head = result.stdout.trim() || head;
+  } catch { /* git is best-effort audit metadata */ }
+  throw new Error(`Cannot build campaign: hot-path export missing ${missing.join(", ")}; extension path ${root}; version ${version}; git HEAD ${head}`);
+}
+
 /** Read bd and packaged templates, but do not generate flow files or materialize runtime artifacts. */
-export async function buildCampaignDef(input: CampaignInput, { run = runBd, headSha, diffSha256 }: { run?: BdRunner; headSha?: () => string | undefined; diffSha256?: () => string | undefined } = {}) {
+export async function buildCampaignDef(input: CampaignInput, { run = runBd, headSha, diffSha256, hotPathModule = inlineLeaf }: { run?: BdRunner; headSha?: () => string | undefined; diffSha256?: () => string | undefined; hotPathModule?: unknown } = {}) {
+  assertHotPathExports(hotPathModule);
   const epic = input.epic?.trim();
   if (Boolean(epic) === Boolean(input.tasks)) throw new Error("provide exactly one of epic or tasks");
   if (!input.repo?.trim()) throw new Error("repo is required");
@@ -170,7 +200,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd, head
       const hotPath = installedHotPathScope({ filesHint: parsed.filesHint });
       if (hotPath) throw new Error(
         `leaf ${issue.id}: installed hot-path scope ${hotPath} cannot verify its own fix inside a campaign; land it directly on main and run release sync`);
-      const conflict = guardrailConflict(parsed.acceptance);
+      const conflict = (hotPathModule as Record<string, (value: string) => { rule: number; text: string } | null>).guardrailConflict(parsed.acceptance);
       if (conflict) throw new Error(
         `leaf ${issue.id}: acceptance contradicts guardrail rule (${conflict.rule}): ${conflict.text}. Resolve the spec before launching`);
       leaves.set(issue.id, { ...issue, ...parsed });

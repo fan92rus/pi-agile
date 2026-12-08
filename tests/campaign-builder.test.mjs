@@ -6,7 +6,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
+import { assertHotPathExports, buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
+import * as inlineLeaf from '../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs';
 
 const runner = fileURLToPath(new URL('../docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs', import.meta.url));
 const report = fileURLToPath(new URL('../docs/plans/taskflow-pilot/campaign/report.mjs', import.meta.url));
@@ -412,4 +413,25 @@ test('installed hot-path scopes are refused at launch, ordinary paths are allowe
   const fx = fixture([row('T-ok', { description: 'Files: tests/foo.test.mjs,docs/plans/taskflow-pilot/campaign/epic-context.mjs\nAcceptance: normal work' })]);
   const { leafIds } = await fx.build({ tasks: ['T-ok'] });
   assert.deepEqual(leafIds, ['T-ok']);
+});
+
+test('campaign generator hot path exports every symbol it uses', () => {
+  assert.doesNotThrow(() => assertHotPathExports(inlineLeaf));
+  for (const name of ['buildLeaf', 'codeFields', 'guardrailConflict', 'loadTemplates']) {
+    assert.equal(typeof inlineLeaf[name], 'function', name);
+  }
+  assert.ok(inlineLeaf.safeId instanceof RegExp, 'safeId regex is present');
+});
+
+test('a stale hot-path export fails before bd is read and names extension identity', async () => {
+  const broken = { ...inlineLeaf, guardrailConflict: undefined };
+  assert.throws(() => assertHotPathExports(broken), (error) =>
+    /Cannot build campaign: hot-path export missing guardrailConflict/.test(error.message)
+    && /extension path .+/.test(error.message)
+    && /version .+/.test(error.message)
+    && /git HEAD .+/.test(error.message));
+  const fx = fixture([row('T', { description: 'Files: tests/foo.test.mjs\nAcceptance: normal work' })]);
+  await assert.rejects(() => fx.build({ tasks: ['T'] }, {}, { hotPathModule: broken }),
+    /Cannot build campaign: hot-path export missing guardrailConflict/);
+  assert.deepEqual(fx.calls, [], 'the self-check runs before any bd read');
 });
