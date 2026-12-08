@@ -8,6 +8,7 @@ import { runLaunch } from "./launch.ts";
 import { deliverLeafFailure, type WakeContext, type WakePi } from "./leaf-wake.ts";
 import { statusReport } from "./status.ts";
 import { installTaskflowAssets, packageRoot, readVersion } from "./taskflow-install.ts";
+import { formatRunStateDiagnostic } from "./run-state-diagnostic.ts";
 import { getTaskflowHost, taskflowLaunchTool } from "./taskflow-launch.ts";
 
 function textResult(text: string) {
@@ -182,9 +183,10 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const runId = params.runId?.trim();
       if (!runId) return textResult(statusReport({ cwd: params.cwd }));
-      const host = await getTaskflowHost(pi, runCwd(params.cwd, runId, ctx.cwd), wakeSurfaces());
+      const cwd = runCwd(params.cwd, runId, ctx.cwd);
+      const host = await getTaskflowHost(pi, cwd, wakeSurfaces());
       const state = host.status(runId);
-      if (!state) throw new Error(`run ${runId} not found`);
+      if (!state) throw new Error(formatRunStateDiagnostic(cwd, runId) ?? `run ${runId} not found`);
       return textResult(JSON.stringify({ runId, state }, null, 2));
     },
   });

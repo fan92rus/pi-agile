@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { planLaunch, ENGINE_WORKFLOW, LAUNCH_TIMEOUT_MS } from "../extensions/pi-agile/launch.ts";
+import { formatRunStateDiagnostic } from "../extensions/pi-agile/run-state-diagnostic.ts";
 import { statusReport } from "../extensions/pi-agile/status.ts";
 
 const T = (name, fn) => test(name, { timeout: 15000 }, fn);
@@ -400,5 +401,42 @@ T("agile_status: freshest run dir -> workflow result, checkpoint and last child_
     assert.equal(fs.readdirSync(dir).length, filesBefore);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// --- corrupted run-state diagnosis ----------------------------------------
+
+T("agile_status names a NUL-filled run state instead of reporting run not found", () => {
+  const cwd = tmpRoot();
+  try {
+    const dir = path.join(cwd, ".pi", "taskflows", "runs", "agile-campaign-x");
+    fs.mkdirSync(dir, { recursive: true });
+    const state = path.join(dir, "run-1.json");
+    fs.writeFileSync(state, Buffer.alloc(178308, 0));
+    const before = fs.readFileSync(state);
+    const entries = fs.readdirSync(dir).length;
+    const message = formatRunStateDiagnostic(cwd, "run-1");
+    assert.match(message, /Cannot read campaign state for run run-1: nul-bytes at /);
+    assert.match(message, /agile-campaign-x[\\/]run-1\.json/);
+    assert.doesNotMatch(message, /not found/);
+    assert.deepEqual(fs.readFileSync(state), before);
+    assert.equal(fs.readdirSync(dir).length, entries);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+T("agile_status leaves genuinely absent and valid runs alone", () => {
+  const cwd = tmpRoot();
+  try {
+    assert.equal(formatRunStateDiagnostic(cwd, "missing-run"), null);
+    const dir = path.join(cwd, ".pi", "taskflows", "runs", "agile-campaign-x");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "valid-run.json"), JSON.stringify({ runId: "valid-run", status: "running" }));
+    assert.equal(formatRunStateDiagnostic(cwd, "valid-run"), null);
+    fs.writeFileSync(path.join(dir, "truncated-run.json"), '{"runId":"truncated-run"');
+    assert.match(formatRunStateDiagnostic(cwd, "truncated-run"), /invalid-json at /);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
   }
 });
