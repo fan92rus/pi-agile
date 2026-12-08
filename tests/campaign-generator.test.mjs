@@ -73,7 +73,7 @@ test('inline leaf uses fresh reviewers and skips clean final cycles', async (t) 
     const reviewers = flow.phases.filter((phase) => phase.type === 'agent' && phase.id.startsWith('review-'));
     assert.equal(reviewers.length, 2);
     for (const phase of reviewers) {
-      assert.equal(phase.model, 'openai-codex/gpt-5.6-luna');
+      assert.equal(phase.model, 'openai-codex/gpt-6-luna');
       assert.equal(phase.session, undefined);
       assert.equal(phase.cache.scope, 'cross-run');
       assert.deepEqual(phase.cache.fingerprint, ['file:.taskflow-mvp/review-fingerprint.txt']);
