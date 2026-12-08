@@ -61,8 +61,15 @@ when_not_to_use: >-
 `work-author → work-review`. У author-фаз включён `session.key`; при
 `onBlock: "retry"` taskflow переоткрывает ту же сохранённую сессию, поэтому
 фикс продолжает прежний reasoning. У review-фаз `session` нет — каждый
-проверяющий запуск свежий. Блокеры передаются через `ctx_write` / `ctx_read`,
-а не через пересказ в родительском контексте.
+проверяющий запуск свежий. Блокеры передаются файлом через `write` / `read`:
+reviewer пишет `D:/tmp/agile-focus-blockers/<issue>.plan.json` или `.work.json`,
+author читает его только при повторном входе. Файл вне репо, поэтому campaign diff
+остаётся чистым. Не используй `ctx_write` / `ctx_read`: эти инструменты не входят
+в whitelist агентов `worker` / `reviewer`, из-за чего ран `mxeh0fbt-018d4d`
+завершился блоком после трёх слепых ретраев.
+
+В search-фазах флоу явно разрешены `ctx_grep`, `ctx_search`, `ffgrep`, `fffind`;
+`grep` / `find` / `ls` из shell-команд не используются.
 
 Источник флоу — `docs/plans/taskflow-pilot/agile-focus.json`; на machine он
 сохранён как `/tf:agile-focus`. Если JSON меняли, заново сохрани флоу из файла:

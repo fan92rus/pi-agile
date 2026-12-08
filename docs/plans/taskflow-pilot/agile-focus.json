@@ -18,18 +18,20 @@
       "type": "agent",
       "agent": "worker",
       "model": "openai-codex/gpt-6-luna",
+      "tools": ["read", "bash", "ctx_grep", "ctx_search", "ffgrep", "fffind", "recall"],
       "timeout": 3600000,
       "idempotent": false,
       "cache": { "scope": "off" },
       "session": { "key": "plan" },
       "shareContext": true,
-      "task": "You are the retained PLANNER session for issue {args.issue}. Read it with `br show {args.issue}` from {args.issueCwd}. Read the target repository as needed. First call: produce a concrete plan containing (1) exact files to touch, (2) ordered implementation steps, (3) machine-checkable acceptance checks, (4) the exact commands you will run, including the full gate `{args.gateCommand}`. If `{args.scope}` is non-empty, treat it as a hard file allowlist; otherwise derive the scope from the issue. Do not edit code, commit, push or close the issue. Re-entry after review: call `ctx_read('plan-blockers')` and fix ONLY those blockers; keep the rest of the plan unchanged. Always end with the full current plan so downstream phases can consume it."
+      "task": "You are the retained PLANNER session for issue {args.issue}. Read it with `br show {args.issue}` from {args.issueCwd}. Read the target repository as needed. For code and path search use ctx_grep/ctx_search/ffgrep/fffind, not grep/find/ls. First call: produce a concrete plan containing (1) exact files to touch, (2) ordered implementation steps, (3) machine-checkable acceptance checks, (4) the exact commands you will run, including the full gate `{args.gateCommand}`. If `{args.scope}` is non-empty, treat it as a hard file allowlist; otherwise derive the scope from the issue. Do not edit code, commit, push or close the issue. Re-entry after review: use the read tool on `D:/tmp/agile-focus-blockers/{args.issue}.plan.json` and fix ONLY those blockers; keep the rest of the plan unchanged. On the first call, do not read that file. Always end with the full current plan so downstream phases can consume it."
     },
     {
       "id": "plan-review",
       "type": "gate",
       "agent": "reviewer",
       "model": "openai-codex/gpt-6-luna",
+      "tools": ["read", "write", "bash", "ctx_grep", "ctx_search", "ffgrep", "fffind", "recall"],
       "timeout": 1800000,
       "dependsOn": ["plan-author"],
       "shareContext": true,
@@ -45,20 +47,21 @@
         },
         "required": ["verdict", "blockers"]
       },
-      "task": "Fresh adversarial review. Read issue {args.issue} with br show from {args.issueCwd}. Review this plan: {steps.plan-author.output}. Reject vague criteria, missing call sites, wrong file scope, installed hot-path work that cannot test itself, and any acceptance item without a runnable command or concrete path evidence. On BLOCK, FIRST call `ctx_write('plan-blockers', JSON.stringify(blockers))` with the precise blockers, then output JSON only: {\"verdict\":\"block\",\"blockers\":[...],\"minors\":[...]}. On PASS output JSON only: {\"verdict\":\"pass\",\"blockers\":[],\"minors\":[...]}. End with VERDICT: PASS or VERDICT: BLOCK."
+      "task": "Fresh adversarial review. Read issue {args.issue} with br show from {args.issueCwd}. Review this plan: {steps.plan-author.output}. For code and path search use ctx_grep/ctx_search/ffgrep/fffind, not grep/find/ls. Reject vague criteria, missing call sites, wrong file scope, installed hot-path work that cannot test itself, and any acceptance item without a runnable command or concrete path evidence. On BLOCK, FIRST use the write tool to write JSON `{\"verdict\":\"block\",\"blockers\":[...],\"minors\":[...]}` to `D:/tmp/agile-focus-blockers/{args.issue}.plan.json`, then output JSON only: {\"verdict\":\"block\",\"blockers\":[...],\"minors\":[...]}. On PASS write the same file with `{\"verdict\":\"pass\",\"blockers\":[],\"minors\":[...]}`, then output JSON only: {\"verdict\":\"pass\",\"blockers\":[],\"minors\":[...]}. End with VERDICT: PASS or VERDICT: BLOCK."
     },
     {
       "id": "work-author",
       "type": "agent",
       "agent": "worker",
       "model": "openai-codex/gpt-6-luna",
+      "tools": ["read", "write", "edit", "bash", "ctx_grep", "ctx_search", "ffgrep", "fffind", "recall"],
       "timeout": 7200000,
       "idempotent": false,
       "cache": { "scope": "off" },
       "dependsOn": ["plan-author", "plan-review"],
       "session": { "key": "work" },
       "shareContext": true,
-      "task": "You are the retained WORK session. Implement the accepted plan: {steps.plan-author.output}. Review result: {steps.plan-review.json}. If `{args.scope}` is non-empty, touch only those files; otherwise follow the issue scope. Re-entry after review: call `ctx_read('work-blockers')` and fix ONLY those blockers; do not re-litigate the accepted plan. Use edit/ctx_edit for existing files. Run targeted tests and the full gate `{args.gateCommand}` with explicit timeouts; for long runs write to an absolute log path such as `cmd > D:/tmp/<name>.log 2>&1; echo exit=$?; tail -N D:/tmp/<name>.log`. Do not commit, push, or close the issue. End with exact changed files, commands, pass/fail numbers, and evidence per acceptance item."
+      "task": "You are the retained WORK session. Implement the accepted plan: {steps.plan-author.output}. Review result: {steps.plan-review.json}. If `{args.scope}` is non-empty, touch only those files; otherwise follow the issue scope. Re-entry after review: use the read tool on `D:/tmp/agile-focus-blockers/{args.issue}.work.json` and fix ONLY those blockers; do not re-litigate the accepted plan. On the first call, do not read that file. Use edit/ctx_edit for existing files. For code and path search use ctx_grep/ctx_search/ffgrep/fffind, not grep/find/ls. Run targeted tests and the full gate `{args.gateCommand}` with explicit timeouts; for long runs write to an absolute log path such as `cmd > D:/tmp/<name>.log 2>&1; echo exit=$?; tail -N D:/tmp/<name>.log`. Do not commit, push, or close the issue. End with exact changed files, commands, pass/fail numbers, and evidence per acceptance item."
     },
     {
       "id": "work-gates",
@@ -72,6 +75,7 @@
       "type": "gate",
       "agent": "reviewer",
       "model": "openai-codex/gpt-6-luna",
+      "tools": ["read", "write", "bash", "ctx_grep", "ctx_search", "ffgrep", "fffind", "recall"],
       "timeout": 3600000,
       "dependsOn": ["work-author", "work-gates"],
       "shareContext": true,
@@ -88,7 +92,7 @@
         },
         "required": ["verdict", "blockers"]
       },
-      "task": "Fresh adversarial review. Read issue {args.issue} with br show from {args.issueCwd}. Inspect the working-tree diff, the worker report below, and the deterministic gate output below. Independently run targeted tests and the full gate `{args.gateCommand}`; try to refute the result, check every acceptance item, and look for surviving old commands/identifiers or out-of-scope edits. On BLOCK, FIRST call `ctx_write('work-blockers', JSON.stringify(blockers))` with precise fix instructions, then output JSON only: {\"verdict\":\"block\",\"blockers\":[...],\"minors\":[...],\"checks\":[...]}. On PASS output JSON only: {\"verdict\":\"pass\",\"blockers\":[],\"minors\":[...],\"checks\":[...]}. End with VERDICT: PASS or VERDICT: BLOCK.\n\nWORKER REPORT:\n{steps.work-author.output}\n\nDIFF GATE:\n{steps.work-gates.output}"
+      "task": "Fresh adversarial review. Read issue {args.issue} with br show from {args.issueCwd}. Inspect the working-tree diff, the worker report below, and the deterministic gate output below. For code and path search use ctx_grep/ctx_search/ffgrep/fffind, not grep/find/ls. Independently run targeted tests and the full gate `{args.gateCommand}`; try to refute the result, check every acceptance item, and look for surviving old commands/identifiers or out-of-scope edits. On BLOCK, FIRST use the write tool to write JSON `{\"verdict\":\"block\",\"blockers\":[...],\"minors\":[...],\"checks\":[...]}` to `D:/tmp/agile-focus-blockers/{args.issue}.work.json`, then output JSON only: {\"verdict\":\"block\",\"blockers\":[...],\"minors\":[...],\"checks\":[...]}. On PASS write the same file with `{\"verdict\":\"pass\",\"blockers\":[],\"minors\":[],\"checks\":[...]}`, then output JSON only: {\"verdict\":\"pass\",\"blockers\":[],\"minors\":[...],\"checks\":[...]}. End with VERDICT: PASS or VERDICT: BLOCK.\n\nWORKER REPORT:\n{steps.work-author.output}\n\nDIFF GATE:\n{steps.work-gates.output}"
     },
     {
       "id": "final",
