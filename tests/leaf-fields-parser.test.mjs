@@ -34,9 +34,8 @@ function issue(id, description) {
 function mockBd(issues) {
   const epic = { id: 'E', title: 'Epic', status: 'open', description: '', dependencies: [] };
   return async (args) => {
-    if (args[0] === 'list' && args[1] === '--parent') {
-      if (args[2] !== 'E') return '[]'; // no child has children: every issue is a leaf
-      return JSON.stringify(Object.keys(issues).map((id) => ({ id, title: 't', status: issues[id].status })));
+    if (args[0] === 'list' && args[1] === '--all') {
+      return JSON.stringify(Object.keys(issues).map((id) => ({ id, parent: 'E', title: 't', status: issues[id].status })));
     }
     if (args[0] === 'show') {
       const ids = args.slice(1, args.indexOf('--json'));
@@ -52,8 +51,8 @@ function campaignFixture(rows) {
   const repo = path.join(os.tmpdir(), 'leaf-fields-parser-fixture');
   const run = async (args) => {
     if (args[0] === 'show') return JSON.stringify(args.slice(1, -1).map((id) => rows[id]).filter(Boolean));
-    assert.deepEqual(args, ['list', '--parent', args[2], '--all', '-n', '0', '--json']);
-    return '[]';
+    assert.deepEqual(args, ['list', '--all', '--json']);
+    return JSON.stringify(Object.keys(rows).map((id) => ({ id, parent: 'E' })));
   };
   return () => buildCampaignDef({
     repo, testCommand: 'npm test', workModels: ['worker/a'], reviewerModel: 'reviewer/a',

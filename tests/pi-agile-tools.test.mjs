@@ -46,9 +46,12 @@ function fixtureData() {
 function mockBd(data, calls = []) {
   return async (args) => {
     calls.push(args);
-    if (args[0] === "list" && args[1] === "--parent") {
-      const kids = data.children[args[2]] || [];
-      return JSON.stringify(kids.map((id) => ({ id, title: "t", status: "open" })));
+    if (args[0] === "list" && args[1] === "--all") {
+      const rows = [];
+      for (const [parent, kids] of Object.entries(data.children)) {
+        for (const id of kids) rows.push({ id, parent, title: "t", status: "open" });
+      }
+      return JSON.stringify(rows);
     }
     if (args[0] === "show") {
       const ids = args.slice(1, args.indexOf("--json"));
@@ -117,8 +120,8 @@ T("agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, d
     },
   ]);
 
-  // read-only: only show / list --parent were issued
-  for (const c of calls) assert.ok(c[0] === "show" || (c[0] === "list" && c[1] === "--parent"), c.join(" "));
+  // read-only: only show / list --all were issued
+  for (const c of calls) assert.ok(c[0] === "show" || (c[0] === "list" && c[1] === "--all"), c.join(" "));
 
   // no bundleScript warning when one is given; the copyable subagent call is present.
   // The fixture's P holds a child, so exactly one nonLeaves warning is expected (2026-12-03).

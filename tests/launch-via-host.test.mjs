@@ -20,7 +20,7 @@ function fixture({ empty = false } = {}) {
   };
   const run = async ([command, ...args]) => {
     if (command === "show") return JSON.stringify(args.slice(0, -1).map((id) => ({ E: epic, A: blocker, B: dependent })[id]));
-    if (command === "list" && args[0] === "--parent") return JSON.stringify(args[1] === "E" && !empty ? [dependent, blocker] : []);
+    if (command === "list" && args[0] === "--all") return JSON.stringify(empty ? [] : [{ ...dependent, parent: "E" }, { ...blocker, parent: "E" }]);
     assert.fail(`unexpected read: ${command} ${args.join(" ")}`);
   };
   const launches = [];
@@ -90,7 +90,7 @@ test("start launches a detached in-memory campaign and its runId is usable by th
     assert.equal(phase.defTrusted, true);
     assert.ok(phase.def.phases.length);
   }
-  assert.equal(a.def.args.bdBin.default, "bd", "bdBin defaults to plain bd without an override");
+  assert.equal(a.def.args.bdBin.default, "br", "bdBin defaults to plain br without an override");
   assert.deepEqual(b.dependsOn, ["leaf-A"]);
   assert.deepEqual(result.leafIds, ["A", "B"]);
   assert.equal(result.runId, state.runId);

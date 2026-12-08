@@ -25,8 +25,9 @@ function fixture(rows, children = {}, repo = path.join(os.tmpdir(), 'campaign-bu
       assert.equal(args.at(-1), '--json');
       return JSON.stringify(rows.filter((item) => args.slice(1, -1).includes(item.id)));
     }
-    assert.deepEqual(args, ['list', '--parent', args[2], '--all', '-n', '0', '--json']);
-    return JSON.stringify((children[args[2]] ?? []).map((id) => ({ id })));
+    assert.deepEqual(args, ['list', '--all', '--json']);
+    const parentOf = new Map(Object.entries(children).flatMap(([parent, kids]) => kids.map((id) => [id, parent])));
+    return JSON.stringify(rows.map((row) => ({ ...row, parent: parentOf.get(row.id) })));
   };
   return {
     calls,
@@ -336,7 +337,7 @@ test('bdBin opt-in reaches every leaf def args and stays off by default', async 
   t.after(() => fs.rm(repo, { recursive: true, force: true }));
   const rows = [row('T-a'), row('T-b')];
   const off = await fixture(rows, {}, repo).build({ tasks: ['T-a', 'T-b'] });
-  for (const leaf of leaves(off.def)) assert.equal(leaf.def.args.bdBin.default, 'bd');
+  for (const leaf of leaves(off.def)) assert.equal(leaf.def.args.bdBin.default, 'br');
   const bdBin = 'C:/tools/bd.exe --db D:/x/.beads/x.db';
   const on = await fixture(rows, {}, repo).build({ tasks: ['T-a', 'T-b'], bdBin });
   const leafArgs = leaves(on.def).map((leaf) => leaf.def.args.bdBin.default);

@@ -90,7 +90,7 @@ appendFileSync(process.env.CAMPAIGN_PIDS, process.pid + "\\n");
 for (const method of ["execFile", "spawnSync"]) {
   const original = childProcess[method];
   childProcess[method] = function (command, args, ...rest) {
-    return command === "bd"
+    return command === "br"
       ? original.call(this, process.execPath, [process.env.CAMPAIGN_TRACKER, ...args], ...rest)
       : original.call(this, command, args, ...rest);
   };
@@ -111,20 +111,18 @@ if (action === "show") {
   assert.ok(id === epic.id || id === leaf.id);
   console.log(JSON.stringify([id === epic.id ? epic : { ...leaf, status: isClosed ? "closed" : "open" }]));
 } else if (action === "list") {
-  const parent = args[2];
-  assert.deepEqual(args, ["list", "--parent", parent, "--all", "-n", "0", "--json"]);
-  assert.ok(parent === epic.id || parent === leaf.id);
-  console.log(JSON.stringify(parent === epic.id ? [{ id: leaf.id }] : []));
+  assert.deepEqual(args, ["list", "--all", "--json"]);
+  console.log(JSON.stringify([{ ...leaf, parent: epic.id }]));
 } else if (action === "ready") {
   assert.deepEqual(args, ["ready", "--json"]);
   console.log("[]");
 } else if (action === "close") {
-  assert.deepEqual(args, ["close", leaf.id, "--comment", args[3]]);
+  assert.deepEqual(args, ["close", leaf.id, "--transition-comment", args[3]]);
   assert.match(args[3], /^taskflow MVP: [0-9a-f]{40}$/);
   writeFileSync(closed, args[3].split(" ").at(-1), { flag: "wx" });
-} else if (action === "export") {
-  assert.deepEqual(args, ["export"]);
-  assert.ok(isClosed, "export must follow close");
+} else if (action === "sync") {
+  assert.deepEqual(args, ["sync", "--flush-only"]);
+  assert.ok(isClosed, "sync must follow close");
 } else {
   assert.fail("unexpected tracker request: " + args.join(" "));
 }

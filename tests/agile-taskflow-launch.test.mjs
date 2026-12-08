@@ -198,7 +198,7 @@ test("agile_run debug sets TASKFLOW_DEBUG only for the detached launch window", 
     };
     const run = async ([cmd, ...args]) => JSON.stringify(cmd === "show"
       ? args.slice(0, -1).map((id) => rows[id])
-      : args[1] === "EPIC" ? [{ id: "TASK-1" }] : []);
+      : cmd === "list" ? [{ id: "TASK-1", parent: "EPIC" }] : []);
     let seen;
     fx.host.launch = async () => {
       seen = process.env.TASKFLOW_DEBUG;
@@ -240,7 +240,7 @@ test("runLaunch passes orchestratorTarget to host launch and preserves the defau
   const rows = { EPIC: { id: "EPIC", status: "open" }, "TASK-1": { id: "TASK-1", status: "open", description: "Files: one.mjs\\nAcceptance: passes" } };
   const run = async ([cmd, ...args]) => JSON.stringify(cmd === "show"
     ? args.slice(0, -1).map((id) => rows[id])
-    : args[1] === "EPIC" ? [{ id: "TASK-1" }] : []);
+    : cmd === "list" ? [{ id: "TASK-1", parent: "EPIC" }] : []);
   const original = process.env.PI_INTERCOM_SESSION_ID;
   const seen = [];
   fx.host.launch = async (...args) => { seen.push(process.env.PI_INTERCOM_SESSION_ID); return { runId: "run-1", state: { status: "running" } }; };
@@ -265,7 +265,7 @@ test("campaign start sends the trusted inline definition directly to host.launch
   };
   const run = async ([cmd, ...args]) => JSON.stringify(cmd === "show"
     ? args.slice(0, -1).map((id) => rows[id])
-    : args[1] === "EPIC" ? [{ id: "TASK-1" }, { id: "TASK-2" }] : []);
+    : cmd === "list" ? [{ id: "TASK-1", parent: "EPIC" }, { id: "TASK-2", parent: "EPIC" }] : []);
   const result = await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test" }, {
     cwd: process.cwd(), ui: "fake-ui", run, getHost: () => fx.host,
   });

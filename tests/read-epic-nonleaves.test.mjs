@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 
 import { readEpic } from "../extensions/pi-agile/bd.ts";
 
-/** In-memory bd runner: routes show/list calls to a fixture table. */
-function fakeBd(issues) {
+/** In-memory br runner: routes show/list calls to a fixture table. */
+function fakeBr(issues) {
   const byId = new Map(issues.map((i) => [i.id, i]));
   return async (args, _cwd) => {
     if (args[0] === "show") {
@@ -17,8 +17,7 @@ function fakeBd(issues) {
       return JSON.stringify(ids.map((id) => byId.get(id)).filter(Boolean));
     }
     if (args[0] === "list") {
-      const parent = args[2];
-      return JSON.stringify(issues.filter((i) => i.parent === parent).map((i) => ({ id: i.id })));
+      return JSON.stringify(issues.map(({ id, parent }) => ({ id, parent })));
     }
     return "[]";
   };
@@ -28,7 +27,7 @@ const leaf = (id, parent) => ({ id, title: id, description: `Files: a.mjs\n\nAcc
 const holder = (id, parent) => ({ ...leaf(id, parent), id, status: "closed", description: "x" });
 
 test("readEpic: a leaf with a placeholder child is excluded AND reported in nonLeaves", async () => {
-  const run = fakeBd([
+  const run = fakeBr([
     { id: "epic", title: "epic", description: "", status: "open", dependencies: [], parent: undefined },
     leaf("real-leaf", "epic"),
     { id: "work-leaf", title: "work-leaf", description: "Files: b.mjs\n\nAcceptance: works", status: "open", dependencies: [{ id: "epic", dependency_type: "parent-child" }], parent: "epic" },
@@ -41,7 +40,7 @@ test("readEpic: a leaf with a placeholder child is excluded AND reported in nonL
 });
 
 test("readEpic: a clean epic reports empty nonLeaves", async () => {
-  const run = fakeBd([
+  const run = fakeBr([
     { id: "epic", title: "epic", description: "", status: "open", dependencies: [] },
     leaf("l1", "epic"),
     leaf("l2", "epic"),

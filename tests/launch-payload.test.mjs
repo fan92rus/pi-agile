@@ -9,7 +9,7 @@ const leaves = [
 ];
 const run = async ([command, ...args]) => {
   if (command === "show") return JSON.stringify(args.slice(0, -1).map((id) => ({ E: epic, A: leaves[0], B: leaves[1] })[id]));
-  if (command === "list" && args[0] === "--parent") return JSON.stringify(args[1] === "E" ? leaves.map(({ id }) => ({ id })) : []);
+  if (command === "list" && args.includes("--all")) return JSON.stringify([...leaves.map(({ id }) => ({ id, parent: "E" }))]);
   assert.fail(`unexpected bd read: ${command}`);
 };
 

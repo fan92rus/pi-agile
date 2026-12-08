@@ -1,13 +1,13 @@
 /**
  * bd.ts — read-only helpers for the `bd` CLI (beads task manager).
  *
- * Only `show` and `list --parent` are ever issued from here: the launch station
- * never writes to bd. Closing leaves is the engine's and the driver's job.
+ * Only read-only `show` and `list` commands are issued from here: the launch station
+ * never writes to br. Closing leaves is the engine's and the driver's job.
  */
 
 import { execFile } from "node:child_process";
 
-/** Runs `bd <args>` in `cwd` and resolves with stdout. Injected in tests. */
+/** Runs `br <args>` in `cwd` and resolves with stdout. Injected in tests. */
 export type BdRunner = (args: string[], cwd: string) => Promise<string>;
 
 export interface BdDependency {
@@ -26,25 +26,26 @@ export interface BdIssue {
 export const runBd: BdRunner = (args, cwd) =>
   new Promise((resolve, reject) => {
     const child = execFile(
-      "bd",
+      "br",
       args,
       { cwd, timeout: 120000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (err) {
           const detail = String(stderr || stdout || err.message).trim().slice(0, 300);
-          reject(new Error(`bd ${args.join(" ")} failed: ${detail}`));
+          reject(new Error(`br ${args.join(" ")} failed: ${detail}`));
         } else {
           resolve(String(stdout));
         }
       },
     );
-    // piped stdin, closed at once: bd must never wait for input
+    // piped stdin, closed at once: br must never wait for input
     child.stdin?.end();
   });
 
 function parseJsonRows(output: string): Record<string, unknown>[] {
   const parsed: unknown = JSON.parse(output);
-  const rows = Array.isArray(parsed) ? parsed : [parsed];
+  const nested = parsed && typeof parsed === "object" && "issues" in parsed ? (parsed as { issues?: unknown }).issues : undefined;
+  const rows = Array.isArray(nested) ? nested : Array.isArray(parsed) ? parsed : [parsed];
   return rows.filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
 }
 
@@ -61,17 +62,22 @@ function toIssue(raw: Record<string, unknown>): BdIssue {
   };
 }
 
-/** Full issues (description, dependencies) for the given ids: ONE `bd show` call. */
+/** Full issues (description, dependencies) for the given ids: ONE `br show` call. */
 export async function showIssues(run: BdRunner, ids: string[], cwd: string): Promise<BdIssue[]> {
   if (ids.length === 0) return [];
   const out = await run(["show", ...ids, "--json"], cwd);
   return parseJsonRows(out).map(toIssue);
 }
 
-/** Direct children ids of an issue (`bd list --parent <id> --all -n 0 --json`). */
+/** Direct children ids of an issue (`br list --all --json`, filtered by dotted child ids). */
 export async function listChildIds(run: BdRunner, parentId: string, cwd: string): Promise<string[]> {
-  const out = await run(["list", "--parent", parentId, "--all", "-n", "0", "--json"], cwd);
-  return parseJsonRows(out).map((r) => String(r.id ?? "")).filter((id) => id !== "");
+  const out = await run(["list", "--all", "--json"], cwd);
+  const parent = parentId.toLowerCase();
+  return parseJsonRows(out)
+    .filter((r) => String(r.parent ?? r.parent_id ?? "").toLowerCase() === parent
+      || String(r.id ?? "").toLowerCase().startsWith(`${parent}.`))
+    .map((r) => String(r.id ?? ""))
+    .filter((id) => id !== "");
 }
 
 export interface EpicTree {
@@ -97,9 +103,9 @@ export async function readEpic(run: BdRunner, epicId: string, cwd: string): Prom
   try {
     epic = (await showIssues(run, [epicId], cwd))[0];
   } catch (e) {
-    throw new Error(`epic ${epicId} not found in bd (${e instanceof Error ? e.message : String(e)})`);
+    throw new Error(`epic ${epicId} not found in br (${e instanceof Error ? e.message : String(e)})`);
   }
-  if (!epic || epic.id !== epicId) throw new Error(`epic ${epicId} not found in bd`);
+  if (!epic || epic.id !== epicId) throw new Error(`epic ${epicId} not found in br`);
 
   const childIds = await listChildIds(run, epicId, cwd);
   const leafIds: string[] = [];

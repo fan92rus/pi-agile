@@ -29,7 +29,7 @@ function fixture() {
   const leaf = { id: "A", title: "Leaf", status: "open", description: "Files: a.js\nAcceptance: gate passes" };
   const run = async ([command, ...args]) => {
     if (command === "show") return JSON.stringify(args.slice(0, -1).map((id) => ({ E: epic, A: leaf })[id]));
-    if (command === "list" && args[0] === "--parent") return JSON.stringify(args[1] === "E" ? [leaf] : []);
+    if (command === "list" && args[0] === "--all") return JSON.stringify([{ ...leaf, parent: "E" }]);
     assert.fail(`unexpected read: ${command} ${args.join(" ")}`);
   };
   const launches = [];

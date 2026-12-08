@@ -25,7 +25,7 @@ try {
     throw new Error('merge commit is not a valid merged commit; refusing to close issue');
   }
   try {
-    runBd(['close', id, '--comment', `taskflow MVP: ${commit}`], { repo });
+    runBd(['close', id, '--transition-comment', `taskflow MVP: ${commit}`], { repo });
   } catch (error) {
     // Idempotent retry: bd exits non-zero with an 'already closed' message for THIS id. The
     // boundary reports the failed spawn as BdBoundaryError(BD_EXIT) whose message embeds bd's
@@ -34,7 +34,7 @@ try {
     // review 2026-12-04). The already-closed path wrote nothing, so there is no write to
     // normalize; leftover .beads dirt belongs to the next boundary call (preflight/bd-export).
     if (!(error instanceof BdBoundaryError) || error.code !== 'BD_EXIT') throw error;
-    const output = error.message.replace(/^bd close exited \d+:\s*/, '');
+    const output = error.message.replace(/^br close exited \d+:\s*/, '');
     const idPattern = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (!new RegExp(`(?:issue\\s+${idPattern}|\\b${idPattern}\\b)[^\\n]*\\b(?:already\\s+closed|closed)\\b`, 'i').test(output)
         && !/^(?:issue\s+)?already\s+closed\b/i.test(output)) throw error;

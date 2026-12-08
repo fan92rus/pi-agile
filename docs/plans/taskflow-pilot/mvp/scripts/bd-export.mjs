@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { BdBoundaryError, runBd, splitBeadsDirt, statusPaths } from './lib/bd-boundary.mjs';
+import { BdBoundaryError, normalizeAfterBdWrite, runBd, splitBeadsDirt, statusPaths } from './lib/bd-boundary.mjs';
 
 function run(command, args, cwd) {
   const r = spawnSync(command, args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
@@ -38,7 +38,9 @@ try {
   // .beads-only commit and the retry rounds. Unrelated dirt surfacing inside that window arrives
   // as UNRELATED_DIRT and gets the same tail-failure treatment the old post-commit check gave.
   try {
-    runBd(['export'], { repo, normalize: { message: 'chore: export beads issues' } });
+    runBd(['sync', '--flush-only'], { repo, normalize: false });
+    normalizeAfterBdWrite(repo, { message: 'chore: sync beads issues' });
+    if (run('git', ['remote'], repo).trim()) run('git', ['push'], repo);
   } catch (error) {
     if (error instanceof BdBoundaryError && error.code === 'UNRELATED_DIRT') {
       recordTailFailure(error.message, error.paths);

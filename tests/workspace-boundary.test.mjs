@@ -360,7 +360,7 @@ test('the campaign wires the fatal leaf path to the same cleanup entry as the su
     const rows = [{ id: 'T-hook', title: 'T-hook', status: 'open', description: 'Files: a.ts\nAcceptance: wire the hook' }];
     const run = async (args) => {
       if (args[0] === 'show') return JSON.stringify(rows.filter((row) => args.slice(1, -1).includes(row.id)));
-      assert.deepEqual(args.slice(0, 2), ['list', '--parent']);
+      assert.deepEqual(args, ['list', '--all', '--json']);
       return JSON.stringify([]);
     };
     const { def } = await buildCampaignDef({

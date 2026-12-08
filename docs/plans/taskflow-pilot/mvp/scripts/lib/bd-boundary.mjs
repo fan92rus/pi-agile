@@ -42,8 +42,8 @@ const DEFAULT_WRITE_TIMEOUT_MS = 120_000;
 
 /** Parse TF_MVP_BD_BIN the way every phase script always has: whitespace split, quotes stripped. */
 export function parseBdCommand(env = process.env) {
-  const raw = env.TF_MVP_BD_BIN || 'bd';
-  return (raw.match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
+  const raw = env.TF_MVP_BR_BIN || env.TF_MVP_BD_BIN || 'br';
+  return (raw.match(/"[^"]*"|'[^']*'|\S+/g) || ['br']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 }
 
 // Synchronous sleep without spawning a process: Atomics.wait is allowed on Node's main thread.
@@ -213,8 +213,8 @@ export function runBd(args, options = {}) {
   const next = filtered[actionIndex + 1];
   const target = TARGET_ACTIONS.has(action) && next !== undefined && !String(next).startsWith('-') ? next : undefined;
   const effectiveTimeoutMs = timeoutMs ?? (READ_ACTIONS.has(action) ? DEFAULT_READ_TIMEOUT_MS : DEFAULT_WRITE_TIMEOUT_MS);
-  const bdCmd = parseBdCommand(env);
-  const result = spawnSync(bdCmd[0], [...bdCmd.slice(1), ...filtered], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: effectiveTimeoutMs });
+  const brCmd = parseBdCommand(env);
+  const result = spawnSync(brCmd[0], [...brCmd.slice(1), ...filtered], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: effectiveTimeoutMs });
   if (result.error) {
     if (result.error.code === 'ETIMEDOUT' && action === 'close' && target) {
       let observedState = 'unavailable';
@@ -241,7 +241,7 @@ export function runBd(args, options = {}) {
     throw new BdBoundaryError(`bd ${action} failed to start: ${result.error.message}`, 'SPAWN_FAILED');
   }
   if (result.status !== 0) {
-    throw new BdBoundaryError(`bd ${action} exited ${result.status}: ${(result.stderr || result.stdout || '').trim()}`, 'BD_EXIT');
+    throw new BdBoundaryError(`br ${action} exited ${result.status}: ${(result.stderr || result.stdout || '').trim()}`, 'BD_EXIT');
   }
   log(`BD OK: ${action}${target ? ` ${target}` : ''}`);
   const shouldNormalize = normalize === undefined ? !READ_ACTIONS.has(action) : Boolean(normalize);

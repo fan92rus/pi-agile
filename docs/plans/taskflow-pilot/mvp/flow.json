@@ -63,8 +63,8 @@
     },
     "bdBin": {
       "type": "string",
-      "default": "bd",
-      "description": "bd executable; override with a shim for tests"
+      "default": "br",
+      "description": "br executable; override with a shim for tests"
     },
     "mergeLock": {
       "type": "string",

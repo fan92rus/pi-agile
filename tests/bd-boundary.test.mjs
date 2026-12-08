@@ -44,7 +44,7 @@ function writeBdFixture(dir, extraBody = '') {
   return { bin, log };
 }
 
-const bdEnv = (dir, bin) => ({ ...process.env, TF_MVP_BD_BIN: `"${process.execPath}" "${bin}"` });
+const bdEnv = (dir, bin) => ({ ...process.env, TF_MVP_BR_BIN: `"${process.execPath}" "${bin}"` });
 
 test('empty --description and missing/empty --body-file are refused unless explicitly allowed', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-boundary-validate-'));

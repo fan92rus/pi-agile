@@ -19,10 +19,15 @@ function fixture(t) {
     row('T-CLOSED', 'Files: c.mjs Acceptance: passes', 'closed'), row('T-NOACC', 'Files: c.mjs'),
   ].map((issue) => [issue.id, issue]));
   const children = { 'E-1': ['T-A', 'T-RU'], 'E-NOACC': ['T-NOACC'] };
+  let epic;
   const run = async ([command, ...args]) => {
-    if (command === 'show') return JSON.stringify(args.slice(0, -1).map((id) => rows.get(id)).filter(Boolean));
+    if (command === 'show') {
+      epic = args[0];
+      return JSON.stringify(args.slice(0, -1).map((id) => rows.get(id)).filter(Boolean));
+    }
     assert.equal(command, 'list');
-    return args[1] === 'E-BAD' ? '{bad' : JSON.stringify((children[args[1]] ?? []).map((id) => ({ id })));
+    assert.deepEqual(args, ['--all', '--json']);
+    return epic === 'E-BAD' ? '{bad' : JSON.stringify((children[epic] ?? []).map((id) => ({ id, parent: epic })));
   };
   return { repo, build: (selection) => buildCampaignDef({ repo, testCommand: 'npm test', ...selection }, { run }) };
 }
