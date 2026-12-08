@@ -16,15 +16,21 @@ export const INSTALLED_HOT_PATHS = new Set([
 ]);
 
 /**
- * Normalize a repo-relative scope entry. Returns null for absolute or escaping paths so callers
- * can reject them before checking forbidden prefixes or hot paths.
+ * Normalize a repo-relative scope entry without folding its case. Callers that compare against
+ * the lowercase hot-path set fold it themselves; callers that must preserve the on-disk spelling
+ * of a filesHint use this form directly.
  */
-export function normalizeScopePath(raw) {
+export function normalizeRepoRelativePath(raw) {
   const value = String(raw).replaceAll("\\", "/").replace(/^\.\//, "");
   if (!value || /^(?:[a-z]:|\/)/i.test(value)) return null;
-  const normalized = path.posix.normalize(value).toLowerCase();
+  const normalized = path.posix.normalize(value);
   if (normalized === ".." || normalized.startsWith("../")) return null;
   return normalized;
+}
+
+/** Lowercase form used by the installed-hot-path comparison. */
+export function normalizeScopePath(raw) {
+  return normalizeRepoRelativePath(raw)?.toLowerCase() ?? null;
 }
 
 /** Return the offending entry from filesHint, or null when the scope is campaign-safe. */

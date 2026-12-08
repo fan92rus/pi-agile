@@ -94,6 +94,13 @@ test('applyPlan refuses a body whose duplicate field markers survive the amendme
   assert.deepEqual(calls(fx.log).map((call) => call[0]), ['show']);
 });
 
+test('buildAmendedDescription writes the canonical on-disk register into the bd body', () => {
+  const body = buildAmendedDescription(
+    'Files: docs/campaign.md\nAcceptance: old',
+    { filesHint: 'docs/CAMPAIGN.md', acceptance: 'new' });
+  assert.match(body, /^Files: docs\/CAMPAIGN\.md\nAcceptance: new$/);
+});
+
 test('buildAmendedDescription fails when a required field is absent', () => {
   assert.throws(() => buildAmendedDescription('no fields here', {
     filesHint: 'a.mjs', acceptance: 'do it',

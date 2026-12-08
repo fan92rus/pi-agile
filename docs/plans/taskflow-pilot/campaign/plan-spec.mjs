@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { codeFields, guardrailConflict } from '../mvp/scripts/inline-leaf.mjs';
-import { INSTALLED_HOT_PATHS, normalizeScopePath } from '../mvp/scripts/lib/installed-hot-path.mjs';
+import { INSTALLED_HOT_PATHS, normalizeRepoRelativePath } from '../mvp/scripts/lib/installed-hot-path.mjs';
 
 const FORBIDDEN_PREFIXES = ['.beads/', '.taskflow-mvp/'];
 
@@ -19,9 +19,9 @@ function firstField(description, pattern) {
 function canonicalFilesHint(raw, repo, errors) {
   const canonical = [];
   for (const entry of String(raw).split(',').map((item) => item.trim()).filter(Boolean)) {
-    const normalized = normalizeScopePath(entry);
+    const normalized = normalizeRepoRelativePath(entry);
     if (!normalized) { errors.push(`amendment: absolute or escaping path ${entry}`); continue; }
-    const repoReal = fs.realpathSync(repo);
+    const repoReal = fs.realpathSync.native(repo);
     const target = path.resolve(repoReal, normalized);
     let existing = target;
     const suffix = [];
@@ -29,7 +29,7 @@ function canonicalFilesHint(raw, repo, errors) {
       suffix.unshift(path.basename(existing));
       existing = path.dirname(existing);
     }
-    const resolvedTarget = path.resolve(fs.realpathSync(existing), ...suffix);
+    const resolvedTarget = path.resolve(fs.realpathSync.native(existing), ...suffix);
     const relative = path.relative(repoReal, resolvedTarget).replaceAll('\\', '/');
     if (!relative || relative === '..' || relative.startsWith('../') || path.isAbsolute(relative)) {
       errors.push(`amendment: path escapes repo ${entry}`);

@@ -17,12 +17,19 @@ export function normalizePath(file) {
   return String(file).replaceAll('\\', '/').replace(/^\.\//, '');
 }
 
+// Windows paths differ only by case for the same file; gates must not invent an out-of-scope
+// leaf because a bd hint was written with the wrong register (pi-agile-auu.5, pi-agile-teu).
+// POSIX keeps the historical byte-exact comparison.
+const comparePath = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
+const sameOrPrefix = (file, prefix) => file === prefix || file.startsWith(`${prefix}/`);
+const sameRawPrefix = (file, prefix) => file === prefix || file.startsWith(prefix);
+
 export function inScope(file, hints) {
-  const target = normalizePath(file);
+  const target = comparePath(normalizePath(file));
   return hints.some((hint) => {
-    const clean = normalizePath(hint).replace(/\/$/, '');
+    const clean = comparePath(normalizePath(hint).replace(/\/$/, ''));
     if (!clean) return false;
-    return target === clean || target.startsWith(`${clean}/`);
+    return sameOrPrefix(target, clean);
   });
 }
 
@@ -37,11 +44,12 @@ export function classifyChanges({ changed, hints, ignored = PIPELINE_IGNORED, fo
   const cleanHints = (hints || []).map(normalizePath).filter(Boolean);
   for (const raw of changed || []) {
     const file = normalizePath(raw);
-    if (!file || seen.has(file)) continue;
-    seen.add(file);
-    if (ignored.some((prefix) => file === prefix || file.startsWith(prefix))) {
+    const key = comparePath(file);
+    if (!file || seen.has(key)) continue;
+    seen.add(key);
+    if (ignored.some((prefix) => sameRawPrefix(comparePath(file), comparePath(prefix)))) {
       buckets.ignored.push(file);
-    } else if (forbidden.some((prefix) => file === prefix || file.startsWith(prefix))) {
+    } else if (forbidden.some((prefix) => sameRawPrefix(comparePath(file), comparePath(prefix)))) {
       buckets.forbidden.push(file);
     } else if (cleanHints.length && inScope(file, cleanHints)) {
       buckets.scoped.push(file);

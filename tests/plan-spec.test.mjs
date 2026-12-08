@@ -138,3 +138,19 @@ test('installedHotPathScope is shared with the launch-time guard', () => {
     'docs/plans/taskflow-pilot/mvp/scripts/merge.mjs');
   assert.equal(installedHotPathScope('tests/foo.test.mjs'), null);
 });
+
+test('validatePlanSpec preserves the on-disk register of filesHint on win32', (t) => {
+  if (process.platform !== 'win32') return t.skip('requires a case-insensitive filesystem');
+  const repo = repoFixture(t);
+  fs.writeFileSync(path.join(repo, 'docs', 'CAMPAIGN.md'), '');
+  const result = validatePlanSpec({
+    plan: plan({ amendment: { filesHint: 'docs/campaign.md', acceptance: 'ok' } }),
+    repo,
+    original: 'Files: docs/campaign.md\nAcceptance: old',
+  });
+  assert.equal(result.filesHint, 'docs/CAMPAIGN.md');
+  assert.throws(() => validatePlanSpec({
+    plan: plan({ amendment: { filesHint: 'docs/campaign.md,../outside.mjs', acceptance: 'ok' } }),
+    repo,
+  }), /absolute or escaping path/);
+});

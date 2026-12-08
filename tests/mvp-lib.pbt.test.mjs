@@ -203,6 +203,20 @@ test('change-set normalises paths and de-duplicates (kills normalisation mutants
   assert.match(describeChangeSetProblem({ forbidden: [], outOfScope: ['x'], scoped: [], ignored: [] }), /file outside filesHint: x/);
 });
 
+test('change-set compares paths case-insensitively on win32 only', (t) => {
+  if (process.platform !== 'win32') {
+    assert.equal(inScope('docs/CAMPAIGN.md', ['docs/campaign.md']), false);
+    return;
+  }
+  const buckets = classifyChanges({
+    changed: ['docs/CAMPAIGN.md', 'docs/OTHER.md', '.BEADS/issues.jsonl'],
+    hints: ['docs/campaign.md'],
+  });
+  assert.deepEqual(buckets.scoped, ['docs/CAMPAIGN.md']);
+  assert.deepEqual(buckets.ignored, ['.BEADS/issues.jsonl']);
+  assert.deepEqual(buckets.outOfScope, ['docs/OTHER.md']);
+});
+
 test('the command parser reports the resolved executable and shell need', () => {
   const node = parseCommand('node --test "a b"');
   assert.equal(node.executable, 'node');
