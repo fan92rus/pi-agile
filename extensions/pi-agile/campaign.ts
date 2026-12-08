@@ -9,7 +9,7 @@ import * as inlineLeaf from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-
 import type { LeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 import { installedHotPathScope } from "../../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs";
 import { parseResumeCheckpoint, resumePlan } from "../../docs/plans/taskflow-pilot/mvp/scripts/lib/resume-plan.mjs";
-import { listChildIds, readEpic, runBd, showIssues, type BdIssue, type BdRunner } from "./bd.ts";
+import { listChildIds, readEpic, runBr, showIssues, type BrIssue, type BrRunner } from "./br.ts";
 import { packageRoot, readVersion } from "./taskflow-install.ts";
 
 const { buildLeaf, codeFields, loadTemplates, safeId } = inlineLeaf;
@@ -24,8 +24,8 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
   concurrency?: number;
   worktreeRoot?: string;
   mergeLock?: string;
-  /** bd command line for leaf phases (TF_MVP_BD_BIN); multi-token, e.g. "bd --db <path>" for campaigns whose repo has no .beads database. */
-  bdBin?: string;
+  /** br command line for leaf phases (TF_MVP_BR_BIN); multi-token, e.g. "br --db <path>" for campaigns whose repo has no .beads database. */
+  brBin?: string;
   /** Diagnostic run: record reviewer tool calls in Pi session transcripts. */
   debug?: boolean;
 };
@@ -34,7 +34,7 @@ const pilotDir = fileURLToPath(new URL("../../docs/plans/taskflow-pilot/", impor
 const slash = (value: string) => value.replaceAll("\\", "/");
 const phaseRunnerScript = slash(path.join(pilotDir, "mvp", "scripts", "phase-runner.mjs"));
 
-type Leaf = Pick<BdIssue, "id" | "title"> & ReturnType<typeof codeFields>;
+type Leaf = Pick<BrIssue, "id" | "title"> & ReturnType<typeof codeFields>;
 
 function orderLeaves(leaves: Map<string, Leaf>, blockers: Map<string, string[]>): Leaf[] {
   const ordered: Leaf[] = [];
@@ -44,7 +44,7 @@ function orderLeaves(leaves: Map<string, Leaf>, blockers: Map<string, string[]>)
     if (visited.has(id)) return;
     if (visiting.has(id)) {
       const chain = [...visiting];
-      throw new Error(`bd dependency cycle: ${[...chain.slice(chain.indexOf(id)), id].join(" -> ")}`);
+      throw new Error(`br dependency cycle: ${[...chain.slice(chain.indexOf(id)), id].join(" -> ")}`);
     }
     visiting.add(id);
     for (const dep of blockers.get(id) ?? []) visit(dep);
@@ -141,8 +141,8 @@ export function assertHotPathExports(mod: unknown = inlineLeaf): void {
   throw new Error(`Cannot build campaign: hot-path export missing ${missing.join(", ")}; extension path ${root}; version ${version}; git HEAD ${head}`);
 }
 
-/** Read bd and packaged templates, but do not generate flow files or materialize runtime artifacts. */
-export async function buildCampaignDef(input: CampaignInput, { run = runBd, headSha, diffSha256, hotPathModule = inlineLeaf }: { run?: BdRunner; headSha?: () => string | undefined; diffSha256?: () => string | undefined; hotPathModule?: unknown } = {}) {
+/** Read br and packaged templates, but do not generate flow files or materialize runtime artifacts. */
+export async function buildCampaignDef(input: CampaignInput, { run = runBr, headSha, diffSha256, hotPathModule = inlineLeaf }: { run?: BrRunner; headSha?: () => string | undefined; diffSha256?: () => string | undefined; hotPathModule?: unknown } = {}) {
   assertHotPathExports(hotPathModule);
   const epic = input.epic?.trim();
   if (Boolean(epic) === Boolean(input.tasks)) throw new Error("provide exactly one of epic or tasks");
@@ -163,10 +163,10 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd, head
   const root = path.resolve(input.worktreeRoot ?? path.join(tmpdir(), `pi-agile-worktrees-${repoKey}`));
   const ids = [...new Set((input.tasks ?? []).map((id) => id.trim()).filter(Boolean))];
   for (const id of epic ? [epic] : ids) {
-    if (!safeId.test(id)) throw new Error(`unsafe bd id: ${id}`);
+    if (!safeId.test(id)) throw new Error(`unsafe br id: ${id}`);
   }
   const notes: string[] = [];
-  let candidates: BdIssue[];
+  let candidates: BrIssue[];
   let nonLeaves: string[] = [];
   if (epic) {
     ({ leaves: candidates, nonLeaves } = await readEpic(run, epic, repo));
@@ -175,15 +175,15 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd, head
     candidates = [];
     for (const id of ids) {
       const issue = shown.get(id);
-      if (!issue) throw new Error(`task ${id} not found in bd`);
+      if (!issue) throw new Error(`task ${id} not found in br`);
       if ((await listChildIds(run, id, repo)).length) notes.push(`skipped ${id}: not a leaf`);
       else candidates.push(issue);
     }
   }
-  const leaves = new Map<string, BdIssue & Leaf>();
+  const leaves = new Map<string, BrIssue & Leaf>();
   const closed = new Set<string>();
   for (const issue of candidates) {
-    if (!safeId.test(issue.id)) throw new Error(`unsafe bd id: ${issue.id}`);
+    if (!safeId.test(issue.id)) throw new Error(`unsafe br id: ${issue.id}`);
     if (issue.status === "closed") {
       closed.add(issue.id);
       continue;
@@ -206,7 +206,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd, head
       leaves.set(issue.id, { ...issue, ...parsed });
     } else notes.push(`skipped ${issue.id}: missing a non-empty Files:/Файлы: or Acceptance: field`);
   }
-  if (!leaves.size) throw new Error(`${epic ? `epic ${epic}` : "task selection"} has no eligible open bd leaves`);
+  if (!leaves.size) throw new Error(`${epic ? `epic ${epic}` : "task selection"} has no eligible open br leaves`);
   if (nonLeaves?.length) notes.push(`epic ${epic}: children with their own children are NOT campaign leaves: ${nonLeaves.join(", ")}`);
 
   if (concurrency > 1) {
@@ -230,7 +230,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd, head
   const leafIds = ordered.map((leaf) => leaf.id);
   const name = `agile-campaign-${epic ?? hash(leafIds.join(","))}`;
   // Tail diagnostics are keyed by campaign launch, so a later rerun cannot erase or
-  // inherit an earlier run's failure artifact for the same bd id.
+  // inherit an earlier run's failure artifact for the same br id.
   const tailRunId = randomUUID().replaceAll("-", "");
   const mergeLock = slash(path.resolve(input.mergeLock ?? path.join(tmpdir(), `tf-leaf-mvp-merge-${repoKey}.lock`)));
   const templates = await loadTemplates();
@@ -274,7 +274,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd, head
     const branch = `tf-campaign/${leaf.id}`;
     const def = buildLeaf(leaf, templates, {
       repo, mergeLock, taskId: leaf.id, filesHint: leaf.filesHint, runId: tailRunId,
-      ...(input.bdBin?.trim() ? { bdBin: input.bdBin.trim() } : {}),
+      ...(input.brBin?.trim() ? { brBin: input.brBin.trim() } : {}),
       worktreeCwd, branch,
       acceptanceFile: `${packetDir}/acceptance.md`, criteriaFile: `${packetDir}/criteria.md`,
       testCommand: input.testCommand, sessionId: `${sessionId}-worker`, plannerSessionId: `${sessionId}-planner`,
@@ -282,7 +282,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBd, head
     }, model, reviewerModel, false, input.debug === true);
     const resume = readResume(worktreeCwd);
     if (resume.verdict.startsWith("resume at ") && resume.runId) {
-      const kept = new Set(["prepare-packet", "preflight", "gates", "gates-retry", "recheck", "merge-gate", "merge", "bd-owner", "bd-export", "report", "cleanup"]);
+      const kept = new Set(["prepare-packet", "preflight", "gates", "gates-retry", "recheck", "merge-gate", "merge", "br-owner", "br-export", "report", "cleanup"]);
       def.phases = def.phases
         .filter((phase) => kept.has(phase.id))
         .map((phase) => ({ ...phase, dependsOn: (phase.dependsOn ?? []).filter((dependency: string) => kept.has(dependency)) }));

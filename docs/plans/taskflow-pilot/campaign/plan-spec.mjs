@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Deterministic gate for the prelaunch plan stage. No bd, no git, no agent calls. */
+/** Deterministic gate for the prelaunch plan stage. No br, no git, no agent calls. */
 
 import fs from 'node:fs';
 import path from 'node:path';

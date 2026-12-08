@@ -15,19 +15,19 @@ function fixture(t, { amendedFiles = 'docs/x.mjs,tests/parser.test.mjs', amended
   fs.writeFileSync(path.join(dir, 'docs', 'x.mjs'), '');
   const originalFile = path.join(dir, 'original.md');
   fs.writeFileSync(originalFile, bodyOriginal);
-  const shim = path.join(dir, 'bd-shim.mjs');
+  const shim = path.join(dir, 'br-shim.mjs');
   fs.writeFileSync(shim, [
     "import fs from 'node:fs';",
     "const log = process.env.PLAN_APPLY_LOG;",
     "const args = process.argv.slice(2);",
     "fs.appendFileSync(log, JSON.stringify(args) + '\\n');",
     "if (args[0] === 'show') process.stdout.write(JSON.stringify([{id: 'T', description: fs.readFileSync(process.env.PLAN_APPLY_ORIGINAL_FILE, 'utf8')}]));",
-    "if (args[0] === 'update') fs.writeFileSync(process.env.PLAN_APPLY_BODY_OUT, fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'));",
+    "if (args[0] === 'update') fs.writeFileSync(process.env.PLAN_APPLY_BODY_OUT, fs.readFileSync(args[args.indexOf('--description-file') + 1], 'utf8'));",
   ].join('\n'));
   const log = path.join(dir, 'calls.log');
   fs.writeFileSync(log, '');
   const bodyOut = path.join(dir, 'body.md');
-  process.env.TF_MVP_BD_BIN = `"${process.execPath}" "${shim}"`;
+  process.env.TF_MVP_BR_BIN = `"${process.execPath}" "${shim}"`;
   process.env.PLAN_APPLY_LOG = log;
   process.env.PLAN_APPLY_ORIGINAL_FILE = originalFile;
   process.env.PLAN_APPLY_BODY_OUT = bodyOut;
@@ -49,7 +49,7 @@ function fixture(t, { amendedFiles = 'docs/x.mjs,tests/parser.test.mjs', amended
 
 const calls = (log) => fs.readFileSync(log, 'utf8').split(/\r?\n/).filter(Boolean).map(JSON.parse);
 
-test('applyPlan replaces only the two fields and preserves the rest of the bd body', (t) => {
+test('applyPlan replaces only the two fields and preserves the rest of the br body', (t) => {
   const fx = fixture(t);
   const result = applyPlan({ repo: fx.dir, leafId: 'T', planFile: fx.planFile });
   assert.deepEqual(result, { applied: true, filesHint: fx.plan.filesHint, acceptance: fx.plan.acceptance });
@@ -68,7 +68,7 @@ test('applyPlan is a no-op when the amendment changes nothing', (t) => {
   assert.deepEqual(calls(fx.log).map((call) => call[0]), ['show']);
 });
 
-test('applyPlan refuses a tampered sha256 before any bd write', (t) => {
+test('applyPlan refuses a tampered sha256 before any br write', (t) => {
   const fx = fixture(t);
   const tampered = { ...fx.plan, sha256: '0'.repeat(64) };
   const file = path.join(fx.dir, 'tampered.json');
@@ -94,7 +94,7 @@ test('applyPlan refuses a body whose duplicate field markers survive the amendme
   assert.deepEqual(calls(fx.log).map((call) => call[0]), ['show']);
 });
 
-test('buildAmendedDescription writes the canonical on-disk register into the bd body', () => {
+test('buildAmendedDescription writes the canonical on-disk register into the br body', () => {
   const body = buildAmendedDescription(
     'Files: docs/campaign.md\nAcceptance: old',
     { filesHint: 'docs/CAMPAIGN.md', acceptance: 'new' });

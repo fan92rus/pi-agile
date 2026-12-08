@@ -65,9 +65,9 @@ function makeRepo(dir) {
   return { repo, git };
 }
 
-/** The env every preflight/cleanup/merge fixture needs; `bd` is replaced by a shim that exits 0. */
+/** The env every preflight/cleanup/merge fixture needs; `br` is replaced by a shim that exits 0. */
 function phaseEnv(dir, { repo, worktree, script, extra = {} }) {
-  const shim = path.join(dir, 'bd-shim.mjs');
+  const shim = path.join(dir, 'br-shim.mjs');
   fs.writeFileSync(shim, 'console.log("{}");\n');
   const acceptance = path.join(dir, 'acceptance.md');
   const criteria = path.join(dir, 'criteria.md');
@@ -81,9 +81,9 @@ function phaseEnv(dir, { repo, worktree, script, extra = {} }) {
     TF_MVP_TASK_ID: 'test-1',
     TF_MVP_ACCEPTANCE_FILE: acceptance,
     TF_MVP_CRITERIA_FILE: criteria,
-    // `bd` is split on whitespace, so process.execPath ("C:\Program Files\...") would be torn in
+    // `br` is split on whitespace, so process.execPath ("C:\Program Files\...") would be torn in
     // half; bare `node` is on PATH and the shim lives in a space-free temp dir.
-    TF_MVP_BD_BIN: `node ${shim}`,
+    TF_MVP_BR_BIN: `node ${shim}`,
     ...extra,
   };
 }

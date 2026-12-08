@@ -36,8 +36,8 @@ test('preflight links the base node_modules into the worktree, so gates can run 
     assert.equal(git(['add', '.']).status, 0);
     assert.equal(git(['commit', '-qm', 'base']).status, 0);
 
-    // bd shim: preflight only needs `show <id> --json` to exit 0.
-    const shim = path.join(dir, 'bd-shim.mjs');
+    // br shim: preflight only needs `show <id> --json` to exit 0.
+    const shim = path.join(dir, 'br-shim.mjs');
     fs.writeFileSync(shim, 'console.log("{}");\n');
     const acceptance = path.join(dir, 'acceptance.md');
     const criteria = path.join(dir, 'criteria.md');
@@ -55,9 +55,9 @@ test('preflight links the base node_modules into the worktree, so gates can run 
         TF_MVP_TASK_ID: 'test-1',
         TF_MVP_ACCEPTANCE_FILE: acceptance,
         TF_MVP_CRITERIA_FILE: criteria,
-        // `bd` is split on whitespace, so process.execPath ("C:\Program Files\...") would be
+        // `br` is split on whitespace, so process.execPath ("C:\Program Files\...") would be
         // torn in half; bare `node` is on PATH and the shim lives in a space-free temp dir.
-        TF_MVP_BD_BIN: `node ${shim}`,
+        TF_MVP_BR_BIN: `node ${shim}`,
       },
     });
     assert.equal(result.status, 0, `preflight failed: ${result.stderr || result.stdout}`);
@@ -83,9 +83,9 @@ test('preflight links the base node_modules into the worktree, so gates can run 
         TF_MVP_TASK_ID: 'test-1',
         TF_MVP_ACCEPTANCE_FILE: acceptance,
         TF_MVP_CRITERIA_FILE: criteria,
-        // `bd` is split on whitespace, so process.execPath ("C:\Program Files\...") would be
+        // `br` is split on whitespace, so process.execPath ("C:\Program Files\...") would be
         // torn in half; bare `node` is on PATH and the shim lives in a space-free temp dir.
-        TF_MVP_BD_BIN: `node ${shim}`,
+        TF_MVP_BR_BIN: `node ${shim}`,
       },
     });
     assert.equal(again.status, 0, `second preflight failed: ${again.stderr || again.stdout}`);

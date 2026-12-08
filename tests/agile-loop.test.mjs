@@ -23,7 +23,7 @@ import { mergeBranch } from "../workflows/merge-branch.mjs";
 
 const T = (name, fn) => test(name, { timeout: 15000 }, fn);
 
-T("bd files_hint comes from the shared field parser: the Files:/Файлы: field wins, prose paths never do", async () => {
+T("br files_hint comes from the shared field parser: the Files:/Файлы: field wins, prose paths never do", async () => {
   async function hintFor(id, rationale, over = {}) {
     const routes = makeRuns([
       { match: K.work, handle: ok(workOut()) },
@@ -31,7 +31,7 @@ T("bd files_hint comes from the shared field parser: the Files:/Файлы: fiel
       { match: K.merge, handle: ok(mergeOut()) },
     ]);
     const leaf = { id, title: id, rationale, acceptance: "gate", files_hint: "", deps: [], open: true, ...over };
-    const out = await runCampaign(baseArgs({ taskSource: "bd-epic", bdEpic: "hint-epic", doneWhen: "bd-epic-closed", bdTasks: [leaf], maxSprints: 1 }), routes, makeState());
+    const out = await runCampaign(baseArgs({ taskSource: "br-epic", brEpic: "hint-epic", doneWhen: "br-epic-closed", brTasks: [leaf], maxSprints: 1 }), routes, makeState());
     assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
     return routes.spec(K.work).spec.task;
   }
@@ -89,7 +89,7 @@ T("happy path: 1 task -> worktree isolation even solo, merge preflight + journal
   assert.ok(/git worktree add/.test(work.spec.task), "single task is ALSO worktree-isolated (main copy never switched)");
   assert.ok(!/git checkout main && git checkout -b/.test(work.spec.task), "no main-copy branch switch");
   assert.ok(work.spec.task.includes("npm test"), "gate command in worker brief");
-  assert.match(work.spec.task, /NEVER run `bd close` or `bd reopen`/, "worker brief prohibits leaf close/reopen");
+  assert.match(work.spec.task, /NEVER run `br close` or `br reopen`/, "worker brief prohibits leaf close/reopen");
   const merge = runs.spec(K.merge);
   assert.ok(merge.spec.task.includes("workflows/merge-branch.mjs"), "merge brief invokes deterministic CLI");
   assert.ok(merge.spec.task.includes("--approved-sha"), "CLI command carries approved SHA");
@@ -916,14 +916,14 @@ T("contract: review brief carries the runtime-boundary rule (harness-green is no
 
 T("contract: work/rework/repair briefs carry the no-scratch-debug diagnostic rule", async () => {
   // ys9/wave-5 precedent: workers twice burned 250k+ tokens on self-written helper
-  // scripts (bd-cursor ys9, debug-tracker.mjs). Workers read BRIEFS, not AGENTS.md,
+  // scripts (br-cursor ys9, debug-tracker.mjs). Workers read BRIEFS, not AGENTS.md,
   // so the diagnostic rule must ride in EVERY implementation-round brief: work,
   // rework (both fix-only and legacy share the tail) and the ledger repair ceremony.
   // Diagnosis goes through EXISTING commands; scratch scripts need explicit
   // justification in the final report.
   const assertRule = (task, label) => {
     assert.ok(task.includes("NO SCRATCH DEBUG SCRIPTS"), label + " names the no-scratch-debug rule");
-    assert.ok(task.includes("bd list --json") && task.includes("bd show"), label + " names the existing bd commands");
+    assert.ok(task.includes("br list --json") && task.includes("br show"), label + " names the existing br commands");
     assert.ok(task.includes("node --test"), label + " names node --test (with a timeout) as the existing command");
     assert.ok(task.includes("debug-*.mjs"), label + " names the forbidden scratch scripts (debug-*.mjs)");
     assert.ok(task.includes("temp-file+node:fs"), label + " names the temp-file+node:fs scripting pattern");
@@ -1541,8 +1541,8 @@ const analysisLeaf = (id, over = {}) => falconLeaf(id, Object.assign({
   rationale: "deliverable: analysis\nWrite the analysis report.", files_hint: ".ignored/report.md",
 }, over));
 
-T("no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with bd close and no git commit", async () => {
-  const runs = tierRuns({ merge: ok(mergeOut({ merged: true, checks_ok: true, journal_written: true, merge_commit: "", bd_closed: true })) });
+T("no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with br close and no git commit", async () => {
+  const runs = tierRuns({ merge: ok(mergeOut({ merged: true, checks_ok: true, journal_written: true, merge_commit: "", br_closed: true })) });
   const out = await runCampaign(tierArgs([analysisLeaf("analysis-a")]), runs, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(out.res.tasks[0].verdict, "merged");
@@ -1558,14 +1558,14 @@ T("no-code analysis leaf (marker in rationale, artifact in ignored path): work+r
   assert.match(merge, /NO-CODE ANALYSIS MERGE/);
   assert.match(merge, /NO git commit is created/);
   assert.ok(!/merge-branch\.mjs/.test(merge), "the merge-branch CLI does not run on the no-code path");
-  assert.match(merge, /bd close analysis-a /, "merger closes the bd leaf");
-  assert.match(merge, /bd_closed/);
-  assert.ok(out.res.log.some((l) => /merge bd-close closed analysis-a in bd/.test(l)), "bd close confirmed: " + JSON.stringify(out.res.log));
+  assert.match(merge, /br close analysis-a /, "merger closes the br leaf");
+  assert.match(merge, /br_closed/);
+  assert.ok(out.res.log.some((l) => /merge br-close closed analysis-a in br/.test(l)), "br close confirmed: " + JSON.stringify(out.res.log));
   assert.equal(runs.count(K.merge), 1, "exactly one no-code merge child");
 });
 
 T("K2: no-code merged deletes its own branch - brief gates on git cherry and git branch -D; a deleted branch is not kept", async () => {
-  const runs = tierRuns({ merge: ok(mergeOut({ merged: true, checks_ok: true, journal_written: true, merge_commit: "", bd_closed: true, branch_deleted: true })) });
+  const runs = tierRuns({ merge: ok(mergeOut({ merged: true, checks_ok: true, journal_written: true, merge_commit: "", br_closed: true, branch_deleted: true })) });
   const out = await runCampaign(tierArgs([analysisLeaf("analysis-k2")]), runs, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(out.res.tasks[0].verdict, "merged");
@@ -1609,7 +1609,7 @@ T("no-code marker past the first 300 chars of the description does not select th
   assert.equal(runs.count(K.merge), 0, "rejected empty diff is not merged");
 });
 
-T("BD snapshot mapping preserves long acceptance clauses in work and review briefs", async () => {
+T("BR snapshot mapping preserves long acceptance clauses in work and review briefs", async () => {
   const clause = Array.from({ length: 8 }, (_, i) => `criterion-${i + 1}: ${"x".repeat(45)}`).join("; ");
   assert.ok(clause.length > 300);
   const leaf = { id: "long-a", title: "long acceptance", rationale: "why", acceptance: clause, files_hint: "src/a.txt", deps: [], open: true };
@@ -1618,7 +1618,7 @@ T("BD snapshot mapping preserves long acceptance clauses in work and review brie
     { match: K.review, handle: ok(reviewOk()) },
     { match: K.merge, handle: ok(mergeOut()) },
   ]);
-  const out = await runCampaign(baseArgs({ taskSource: "bd-epic", bdEpic: "long-epic", doneWhen: "bd-epic-closed", bdTasks: [leaf], maxSprints: 1 }), routes, makeState());
+  const out = await runCampaign(baseArgs({ taskSource: "br-epic", brEpic: "long-epic", doneWhen: "br-epic-closed", brTasks: [leaf], maxSprints: 1 }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.ok(routes.spec(K.work).spec.task.includes(clause), "all acceptance clauses reach worker");
   assert.ok(routes.spec(K.review).spec.task.includes(clause), "all acceptance clauses reach reviewer");
@@ -1626,13 +1626,13 @@ T("BD snapshot mapping preserves long acceptance clauses in work and review brie
   assert.ok(WORKFLOW_SRC.includes("acceptance = the complete test/contract clause"));
 });
 
-// --- toy-falcon: FICTIONAL bd-epic federation fixtures (no real bd touched) ---
+// --- toy-falcon: FICTIONAL br-epic federation fixtures (no real br touched) ---
 const falconLeaf = (id, over = {}) => Object.assign({
   id, title: "falcon: " + id, rationale: "why " + id, acceptance: "gate " + id,
   files_hint: "src/a.txt", deps: [], open: true,
 }, over);
 
-T("toy-falcon bd-epic: snapshot tasks, deps respected, curator/discovery skipped", async () => {
+T("toy-falcon br-epic: snapshot tasks, deps respected, curator/discovery skipped", async () => {
   let cursorCalls = 0;
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
@@ -1648,13 +1648,13 @@ T("toy-falcon bd-epic: snapshot tasks, deps respected, curator/discovery skipped
       } },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 2, maxSprints: 3,
-    bdTasks: [falconLeaf("fal-a"), falconLeaf("fal-b", { deps: ["fal-a"] }), falconLeaf("fal-c")],
+    brTasks: [falconLeaf("fal-a"), falconLeaf("fal-b", { deps: ["fal-a"] }), falconLeaf("fal-c")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
-  assert.equal(routes.count(/-discovery$/), 0, "discovery skipped in bd-epic mode");
-  assert.equal(routes.count(/-curator$/), 0, "curator skipped in bd-epic mode");
+  assert.equal(routes.count(/-discovery$/), 0, "discovery skipped in br-epic mode");
+  assert.equal(routes.count(/-curator$/), 0, "curator skipped in br-epic mode");
   const ids = out.res.tasks.map((r) => r.id).sort();
   assert.deepEqual(ids, ["fal-a", "fal-b", "fal-c"], "all three leaves executed");
   const b = out.res.tasks.find((r) => r.id === "fal-b");
@@ -1663,8 +1663,8 @@ T("toy-falcon bd-epic: snapshot tasks, deps respected, curator/discovery skipped
   assert.equal(out.res.stopReason, "epic-closed");
 });
 
-T("toy-falcon sprint-1 start: args.bdTasks snapshot -> first child is work (NO initial boundary); empty snapshot -> boundary starts", async () => {
-  // Driver pre-counts the mapping, so a campaign launched WITH a non-empty bdTasks
+T("toy-falcon sprint-1 start: args.brTasks snapshot -> first child is work (NO initial boundary); empty snapshot -> boundary starts", async () => {
+  // Driver pre-counts the mapping, so a campaign launched WITH a non-empty brTasks
   // snapshot must go straight to sprint-1 work children (the initial boundary child
   // would only re-derive what args already carries); an EMPTY snapshot still starts
   // with the boundary child (it refreshes the snapshot). Sprints 2+ keep the boundary:
@@ -1676,14 +1676,14 @@ T("toy-falcon sprint-1 start: args.bdTasks snapshot -> first child is work (NO i
     { match: K.boundary, handle: ok({ leaves: [] }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 2, maxSprints: 2,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   // the campaign-start report-schema writer (R1) precedes every sprint; it is not a sprint child
   const starts = out.events.filter((e) => e.t === "start" && !/^report-schema/.test(e.key) && !K.mainStatus.test(e.key)).map((e) => e.key);
-  assert.ok(/^s1-t1-work$/.test(starts[0]), "with args.bdTasks the first launched child of sprint 1 is work: " + JSON.stringify(starts));
+  assert.ok(/^s1-t1-work$/.test(starts[0]), "with args.brTasks the first launched child of sprint 1 is work: " + JSON.stringify(starts));
   assert.equal(starts.filter((k) => /^s1-boundary/.test(k)).length, 0, "no initial boundary/cursor child at sprint 1 on an args snapshot");
   assert.equal(routes.count(/^s2-boundary$/), 1, "sprint 2 boundary logic unchanged (janitor + refresh after a merge)");
 
@@ -1694,8 +1694,8 @@ T("toy-falcon sprint-1 start: args.bdTasks snapshot -> first child is work (NO i
     { match: K.boundary, handle: ok({ leaves: [falconLeaf("fal-a")] }) },
   ]);
   const out2 = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
-    sprintTasks: 2, maxSprints: 1, bdTasks: [],
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
+    sprintTasks: 2, maxSprints: 1, brTasks: [],
   }), routes2, makeState());
   assert.ok(!out2.err, "workflow threw: " + (out2.err && out2.err.message));
   const starts2 = out2.events.filter((e) => e.t === "start" && !/^report-schema/.test(e.key) && !K.mainStatus.test(e.key)).map((e) => e.key);
@@ -1708,8 +1708,8 @@ T("toy-falcon doneWhen: closed epic costs zero children", async () => {
     { match: K.boundary, handle: boom("boundary must never launch") },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed", maxSprints: 2,
-    bdTasks: [falconLeaf("fal-x", { open: false })],
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed", maxSprints: 2,
+    brTasks: [falconLeaf("fal-x", { open: false })],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(out.events.filter((e) => e.type === "start").length, 0, "zero child launches on a closed epic");
@@ -1717,7 +1717,7 @@ T("toy-falcon doneWhen: closed epic costs zero children", async () => {
   assert.equal(out.res.stopReason, "epic-closed");
 });
 
-T("toy-falcon growth: bd-cursor refresh picks up a new leaf mid-campaign", async () => {
+T("toy-falcon growth: br-cursor refresh picks up a new leaf mid-campaign", async () => {
   let calls = 0;
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
@@ -1731,9 +1731,9 @@ T("toy-falcon growth: bd-cursor refresh picks up a new leaf mid-campaign", async
       } },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 2, maxSprints: 3,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   const g = out.res.tasks.find((r) => r.id === "fal-g");
@@ -1752,7 +1752,7 @@ T("toy-falcon stale cursor: merged leaves never re-run when snapshot lags the dr
     { match: K.merge, handle: ok(mergeOut()) },
     { match: K.boundary, handle: async () => {
         cursorCalls++;
-        // call 1 (sprint 2): STALE - the driver has not closed fal-a/fal-c in bd
+        // call 1 (sprint 2): STALE - the driver has not closed fal-a/fal-c in br
         // yet, although sprint 1 merged both. ready must exclude doneIds anyway.
         // call 2 (sprint 3): driver caught up -> all closed -> epic-closed.
         return cursorCalls === 1
@@ -1761,9 +1761,9 @@ T("toy-falcon stale cursor: merged leaves never re-run when snapshot lags the dr
       } },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 3, maxSprints: 4,
-    bdTasks: [falconLeaf("fal-a"), falconLeaf("fal-b", { deps: ["fal-a"] }), falconLeaf("fal-c")],
+    brTasks: [falconLeaf("fal-a"), falconLeaf("fal-b", { deps: ["fal-a"] }), falconLeaf("fal-c")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   const ids = out.res.tasks.map((r) => r.id);
@@ -1778,7 +1778,7 @@ T("toy-falcon stale cursor: merged leaves never re-run when snapshot lags the dr
 // --- П6: неизмеримый критерий не выдаётся в работу ---------------------------------
 // A leaf whose acceptance demands a visual/pixel judgment (CR marker: совпад/не изменя/
 // pixel/макет/визуальн) is issued into work ONLY with a declared measurement method
-// (bd "Метод измерения:" line -> measure). Without one the reviewer could never evidence
+// (br "Метод измерения:" line -> measure). Without one the reviewer could never evidence
 // the criterion from a diff or the gate - the leaf is withheld from the sprint and the
 // campaign report carries CRITERION-NOT-MEASURABLE with the leaf id.
 T("toy-falcon П6: visual-criterion leaf without measure is NOT issued (CRITERION-NOT-MEASURABLE in the report); plain leaf unchanged", async () => {
@@ -1788,9 +1788,9 @@ T("toy-falcon П6: visual-criterion leaf without measure is NOT issued (CRITERIO
     { match: K.merge, handle: ok(mergeOut()) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 2, maxSprints: 1,
-    bdTasks: [
+    brTasks: [
       falconLeaf("fal-px", { acceptance: "баннер визуально совпадает с макетом" }),
       falconLeaf("fal-a"),
     ],
@@ -1813,9 +1813,9 @@ T("toy-falcon П6: visual-criterion leaf WITH measure is issued; the reviewer br
     { match: K.merge, handle: ok(mergeOut()) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 2, maxSprints: 1,
-    bdTasks: [
+    brTasks: [
       falconLeaf("fal-m", { acceptance: "баннер визуально совпадает с макетом", measure: "попиксельное сравнение с design/banner.png, порог 0.02" }),
       falconLeaf("fal-a"),
     ],
@@ -1849,9 +1849,9 @@ T("toy-falcon end-race: last leaf merged but snapshot lags -> epic-closed, one e
       } },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 3, maxSprints: 4,
-    bdTasks: [falconLeaf("fal-a"), falconLeaf("fal-b", { deps: ["fal-a"] }), falconLeaf("fal-c")],
+    brTasks: [falconLeaf("fal-a"), falconLeaf("fal-b", { deps: ["fal-a"] }), falconLeaf("fal-c")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   const ids = out.res.tasks.map((r) => r.id);
@@ -1868,19 +1868,19 @@ T("toy-falcon empty sprint: sprint 1 all failed -> NO sprint-2 boundary (no refr
     { match: K.cleanup, handle: ok({ }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 2,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(routes.count(K.boundary), 0, "K1: no boundary child - no snapshot refresh and nothing is janitored at the sprint-2 start");
   assert.equal(routes.count(K.cleanup), 0, "K1: no final cleanup child");
   assert.equal(routes.count(/^s2-t1-work/), 1, "the failed leaf is retried in sprint 2 from the reused snapshot");
-  assert.ok(out.res.log.some((l) => /bd-cursor: skipped/.test(l)), "skip is logged: " + JSON.stringify(out.res.log));
+  assert.ok(out.res.log.some((l) => /br-cursor: skipped/.test(l)), "skip is logged: " + JSON.stringify(out.res.log));
   assert.ok(out.res.keptBranches.some((k) => k.branch === "agile/falcon-fal-a" && k.verdict === "failed"), "the unmerged leaf is kept for the lead: " + JSON.stringify(out.res.keptBranches));
 });
 
-T("toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the bd-cursor refresh", async () => {
+T("toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the br-cursor refresh", async () => {
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
     { match: K.review, handle: ok(reviewOk()) },
@@ -1888,24 +1888,24 @@ T("toy-falcon merge: sprint 1 merged a leaf -> sprint 2 launches the bd-cursor r
     { match: K.boundary, handle: ok({ leaves: [falconLeaf("fal-a", { open: false }), falconLeaf("fal-b")] }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 3,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(routes.count(/^s2-boundary$/), 1, "a sprint with >=1 merge refreshes the snapshot at the next boundary");
   const mb = routes.spec(/^s2-boundary$/);
-  assert.ok(/bd list --parent/.test(mb.spec.task) && /bd show/.test(mb.spec.task), "refresh brief carries the exact bd commands");
+  assert.ok(/br list --all --json/.test(mb.spec.task) && /br show/.test(mb.spec.task), "refresh brief carries the exact br commands");
   assert.equal(out.res.tasks.find((r) => r.id === "fal-b").sprint, 2, "leaf that arrives with the refresh runs in sprint 2");
 });
 
-// --- claim-dirt: bd-claim export must not block the merge/drop pre-flight ---------
-// Headless viability (agents-92w djr): workers bd-claim leaves MID-sprint and the bd
+// --- claim-dirt: br-claim export must not block the merge/drop pre-flight ---------
+// Headless viability (agents-92w djr): workers br-claim leaves MID-sprint and the br
 // daemon re-exports .beads/issues.jsonl - a TRACKED file - into the MAIN tree. A
 // pre-flight that refuses on it makes every merge fail (no driver exists to commit
 // the dirt), so the leaf restarts from zero (qu2 s2 precedent: 14 min, 63k tokens).
 // Contract: the merger/drop pre-flight AUTO-COMMITS exactly that one file with a
-// mechanical chore(bd) message, then FAIL-SAFES (rework round 1): the allowed path
+// mechanical chore(br) message, then FAIL-SAFES (rework round 1): the allowed path
 // must verify CLEAN before continuing - a failed add/commit is an explicit refusal
 // (merged/dropped=false), never a blind `|| true` continue; any other dirt refuses.
 
@@ -2014,9 +2014,9 @@ T("merge child hard failure -> merged=false (verdict merge-failed), sibling stil
 // leaf: its third merge never starts. Different signatures, provider walls and other stages break the
 // streak. The streak rides in the checkpoint, so a resumed campaign keeps the counter.
 
-const BD_MERGE_ARGS = (over = {}) => baseArgs(Object.assign({
-  taskSource: "bd-epic", bdEpic: "t-fal.6", doneWhen: "bd-epic-closed", sprintTasks: 1,
-  bdTasks: [falconLeaf("fal-e")],
+const BR_MERGE_ARGS = (over = {}) => baseArgs(Object.assign({
+  taskSource: "br-epic", brEpic: "t-fal.6", doneWhen: "br-epic-closed", sprintTasks: 1,
+  brTasks: [falconLeaf("fal-e")],
 }, over));
 function mergeRoutes(mergeHandle, workHandle) {
   return makeRuns([
@@ -2031,7 +2031,7 @@ const refused = (note) => mergeOut({ merged: false, checks_ok: false, note });
 
 T("ISSUE-3 escalation: two identical merge failures in a row -> the third merge never starts; return carries needs-attention with both signatures", async () => {
   const runs = mergeRoutes(ok(refused("red gate: npm test exit 1 in test 12")));
-  const out = await runCampaign(BD_MERGE_ARGS({ maxSprints: 3 }), runs);
+  const out = await runCampaign(BR_MERGE_ARGS({ maxSprints: 3 }), runs);
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(runs.count(K.merge), 2, "exactly two merger children ran - the third merge is held");
   assert.equal(out.res.tasks.length, 3, "three attempts landed");
@@ -2047,7 +2047,7 @@ T("ISSUE-3 escalation: two identical merge failures in a row -> the third merge 
 
 T("E2.1: a held leaf (needs-attention) survives final cleanup - the janitor never touches it", async () => {
   const runs = mergeRoutes(ok(refused("red gate: npm test exit 1 in test 12")));
-  const out = await runCampaign(BD_MERGE_ARGS({ maxSprints: 3 }), runs);
+  const out = await runCampaign(BR_MERGE_ARGS({ maxSprints: 3 }), runs);
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(out.res.tasks[2].verdict, "needs-attention", "the third attempt is held");
   assert.equal(runs.count(K.cleanup), 0, "no final cleanup child: the held branch is not garbage");
@@ -2058,7 +2058,7 @@ T("ISSUE-3 escalation: different merge errors in a row do not escalate - every m
   const notes = ["conflict in src/a.txt", "red gate: npm test exit 1", "conflict in src/b.txt"];
   let n = 0;
   const runs = mergeRoutes(async () => ok(refused(notes[n++]))());
-  const out = await runCampaign(BD_MERGE_ARGS({ maxSprints: 3 }), runs);
+  const out = await runCampaign(BR_MERGE_ARGS({ maxSprints: 3 }), runs);
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(runs.count(K.merge), 3, "three different failures in a row: no hold, the third merge runs");
   assert.deepEqual(out.res.needsAttention, [], "nothing escalated");
@@ -2067,12 +2067,12 @@ T("ISSUE-3 escalation: different merge errors in a row do not escalate - every m
 
 T("ISSUE-3 escalation: the streak survives a resume - the pair completes in the resumed campaign and the next merge is held", async () => {
   const st = makeState();
-  const out1 = await runCampaign(BD_MERGE_ARGS({ maxSprints: 1 }), mergeRoutes(ok(refused("red gate: npm test exit 1"))), st);
+  const out1 = await runCampaign(BR_MERGE_ARGS({ maxSprints: 1 }), mergeRoutes(ok(refused("red gate: npm test exit 1"))), st);
   assert.ok(!out1.err, "campaign 1 threw: " + (out1.err && out1.err.message));
   assert.equal(st.store.get("agile-cp").escalations["fal-e"].count, 1, "campaign 1: one failure persisted in the checkpoint");
 
   const runs2 = mergeRoutes(ok(refused("red gate: npm test exit 1")));
-  const out2 = await runCampaign(BD_MERGE_ARGS({ maxSprints: 1 }), runs2, st);
+  const out2 = await runCampaign(BR_MERGE_ARGS({ maxSprints: 1 }), runs2, st);
   assert.ok(!out2.err, "campaign 2 threw: " + (out2.err && out2.err.message));
   assert.equal(out2.res.generation, 2, "campaign 2 is a resume");
   assert.equal(runs2.count(K.merge), 1, "the resumed campaign's merge runs (the pair completes with it)");
@@ -2080,7 +2080,7 @@ T("ISSUE-3 escalation: the streak survives a resume - the pair completes in the 
   assert.equal(out2.res.needsAttention[0].signatures.length, 2, "both signatures from both campaigns");
 
   const runs3 = mergeRoutes(ok(mergeOut()));
-  const out3 = await runCampaign(BD_MERGE_ARGS({ maxSprints: 1 }), runs3, st);
+  const out3 = await runCampaign(BR_MERGE_ARGS({ maxSprints: 1 }), runs3, st);
   assert.ok(!out3.err, "campaign 3 threw: " + (out3.err && out3.err.message));
   assert.equal(runs3.count(K.merge), 0, "held across a second resume: the green merge never starts");
   assert.equal(out3.res.tasks[0].verdict, "needs-attention");
@@ -2091,7 +2091,7 @@ T("ISSUE-3 escalation: a provider wall between two identical merge failures brea
   const seq = [refused("red gate: npm test exit 1"), refused("HTTP 429 rate_limit_error: quota"), refused("red gate: npm test exit 1")];
   let n = 0;
   const runs = mergeRoutes(async () => ok(seq[n++])());
-  const out = await runCampaign(BD_MERGE_ARGS({ maxSprints: 3 }), runs);
+  const out = await runCampaign(BR_MERGE_ARGS({ maxSprints: 3 }), runs);
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(runs.count(K.merge), 3, "the wall broke the pair: the third identical failure is not held");
   assert.deepEqual(out.res.needsAttention, [], "no escalation across a provider wall");
@@ -2103,7 +2103,7 @@ T("ISSUE-3 escalation: an attempt ending in another stage between two identical 
     ok(refused("red gate: npm test exit 1")),
     async () => ok(workOut({ completed: w++ !== 1 }))(), // sprint 2 work reports completed=false
   );
-  const out = await runCampaign(BD_MERGE_ARGS({ maxSprints: 3 }), runs);
+  const out = await runCampaign(BR_MERGE_ARGS({ maxSprints: 3 }), runs);
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(out.res.tasks[1].verdict, "failed", "sprint 2 ended in the work stage");
   assert.equal(runs.count(K.merge), 2, "sprint 3 merge runs: the work-stage attempt reset the streak");
@@ -2115,8 +2115,8 @@ T("ISSUE-3 escalation: an attempt ending in another stage between two identical 
 // regression: a comment claimed the circuit breaker was "not in code yet" while the
 // breaker was live). Mechanical pin: the workflow source carries none of the stale
 // phrases at all; SKILL.md may carry them ONLY inside the one section that defines
-// the bd-leaf doc-vs-code marker convention (## Маркер PLANNED), where the phrase
-// QUOTES the marker format for bd leaves - it does not describe this skill.
+// the br-leaf doc-vs-code marker convention (## Маркер PLANNED), where the phrase
+// QUOTES the marker format for br leaves - it does not describe this skill.
 const STALE_PLANNED = [
   /not in code yet/i,
   /not yet implemented/i,
@@ -2141,48 +2141,48 @@ T("no stale PLANNED markers: agile-loop.js and SKILL.md describe only implemente
 // --- `|| true` ban + explicit git-mutation failure across EVERY brief family -------
 // Criterion: zero `|| true` on git mutations in GENERATED briefs; a failed git
 // mutation surfaces (refusal or explicit report), never a silent continue. One
-// bd-epic campaign generates every family: work, review, merge (with the 4.6
-// bd-close), arbiter, drop, boundary janitor+refresh, final-bd-close,
+// br-epic campaign generates every family: work, review, merge (with the 4.6
+// br-close), arbiter, drop, boundary janitor+refresh, final-br-close,
 // final-cleanup, analytics.
 
-T("no `|| true` on ANY git command in ANY generated brief; bd-close git failures are explicit", async () => {
+T("no `|| true` on ANY git command in ANY generated brief; br-close git failures are explicit", async () => {
   const routes = makeRuns([
     { match: /^s1-t1-review/, handle: ok(reviewOk(true)) },
     { match: /-review$/, handle: ok(reviewOk(false)) },
     { match: /-arbiter$/, handle: ok(arbOut("drop-branch", "not worth keeping")) },
-    { match: /^s1-t1-merge$/, handle: ok(mergeOut({ merge_commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", bd_closed: false, note: "bd export commit failed: .beads/issues.jsonl still dirty" })) },
+    { match: /^s1-t1-merge$/, handle: ok(mergeOut({ merge_commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", br_closed: false, note: "br sync --flush-only commit failed: .beads/issues.jsonl still dirty" })) },
     { match: /-drop$/, handle: ok(dropOut()) },
     { match: /^s\d-boundary$/, handle: ok({ leaves: [falconLeaf("fal-c")] }) },
-    { match: /^final-bd-close/, handle: ok({ closed: [{ id: "fal-a", closed: true, note: "closed" }], leaves: [] }) },
+    { match: /^final-br-close/, handle: ok({ closed: [{ id: "fal-a", closed: true, note: "closed" }], leaves: [] }) },
     { match: /-work/, handle: ok(workOut()) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1",
+    taskSource: "br-epic", brEpic: "t-fal.1",
     sprintTasks: 2, maxSprints: 2, reworkLimit: 0,
-    bdTasks: [falconLeaf("fal-a"), falconLeaf("fal-b")],
+    brTasks: [falconLeaf("fal-a"), falconLeaf("fal-b")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   // every brief family is actually generated by this campaign
   assert.ok(routes.spec(/^s1-t1-merge$/), "merge child launched");
   assert.ok(routes.spec(/-drop$/), "drop child launched");
   assert.ok(routes.spec(/^s\d-boundary$/), "boundary child launched (snapshot refresh)");
-  assert.ok(routes.spec(/^final-bd-close/), "post-loop bd-close launched (merger's close was unconfirmed)");
+  assert.ok(routes.spec(/^final-br-close/), "post-loop br-close launched (merger's close was unconfirmed)");
   assert.equal(routes.count(K.cleanup), 0, "K1: no final cleanup child - the dropped/unmerged leftovers are never deleted by the engine");
   for (const [key, spec] of routes.specs) {
     if (spec && typeof spec.task === "string") {
       assert.ok(!GIT_MUTATION_SILENT.test(spec.task), "brief " + key + " hides a git mutation behind `|| true`");
     }
   }
-  // bd-close (merge child 4.6): export flushed -> one-file commit WITHOUT || true ->
-  // clean-path verify AFTER the commit -> explicit bd_closed=false on failure
+  // br-close (merge child 4.6): export flushed -> one-file commit WITHOUT || true ->
+  // clean-path verify AFTER the commit -> explicit br_closed=false on failure
   const mg = routes.spec(/^s1-t1-merge$/).spec.task;
   const at = (s) => mg.indexOf(s);
-  const closeCommit = "git add .beads/issues.jsonl && git commit -m \"chore(bd): auto-close done leaf"; // unique to the (4.6) close step
-  assert.ok(/workflows\/merge-branch\.mjs/.test(mg), "CLI handles bd close, export, and export commit");
-  assert.ok(out.res.log.some((l) => /merge bd-close not confirmed/.test(l) && /bd export commit failed/.test(l)), "the unconfirmed close (export commit failed) is logged: " + JSON.stringify(out.res.log.filter((l) => /bd-close/.test(l))));
+  const closeCommit = "git add .beads/issues.jsonl && git commit -m \"chore(br): auto-close done leaf"; // unique to the (4.6) close step
+  assert.ok(/workflows\/merge-branch\.mjs/.test(mg), "CLI handles br close, export, and export commit");
+  assert.ok(out.res.log.some((l) => /merge br-close not confirmed/.test(l) && /br sync --flush-only commit failed/.test(l)), "the unconfirmed close (export commit failed) is logged: " + JSON.stringify(out.res.log.filter((l) => /br-close/.test(l))));
   assert.equal(routes.count(K.finalClose), 1, "the unconfirmed close is retried by exactly one post-loop child");
   // post-loop close: same explicit-failure contract
-  const fb = routes.spec(/^final-bd-close/).spec.task;
+  const fb = routes.spec(/^final-br-close/).spec.task;
   assert.ok(/every closed\[\] entry of this run gets closed=false with note='export commit failed: \.beads\/issues\.jsonl still dirty'/.test(fb), "post-loop close reports a failed export commit explicitly");
   // K1: the boundary brief deletes nothing (no worktree removal, no branch deletion)
   const bnd = routes.spec(/^s\d-boundary$/).spec.task;
@@ -2210,15 +2210,15 @@ T("stale PLANNED markers are gone from agile-loop.js and SKILL.md (doc matches l
   }
 });
 
-// --- bd-close: the MERGER closes the leaf it just merged (best-effort, exactly-once) --
-// perf (ys9/wave-2): boundary children burned 1.5-4 min per boundary on bd-close - the
+// --- br-close: the MERGER closes the leaf it just merged (best-effort, exactly-once) --
+// perf (ys9/wave-2): boundary children burned 1.5-4 min per boundary on br-close - the
 // merger is already in the main tree right after the merge. Mechanical close comment:
 // leaf id, merge commit, short verdict; .beads/issues.jsonl exported and committed right
 // away (the NEXT merge pre-flight requires a clean porcelain); already-closed leaves
-// skipped via the grep guard; only a CONFIRMED close marks bdClosedIds (exactly-once);
-// the boundary child carries NO bd-close anymore (janitor + cursor only).
+// skipped via the grep guard; only a CONFIRMED close marks brClosedIds (exactly-once);
+// the boundary child carries NO br-close anymore (janitor + cursor only).
 
-T("toy-falcon bd-close: the MERGER closes the merged leaf in bd (close steps in the merge spec, log records it); boundary carries NO bd-close; no post-loop re-close", async () => {
+T("toy-falcon br-close: the MERGER closes the merged leaf in br (close steps in the merge spec, log records it); boundary carries NO br-close; no post-loop re-close", async () => {
   let boundaries = 0;
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
@@ -2231,9 +2231,9 @@ T("toy-falcon bd-close: the MERGER closes the merged leaf in bd (close steps in 
     { match: /^epic-close$/, handle: ok({ cleaned: [], closed: [{ id: "t-fal.1", closed: true }], leaves: [] }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 3,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(out.res.status, "completed");
@@ -2241,27 +2241,27 @@ T("toy-falcon bd-close: the MERGER closes the merged leaf in bd (close steps in 
   assert.equal(out.res.tasks.find((r) => r.id === "fal-a").verdict, "merged");
   const mg = routes.spec(K.merge);
   assert.ok(mg, "merger launched");
-  assert.ok(/--bd-leaf/.test(mg.spec.task), "open leaf is passed to deterministic bd handling");
+  assert.ok(/--br-leaf/.test(mg.spec.task), "open leaf is passed to deterministic br handling");
   assert.ok(/workflows\/merge-branch\.mjs/.test(mg.spec.task), "CLI handles closed-leaf pre-check");
-  assert.ok(/--bd-leaf/.test(mg.spec.task), "CLI handles bd export and close lifecycle");
-  assert.ok(/bd_closed/.test(mg.spec.task), "the merger reports bd_closed for exactly-once bookkeeping");
-  assert.ok(/--bd-leaf/.test(mg.spec.task), "CLI processes optional bd close best-effort");
+  assert.ok(/--br-leaf/.test(mg.spec.task), "CLI handles br sync --flush-only and close lifecycle");
+  assert.ok(/br_closed/.test(mg.spec.task), "the merger reports br_closed for exactly-once bookkeeping");
+  assert.ok(/--br-leaf/.test(mg.spec.task), "CLI processes optional br close best-effort");
   const mergerSource = fsSync.readFileSync(new URL("../workflows/merge-branch.mjs", import.meta.url), "utf8");
-  assert.ok(/check-ignore/.test(mergerSource) && /ls-files.*error-unmatch/.test(mergerSource), "CLI detects ignored and untracked stealth-bd state");
-  assert.ok(out.res.log.some((l) => /merge bd-close closed fal-a/.test(l)), "the close is recorded in the campaign log: " + JSON.stringify(out.res.log.filter((l) => /bd-close/.test(l))));
+  assert.ok(/check-ignore/.test(mergerSource) && /ls-files.*error-unmatch/.test(mergerSource), "CLI detects ignored and untracked stealth-br state");
+  assert.ok(out.res.log.some((l) => /merge br-close closed fal-a/.test(l)), "the close is recorded in the campaign log: " + JSON.stringify(out.res.log.filter((l) => /br-close/.test(l))));
   const bnd = routes.spec(/^s2-boundary$/);
   assert.ok(bnd, "sprint-2 boundary still launches (snapshot refresh after a merge)");
-  assert.ok(!/bd close /.test(bnd.spec.task), "boundary spec contains NO bd-close");
-  assert.ok(!/PART 1 - BD CLOSE/.test(bnd.spec.task), "boundary brief has no BD CLOSE section");
-  assert.ok(out.res.log.some((l) => /bd epic-close confirmed t-fal\.1/.test(l)), "engine confirms epic closure after leaf closure");
+  assert.ok(!/br close /.test(bnd.spec.task), "boundary spec contains NO br-close");
+  assert.ok(!/PART 1 - BR CLOSE/.test(bnd.spec.task), "boundary brief has no BR CLOSE section");
+  assert.ok(out.res.log.some((l) => /br epic-close confirmed t-fal\.1/.test(l)), "engine confirms epic closure after leaf closure");
   const epicClose = routes.spec(/^epic-close$/);
-  assert.ok(epicClose && /bd close t-fal\.1/.test(epicClose.spec.task), "epic-closed scenario invokes bd close for the epic");
-  assert.ok(/check-ignore/.test(epicClose.spec.task) && /ls-files --error-unmatch/.test(epicClose.spec.task), "epic export follows actual stealth-bd state");
+  assert.ok(epicClose && /br close t-fal\.1/.test(epicClose.spec.task), "epic-closed scenario invokes br close for the epic");
+  assert.ok(/check-ignore/.test(epicClose.spec.task) && /ls-files --error-unmatch/.test(epicClose.spec.task), "epic export follows actual stealth-br state");
   assert.equal(routes.count(K.finalClose), 0, "exactly-once: the merger's confirmed close means NO post-loop re-close");
   assert.equal(boundaries, 1, "exactly one boundary child: the sprint-2 refresh fires epic-closed, nothing else launches");
 });
 
-T("toy-falcon bd-close: exactly-once across a multi-merge campaign - each merger closes its own leaf, no close is ever repeated", async () => {
+T("toy-falcon br-close: exactly-once across a multi-merge campaign - each merger closes its own leaf, no close is ever repeated", async () => {
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
     { match: K.review, handle: ok(reviewOk()) },
@@ -2272,39 +2272,39 @@ T("toy-falcon bd-close: exactly-once across a multi-merge campaign - each merger
         : ok({ cleaned: [], leaves: [falconLeaf("fal-a", { open: false }), falconLeaf("fal-b", { open: false })] })() },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 3,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(out.res.stopReason, "epic-closed");
   const s1m = routes.spec(/^s1-t1-merge/);
-  assert.ok(s1m && /--bd-leaf/.test(s1m.spec.task), "sprint-1 merger passes open fal-a to CLI");
+  assert.ok(s1m && /--br-leaf/.test(s1m.spec.task), "sprint-1 merger passes open fal-a to CLI");
   const s2m = routes.spec(/^s2-t1-merge/);
-  assert.ok(s2m && /--bd-leaf/.test(s2m.spec.task), "sprint-2 merger passes open fal-b to CLI");
+  assert.ok(s2m && /--br-leaf/.test(s2m.spec.task), "sprint-2 merger passes open fal-b to CLI");
   const s2b = routes.spec(/^s2-boundary$/);
   const s3b = routes.spec(/^s3-boundary$/);
   assert.ok(s2b && s3b, "both boundaries launched (snapshot refresh)");
-  assert.ok(!/bd close /.test(s2b.spec.task) && !/bd close /.test(s3b.spec.task), "NO boundary ever carries a bd close");
+  assert.ok(!/br close /.test(s2b.spec.task) && !/br close /.test(s3b.spec.task), "NO boundary ever carries a br close");
   assert.equal(routes.count(K.finalClose), 0, "exactly-once: both closes confirmed by the mergers - no post-loop re-close");
-  assert.ok(out.res.log.some((l) => /merge bd-close closed fal-a/.test(l)) && out.res.log.some((l) => /merge bd-close closed fal-b/.test(l)), "both closes recorded in the log");
+  assert.ok(out.res.log.some((l) => /merge br-close closed fal-a/.test(l)) && out.res.log.some((l) => /merge br-close closed fal-b/.test(l)), "both closes recorded in the log");
 });
 
-T("toy-falcon bd-close: failed leaf is never closed - NO boundary child (no refresh), no close section, the leaf is kept", async () => {
-  // the leaf was rejected - bd must NOT be closed by us; the failed leaf is kept for the lead (K1).
+T("toy-falcon br-close: failed leaf is never closed - NO boundary child (no refresh), no close section, the leaf is kept", async () => {
+  // the leaf was rejected - br must NOT be closed by us; the failed leaf is kept for the lead (K1).
   const routesF = makeRuns([
     { match: K.work, handle: ok(workOut({ completed: false })) },
     { match: K.boundary, handle: ok({ leaves: [] }) },
   ]);
   const outF = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 2,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routesF, makeState());
   assert.ok(!outF.err, "workflow threw: " + (outF.err && outF.message));
   assert.equal(routesF.count(K.boundary), 0, "failed leaf: no sprint-2 boundary child - nothing refreshed, nothing janitored");
   for (const [key, spec] of routesF.specs) {
-    if (spec && typeof spec.task === "string") assert.ok(!/bd close /.test(spec.task), "failed verdict is never closed in bd (brief " + key + ")");
+    if (spec && typeof spec.task === "string") assert.ok(!/br close /.test(spec.task), "failed verdict is never closed in br (brief " + key + ")");
   }
   assert.equal(outF.res.tasks.find((r) => r.id === "fal-a").verdict, "failed");
   assert.ok(outF.res.keptBranches.some((k) => k.id === "fal-a" && k.verdict === "failed"), "the failed leaf is kept for the lead");
@@ -2313,98 +2313,98 @@ T("toy-falcon bd-close: failed leaf is never closed - NO boundary child (no refr
   assert.match(outF.res.failedClosedLeaves[0].note, /failed leaf close check failed/);
 });
 
-T("toy-falcon bd-close: merger bd-close failure does not sink the merge - verdict merged stands, failure logged, the post-loop child retries", async () => {
+T("toy-falcon br-close: merger br-close failure does not sink the merge - verdict merged stands, failure logged, the post-loop child retries", async () => {
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
     { match: K.review, handle: ok(reviewOk()) },
-    { match: K.merge, handle: ok(mergeOut({ merge_commit: "cccccccccccccccccccccccccccccccccccccccc", bd_closed: false, note: "bd unavailable" })) },
-    { match: K.boundary, handle: boom("bd unavailable") },
+    { match: K.merge, handle: ok(mergeOut({ merge_commit: "cccccccccccccccccccccccccccccccccccccccc", br_closed: false, note: "br unavailable" })) },
+    { match: K.boundary, handle: boom("br unavailable") },
     { match: K.finalClose, handle: ok({ cleaned: [], closed: [{ id: "fal-a", closed: true, note: "closed" }], leaves: [] }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 3,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
-  assert.ok(!out.err, "a failed merger bd-close must not throw: " + (out.err && out.err.message));
+  assert.ok(!out.err, "a failed merger br-close must not throw: " + (out.err && out.err.message));
   assert.equal(out.res.status, "completed");
   assert.equal(out.res.tasks.find((r) => r.id === "fal-a").verdict, "merged", "the merge verdict stands; the leaf can be closed post-hoc");
-  assert.ok(out.res.log.some((l) => /merge bd-close not confirmed /.test(l) && /bd unavailable/.test(l)), "close failure logged with the merger's note: " + JSON.stringify(out.res.log.filter((l) => /bd-close/.test(l))));
+  assert.ok(out.res.log.some((l) => /merge br-close not confirmed /.test(l) && /br unavailable/.test(l)), "close failure logged with the merger's note: " + JSON.stringify(out.res.log.filter((l) => /br-close/.test(l))));
   assert.equal(routes.count(K.finalClose), 1, "the unconfirmed close is retried by exactly one post-loop child (no retry storm)");
-  assert.ok(/bd close fal-a -r .*cccccccccccccccccccccccccccccccccccccccc/.test(routes.spec(K.finalClose).spec.task), "post-loop close carries the merge commit");
-  assert.ok(out.res.log.some((l) => /post-loop: bd-close closed 1\/1/.test(l)), "post-loop close logged");
+  assert.ok(/br close fal-a -r .*cccccccccccccccccccccccccccccccccccccccc/.test(routes.spec(K.finalClose).spec.task), "post-loop close carries the merge commit");
+  assert.ok(out.res.log.some((l) => /post-loop: br-close closed 1\/1/.test(l)), "post-loop close logged");
 });
 
-// POST-LOOP bd-close (agents-qu2.1 residual a): mergers close their own merges eagerly,
+// POST-LOOP br-close (agents-qu2.1 residual a): mergers close their own merges eagerly,
 // but a close can fail or go unreported (best-effort).
 // One mechanical child closes whatever is still pending after the loop, whatever the
-// stopReason - otherwise the LAST sprint's done leaves would stay open in bd forever.
-T("toy-falcon bd-close post-loop: the last sprint's merge is closed before return when the merger's bd-close failed and maxSprints ends the campaign", async () => {
+// stopReason - otherwise the LAST sprint's done leaves would stay open in br forever.
+T("toy-falcon br-close post-loop: the last sprint's merge is closed before return when the merger's br-close failed and maxSprints ends the campaign", async () => {
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
     { match: K.review, handle: ok(reviewOk()) },
-    { match: K.merge, handle: ok(mergeOut({ merge_commit: "dddddddddddddddddddddddddddddddddddddddd", bd_closed: false, note: "bd unavailable" })) },
+    { match: K.merge, handle: ok(mergeOut({ merge_commit: "dddddddddddddddddddddddddddddddddddddddd", br_closed: false, note: "br unavailable" })) },
     { match: K.finalClose, handle: ok({ cleaned: [], closed: [{ id: "fal-a", closed: true, note: "closed" }], leaves: [] }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 1,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(out.res.stopReason, "max-sprints reached", "the loop ends with NO next-sprint boundary");
-  assert.ok(out.res.log.some((l) => /merge bd-close not confirmed/.test(l)), "the unconfirmed merger close is logged: " + JSON.stringify(out.res.log.filter((l) => /bd-close/.test(l))));
+  assert.ok(out.res.log.some((l) => /merge br-close not confirmed/.test(l)), "the unconfirmed merger close is logged: " + JSON.stringify(out.res.log.filter((l) => /br-close/.test(l))));
   assert.equal(routes.count(/^s2-boundary$/), 0, "no sprint-2 boundary exists to close the merge");
   const fin = routes.spec(K.finalClose);
-  assert.ok(fin, "post-loop bd-close child launched: " + JSON.stringify(routes.keys()));
-  assert.ok(/bd close fal-a -r /.test(fin.spec.task) && /merged/.test(fin.spec.task), "the last sprint's merged leaf is in the close list");
-  assert.ok(/PART 1 - BD CLOSE/.test(fin.spec.task), "the post-loop child is the mechanical bd-close section");
-  assert.ok(/check-ignore/.test(fin.spec.task) && /export=stealth/.test(fin.spec.task), "PART 1 carries the stealth-bd guard: probe check-ignore/ls-files BEFORE export, skip add/commit when ignored or untracked");
-  assert.ok(!/bd list --parent/.test(fin.spec.task), "post-loop close carries NO snapshot refresh");
-  assert.ok(out.res.log.some((l) => /post-loop: bd-close closed 1\/1/.test(l)), "post-loop close logged: " + JSON.stringify(out.res.log));
+  assert.ok(fin, "post-loop br-close child launched: " + JSON.stringify(routes.keys()));
+  assert.ok(/br close fal-a -r /.test(fin.spec.task) && /merged/.test(fin.spec.task), "the last sprint's merged leaf is in the close list");
+  assert.ok(/PART 1 - BR CLOSE/.test(fin.spec.task), "the post-loop child is the mechanical br-close section");
+  assert.ok(/check-ignore/.test(fin.spec.task) && /export=stealth/.test(fin.spec.task), "PART 1 carries the stealth-br guard: probe check-ignore/ls-files BEFORE export, skip add/commit when ignored or untracked");
+  assert.ok(!/br list --parent/.test(fin.spec.task), "post-loop close carries NO snapshot refresh");
+  assert.ok(out.res.log.some((l) => /post-loop: br-close closed 1\/1/.test(l)), "post-loop close logged: " + JSON.stringify(out.res.log));
   const lastRun = routes.events.filter((e) => e.t === "ok").pop();
   assert.ok(lastRun && (K.finalClose.test(lastRun.key) || K.analytics.test(lastRun.key)), "the close finishes before the workflow returns (only the best-effort analytics archiver may follow it): " + JSON.stringify(lastRun));
 });
 
-T("toy-falcon bd-close post-loop: a failed final close is logged, never thrown, and the merge verdict stands", async () => {
+T("toy-falcon br-close post-loop: a failed final close is logged, never thrown, and the merge verdict stands", async () => {
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
     { match: K.review, handle: ok(reviewOk()) },
-    { match: K.merge, handle: ok(mergeOut({ merge_commit: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", bd_closed: false, note: "bd unavailable" })) },
-    { match: K.finalClose, handle: boom("bd unavailable") },
+    { match: K.merge, handle: ok(mergeOut({ merge_commit: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", br_closed: false, note: "br unavailable" })) },
+    { match: K.finalClose, handle: boom("br unavailable") },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 1,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "a failed post-loop close must not throw: " + (out.err && out.err.message));
   assert.equal(routes.count(K.finalClose), 1, "exactly one post-loop attempt (no retry storm)");
-  assert.ok(out.res.log.some((l) => /post-loop: bd-close child failed .*stay open in bd/.test(l)), "failure logged: " + JSON.stringify(out.res.log.filter((l) => /post-loop/.test(l))));
+  assert.ok(out.res.log.some((l) => /post-loop: br-close child failed .*stay open in br/.test(l)), "failure logged: " + JSON.stringify(out.res.log.filter((l) => /post-loop/.test(l))));
   assert.equal(out.res.tasks.find((r) => r.id === "fal-a").verdict, "merged", "the merge verdict stands");
 });
 
-T("toy-falcon bd-close post-loop: epic-closed reached while the merger's bd-close failed (and the boundary errored) -> the post-loop child closes the merged leaf before return", async () => {
+T("toy-falcon br-close post-loop: epic-closed reached while the merger's br-close failed (and the boundary errored) -> the post-loop child closes the merged leaf before return", async () => {
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
     { match: K.review, handle: ok(reviewOk()) },
-    { match: K.merge, handle: ok(mergeOut({ merge_commit: "1234567890123456789012345678901234567890", bd_closed: false, note: "bd unavailable" })) },
-    { match: K.boundary, handle: boom("bd unavailable") },
+    { match: K.merge, handle: ok(mergeOut({ merge_commit: "1234567890123456789012345678901234567890", br_closed: false, note: "br unavailable" })) },
+    { match: K.boundary, handle: boom("br unavailable") },
     { match: K.finalClose, handle: ok({ cleaned: [], closed: [{ id: "fal-a", closed: true, note: "closed" }], leaves: [] }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 3,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
-  assert.equal(out.res.stopReason, "epic-closed", "the merged leaf is done for the campaign even though bd still shows it open");
+  assert.equal(out.res.stopReason, "epic-closed", "the merged leaf is done for the campaign even though br still shows it open");
   assert.equal(routes.count(K.finalClose), 1, "one post-loop close for the leaf whose merger close was never confirmed");
-  assert.ok(/bd close fal-a -r .*1234567890123456789012345678901234567890/.test(routes.spec(K.finalClose).spec.task), "post-loop close carries the merge commit");
-  assert.ok(out.res.log.some((l) => /post-loop: bd-close closed 1\/1/.test(l)), "post-loop close logged");
+  assert.ok(/br close fal-a -r .*1234567890123456789012345678901234567890/.test(routes.spec(K.finalClose).spec.task), "post-loop close carries the merge commit");
+  assert.ok(out.res.log.some((l) => /post-loop: br-close closed 1\/1/.test(l)), "post-loop close logged");
 });
 
-T("toy-falcon bd-close post-loop: nothing pending after the merger closed everything -> NO post-loop child (epic-closed path unchanged)", async () => {
+T("toy-falcon br-close post-loop: nothing pending after the merger closed everything -> NO post-loop child (epic-closed path unchanged)", async () => {
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
     { match: K.review, handle: ok(reviewOk()) },
@@ -2412,20 +2412,20 @@ T("toy-falcon bd-close post-loop: nothing pending after the merger closed everyt
     { match: K.boundary, handle: ok({ cleaned: [], leaves: [falconLeaf("fal-a", { open: false })] }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 3,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(out.res.stopReason, "epic-closed");
   assert.equal(routes.count(K.finalClose), 0, "the merger already confirmed the close: no post-loop child (exactly-once)");
-  assert.ok(out.res.log.some((l) => /merge bd-close closed fal-a/.test(l)), "merger close logged");
-  assert.ok(out.res.log.every((l) => !/sprint 2: bd-close closed/.test(l)), "the boundary no longer logs any bd-close");
+  assert.ok(out.res.log.some((l) => /merge br-close closed fal-a/.test(l)), "merger close logged");
+  assert.ok(out.res.log.every((l) => !/sprint 2: br-close closed/.test(l)), "the boundary no longer logs any br-close");
 });
 
 // --- mergeApproval: who authorizes each merge commit ------------------------------
-// bd-epic/headless viability: merge children asking the supervisor hang headless
-// federations (pi -p / goal-x non-interactive). 'auto' (default in bd-epic mode)
+// br-epic/headless viability: merge children asking the supervisor hang headless
+// federations (pi -p / goal-x non-interactive). 'auto' (default in br-epic mode)
 // commits on converged mechanical evidence; curator mode keeps the question.
 
 const falconRoutes = () => makeRuns([
@@ -2434,13 +2434,13 @@ const falconRoutes = () => makeRuns([
   { match: K.merge, handle: ok(mergeOut()) },
 ]);
 
-T("mergeApproval: bd-epic default is auto - merger commits on converged mechanical evidence, NO supervisor round", async () => {
+T("mergeApproval: br-epic default is auto - merger commits on converged mechanical evidence, NO supervisor round", async () => {
   const routes = falconRoutes();
   const out = await runCampaign(baseArgs({
     mergePolicy: undefined, // prove the DEFAULT, not the legacy mergePolicy switch
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 1,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   const mg = routes.spec(K.merge);
@@ -2466,13 +2466,13 @@ T("mergeApproval: curator default is confirm - the supervisor merge-approval que
 });
 
 T("mergeApproval: explicit args win over the mode defaults both ways; legacy mergePolicy auto still implies auto", async () => {
-  // explicit confirm in bd-epic restores the question
+  // explicit confirm in br-epic restores the question
   const routesC = falconRoutes();
   const outC = await runCampaign(baseArgs({
     mergePolicy: undefined, mergeApproval: "confirm",
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 1,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routesC, makeState());
   assert.ok(!outC.err, "workflow threw: " + (outC.err && outC.err.message));
   assert.ok(/workflows\/merge-branch\.mjs/.test(routesC.spec(K.merge).spec.task), "explicit confirm mode still invokes CLI");
@@ -2699,9 +2699,9 @@ T("K1: failed leaf -> NO boundary janitor and NO cleanup child: the branch and w
     { match: K.boundary, handle: ok({ leaves: [] }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.2", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.2", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 2,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(routes.count(K.boundary), 0, "K1: no sprint-2 boundary child - nothing is janitored");
@@ -2725,16 +2725,16 @@ T("boundary merge: sprint 1 merged one leaf AND left one failed -> ONE s2-bounda
       }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 2, maxSprints: 2,
-    bdTasks: [falconLeaf("fal-a"), falconLeaf("fal-c")],
+    brTasks: [falconLeaf("fal-a"), falconLeaf("fal-c")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(routes.count(K.boundary), 1, "exactly one boundary child at the sprint-1/2 boundary");
-  assert.equal(routes.count(/-bd-cleanup|-bd-cursor/), 0, "no separate cleanup or cursor child exists any more");
+  assert.equal(routes.count(/-br-cleanup|-br-cursor/), 0, "no separate cleanup or cursor child exists any more");
   const b = routes.spec(/^s2-boundary$/).spec.task;
   assert.ok(!/git worktree remove|git branch -D/.test(b), "K1: the boundary brief deletes nothing - the failed leaf's branch is kept");
-  assert.ok(b.includes("bd list --parent t-fal.1") && b.includes("bd show"), "refresh part carries the exact bd commands");
+  assert.ok(b.includes("br list --all --json") && b.includes("br show"), "refresh part carries the exact br commands");
   assert.ok(!out.res.log.some((l) => /boundary cleanup/.test(l)), "no boundary cleanup is logged: " + JSON.stringify(out.res.log));
   assert.ok(out.res.keptBranches.some((k) => k.branch === "agile/falcon-fal-c"), "the unmerged branch is kept for the lead: " + JSON.stringify(out.res.keptBranches));
   assert.ok(!out.res.keptBranches.some((k) => k.branch === "agile/falcon-fal-a"), "the merged branch is integrated, not kept");
@@ -2750,9 +2750,9 @@ T("boundary child dies at a snapshot refresh: failure is logged, sprint 2 runs o
     { match: K.boundary, handle: boom("transport down") },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 2,
-    bdTasks: [falconLeaf("fal-a"), falconLeaf("fal-b")],
+    brTasks: [falconLeaf("fal-a"), falconLeaf("fal-b")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.ok(out.res.log.some((l) => /sprint 2: boundary child failed .*continuing on the previous snapshot/.test(l)), "failure logged: " + JSON.stringify(out.res.log));
@@ -3111,7 +3111,7 @@ T("single-model degradation: legacy workModel===reviewModel warns and works; rev
   assert.equal(runs2.spec(/t1-review/).spec.model, "m-luna", "reviewer stays cross-model when a second review model exists");
 });
 
-// --- review tiers: bd leaf field review = full | lite | none (default full) -------
+// --- review tiers: br leaf field review = full | lite | none (default full) -------
 const tierRuns = (over = {}) => makeRuns([
   { match: K.work, handle: over.work || ok(workOut()) },
   { match: K.rework, handle: over.rework || ok(workOut()) },
@@ -3124,7 +3124,7 @@ const tierRuns = (over = {}) => makeRuns([
   { match: K.boundary, handle: boom("boundary must not launch in a single sprint") },
 ]);
 const tierArgs = (leaves, over = {}) => baseArgs(Object.assign({
-  taskSource: "bd-epic", bdEpic: "t-tier.1", doneWhen: "bd-epic-closed", bdTasks: leaves,
+  taskSource: "br-epic", brEpic: "t-tier.1", doneWhen: "br-epic-closed", brTasks: leaves,
 }, over));
 
 T("review tier none: 0 review children, the reviewer is never asked, merge gate still merges", async () => {
@@ -3210,9 +3210,9 @@ T("review tier from a boundary refresh: a leaf that arrives mid-campaign with re
       } },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 2, maxSprints: 3,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(routes.count(/^s1-t1-review/), 1, "sprint 1 full leaf is reviewed");
@@ -3221,7 +3221,7 @@ T("review tier from a boundary refresh: a leaf that arrives mid-campaign with re
   assert.equal(out.res.tasks.find((r) => r.id === "fal-g").verdict, "merged");
 });
 
-// --- retired verdict-only mode: a bd snapshot leaf carrying verify:true is an ORDINARY
+// --- retired verdict-only mode: a br snapshot leaf carrying verify:true is an ORDINARY
 // work leaf. The field is dropped by normalizeLeaf; the leaf gets a branch/worktree, a
 // review child and a merge child exactly like any other leaf.
 T("snapshot leaf with verify:true is an ordinary work leaf: branch/worktree created, review and merge run, verdict merged", async () => {
@@ -3252,9 +3252,9 @@ T("carry-over: failed attempt -> next sprint's retry brief carries branch, files
     { match: K.cleanup, handle: ok({ cleaned: [] }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.2", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.2", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 2,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   const first = routes.spec(/^s1-t1-work$/);
@@ -3285,9 +3285,9 @@ T("carry-over: merge refused -> carry records the merge stop point and the branc
     { match: K.cleanup, handle: ok({ cleaned: [] }) },
   ]);
   const out = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.3", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.3", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 2,
-    bdTasks: [falconLeaf("fal-m", { files_hint: "src/m.txt" })],
+    brTasks: [falconLeaf("fal-m", { files_hint: "src/m.txt" })],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   const retry = routes.spec(/^s2-t1-work$/);
@@ -3303,9 +3303,9 @@ T("carry-over: checkpoint roundtrip - carry is persisted and survives a resume i
     { match: K.cleanup, handle: ok({ cleaned: [] }) },
   ]);
   const out1 = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.4", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.4", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 1,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes1, st);
   assert.ok(!out1.err, "campaign 1 threw: " + (out1.err && out1.err.message));
   const cp = st.store.get("agile-cp");
@@ -3322,9 +3322,9 @@ T("carry-over: checkpoint roundtrip - carry is persisted and survives a resume i
     { match: K.cleanup, handle: ok({ cleaned: [] }) },
   ]);
   const out2 = await runCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.4", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.4", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 1,
-    bdTasks: [falconLeaf("fal-a")],
+    brTasks: [falconLeaf("fal-a")],
   }), routes2, st);
   assert.ok(!out2.err, "resumed campaign threw: " + (out2.err && out2.err.message));
   const resumed = routes2.spec(/^s1-t1-work$/);
@@ -3361,7 +3361,7 @@ T("campaign analytics: archiver child launches once at campaign end, after final
   assert.ok(/node \"[^\"]*analyze-campaign\.mjs\"/.test(b), "brief runs the analyze-campaign.mjs deliverable via node");
   assert.ok(b.includes(".agile-js-test/sprint-*.jsonl"), "brief wires the journal glob");
   assert.ok(/epic-close/.test(b), "brief states the epic-close mirror contract for the driver");
-  // result mirror (point 5: the summary the driver pastes into the bd epic-close comment)
+  // result mirror (point 5: the summary the driver pastes into the br epic-close comment)
   assert.equal(out.res.analytics.runid, "wf-1234");
   assert.equal(out.res.analytics.children, 12);
   assert.equal(out.res.analytics.totalTokens, 90000);
@@ -3750,7 +3750,7 @@ async function runTrackedCampaign(args, routes, state) {
   return { out, unawaited };
 }
 
-T("wide wave unawaited-launch contract: 2 bd-epic leaves, one sprint, no deps - all work->review->merge chains consumed, normal epic-closed stop", async () => {
+T("wide wave unawaited-launch contract: 2 br-epic leaves, one sprint, no deps - all work->review->merge chains consumed, normal epic-closed stop", async () => {
   // Wave-4 shape (run 40fa9647): sprintTasks 2, maxParallel 2, two sibling leaves
   // without deps -> parallel branch: 2 work + 2 review + 2 merge + s2-boundary +
   // campaign-analytics. The post-phase chains used to detach from the awaited graph
@@ -3759,14 +3759,14 @@ T("wide wave unawaited-launch contract: 2 bd-epic leaves, one sprint, no deps - 
   const routes = [
     { match: K.work, handle: ok(workOut(), 3) },
     { match: K.review, handle: ok(reviewOk(true), 2) },
-    { match: K.merge, handle: ok(mergeOut({ bd_closed: true })) },
+    { match: K.merge, handle: ok(mergeOut({ br_closed: true })) },
     { match: K.boundary, handle: ok({ cleaned: [], leaves: [falconLeaf("fal-a", { open: false }), falconLeaf("fal-b", { open: false })] }) },
     { match: /^epic-close$/, handle: ok({ cleaned: [], closed: [{ id: "t-fal.1", closed: true }], leaves: [] }) },
   ];
   const { out, unawaited } = await runTrackedCampaign(baseArgs({
-    taskSource: "bd-epic", bdEpic: "t-fal.1", doneWhen: "bd-epic-closed",
+    taskSource: "br-epic", brEpic: "t-fal.1", doneWhen: "br-epic-closed",
     sprintTasks: 2, maxParallel: 2, maxSprints: 3,
-    bdTasks: [falconLeaf("fal-a"), falconLeaf("fal-b")],
+    brTasks: [falconLeaf("fal-a"), falconLeaf("fal-b")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   const { res } = out;
@@ -3778,7 +3778,7 @@ T("wide wave unawaited-launch contract: 2 bd-epic leaves, one sprint, no deps - 
   const starts = allStarts.filter((k) => !K.mainStatus.test(k));
   assert.equal(starts.length, 10, "wave-4 child shape (report-schema writer + 2 work + 2 review + 2 merge + boundary + epic-close + analytics): " + starts.join(", "));
   assert.equal(allStarts.filter((k) => K.mainStatus.test(k)).length, 3, "ISSUE-5 main-copy probes: 1 baseline + 1 pre-merge check per merge: " + allStarts.join(", "));
-  assert.ok(starts.includes("epic-close"), "engine explicitly closes completed bd epic");
+  assert.ok(starts.includes("epic-close"), "engine explicitly closes completed br epic");
   // Criterion (2): the analytics archiver is the LAST child - the retro write happens
   // only after every merge child completed, and its result is carried to the return.
   const analyticsAt = finishedOk(out.events, K.analytics);
@@ -3948,10 +3948,10 @@ T("R1: an honest noStagedFiles=false report passes the repair schema and the in-
   assert.equal(res.tasks[0].verdict, "merged");
 });
 
-T("merge CLI exit-2 brief and already-closed bd leaf contract", async () => {
+T("merge CLI exit-2 brief and already-closed br leaf contract", async () => {
   const closedRoutes = makeRuns([]);
-  await runCampaign(baseArgs({ taskSource: "bd-epic", bdEpic: "epic.1", bdTasks: [falconLeaf("fal-closed", { open: false })] }), closedRoutes);
-  assert.equal(closedRoutes.count(K.merge), 0, "already-closed bd leaf is not launched for merge, so no --bd-leaf is emitted");
+  await runCampaign(baseArgs({ taskSource: "br-epic", brEpic: "epic.1", brTasks: [falconLeaf("fal-closed", { open: false })] }), closedRoutes);
+  assert.equal(closedRoutes.count(K.merge), 0, "already-closed br leaf is not launched for merge, so no --br-leaf is emitted");
   const routes = happyRoutes({ curator: ok(curatorOut(true, [task(1)])) });
   const runs = makeRuns(routes);
   await runCampaign(baseArgs(), runs);
@@ -4017,14 +4017,14 @@ T("mergeBranch clean fixture: deterministic CLI squashes after full test command
     const approvedSha = git(main, "rev-parse", "HEAD"); git(main, "switch", "main"); git(main, "worktree", "add", wt, "worker");
     const result = await mergeBranch({ mainDir: main, mainBranch: "main", worktree: wt, branch: "worker", approvedSha, testCommand: "node -e 0" });
     assert.equal(result.status, 0); assert.equal(result.data.merged, true);
-    assert.equal(result.data.bdClosed, false, "without --bd-leaf the CLI skips bd operations");
+    assert.equal(result.data.brClosed, false, "without --br-leaf the CLI skips br operations");
     assert.equal(git(main, "rev-list", "--count", "main~1..main"), "1");
     assert.equal(git(main, "status", "--porcelain"), "");
   } finally { fsSync.rmSync(root, { recursive: true, force: true }); }
 });
 
 T("mergeBranch ignored .beads is closed without an export commit", async () => {
-  if (process.platform === "win32") return; // spawnSync cannot execute a fake bd without shell on win32
+  if (process.platform === "win32") return; // spawnSync cannot execute a fake br without shell on win32
   const root = fsSync.mkdtempSync(pathMod.join(os.tmpdir(), "merge-branch-ignored-beads-"));
   const main = pathMod.join(root, "repo"), wt = pathMod.join(root, "worker-wt"), bin = pathMod.join(root, "bin");
   fsSync.mkdirSync(main); fsSync.mkdirSync(bin);
@@ -4034,25 +4034,25 @@ T("mergeBranch ignored .beads is closed without an export commit", async () => {
   };
   const oldPath = process.env.PATH;
   try {
-    const bd = pathMod.join(bin, "bd");
-    fsSync.writeFileSync(bd, "#!/bin/sh\nexit 0\n");
-    fsSync.chmodSync(bd, 0o755);
+    const br = pathMod.join(bin, "br");
+    fsSync.writeFileSync(br, "#!/bin/sh\nexit 0\n");
+    fsSync.chmodSync(br, 0o755);
     process.env.PATH = `${bin}:${oldPath || ""}`;
     git(main, "init", "-b", "main"); git(main, "config", "user.email", "test@example.com"); git(main, "config", "user.name", "Contract Test");
     fsSync.writeFileSync(pathMod.join(main, ".gitignore"), ".beads/\n");
     fsSync.writeFileSync(pathMod.join(main, "base.txt"), "base\n"); git(main, "add", "."); git(main, "commit", "-m", "base");
     git(main, "switch", "-c", "worker"); fsSync.writeFileSync(pathMod.join(main, "new.txt"), "change\n"); git(main, "add", "."); git(main, "commit", "-m", "worker change");
     const approvedSha = git(main, "rev-parse", "HEAD"); git(main, "switch", "main"); git(main, "worktree", "add", wt, "worker");
-    const result = await mergeBranch({ mainDir: main, mainBranch: "main", worktree: wt, branch: "worker", approvedSha, testCommand: "node -e 0", bdLeaf: "leaf-1" });
+    const result = await mergeBranch({ mainDir: main, mainBranch: "main", worktree: wt, branch: "worker", approvedSha, testCommand: "node -e 0", brLeaf: "leaf-1" });
     assert.equal(result.status, 0); assert.equal(result.data.merged, true);
-    assert.equal(result.data.bdClosed, true, "ignored .beads: close alone sets closed=true");
-    assert.equal(git(main, "rev-list", "--count", "main~1..main"), "1", "no chore(bd) export commit when .beads is ignored");
+    assert.equal(result.data.brClosed, true, "ignored .beads: close alone sets closed=true");
+    assert.equal(git(main, "rev-list", "--count", "main~1..main"), "1", "no chore(br) export commit when .beads is ignored");
     assert.equal(git(main, "status", "--porcelain"), "");
   } finally { process.env.PATH = oldPath; fsSync.rmSync(root, { recursive: true, force: true }); }
 });
 
-T("mergeBranch bd spawn error is best-effort after committed merge", async () => {
-  const root = fsSync.mkdtempSync(pathMod.join(os.tmpdir(), "merge-branch-bd-error-"));
+T("mergeBranch br spawn error is best-effort after committed merge", async () => {
+  const root = fsSync.mkdtempSync(pathMod.join(os.tmpdir(), "merge-branch-br-error-"));
   const main = pathMod.join(root, "repo"), wt = pathMod.join(root, "worker-wt"), bin = pathMod.join(root, "bin");
   fsSync.mkdirSync(main); fsSync.mkdirSync(bin);
   const git = (cwd, ...args) => {
@@ -4062,18 +4062,18 @@ T("mergeBranch bd spawn error is best-effort after committed merge", async () =>
   const oldPath = process.env.PATH;
   try {
     // This executable cannot be spawned because its interpreter is missing (ENOENT).
-    const bd = pathMod.join(bin, process.platform === "win32" ? "bd.cmd" : "bd");
-    fsSync.writeFileSync(bd, "#!/definitely-missing-bd-interpreter\n");
-    if (process.platform !== "win32") fsSync.chmodSync(bd, 0o755);
+    const br = pathMod.join(bin, process.platform === "win32" ? "br.cmd" : "br");
+    fsSync.writeFileSync(br, "#!/definitely-missing-br-interpreter\n");
+    if (process.platform !== "win32") fsSync.chmodSync(br, 0o755);
     process.env.PATH = `${bin}${pathMod.delimiter}${oldPath || ""}`;
     git(main, "init", "-b", "main"); git(main, "config", "user.email", "test@example.com"); git(main, "config", "user.name", "Contract Test");
     fsSync.writeFileSync(pathMod.join(main, "base.txt"), "base\n"); git(main, "add", "."); git(main, "commit", "-m", "base");
     git(main, "switch", "-c", "worker"); fsSync.writeFileSync(pathMod.join(main, "new.txt"), "change\n"); git(main, "add", "."); git(main, "commit", "-m", "worker change");
     const approvedSha = git(main, "rev-parse", "HEAD"); git(main, "switch", "main"); git(main, "worktree", "add", wt, "worker");
-    const result = await mergeBranch({ mainDir: main, mainBranch: "main", worktree: wt, branch: "worker", approvedSha, testCommand: "node -e 0", bdLeaf: "leaf-1" });
-    assert.equal(result.status, 0, "bd spawn error does not change merge success");
+    const result = await mergeBranch({ mainDir: main, mainBranch: "main", worktree: wt, branch: "worker", approvedSha, testCommand: "node -e 0", brLeaf: "leaf-1" });
+    assert.equal(result.status, 0, "br spawn error does not change merge success");
     assert.equal(result.data.merged, true);
-    assert.equal(result.data.bdClosed, false);
+    assert.equal(result.data.brClosed, false);
     assert.equal(git(main, "rev-list", "--count", "main~1..main"), "1", "squash commit remains on main");
     assert.equal(git(main, "status", "--porcelain"), "");
   } finally { process.env.PATH = oldPath; fsSync.rmSync(root, { recursive: true, force: true }); }
@@ -4241,7 +4241,7 @@ T("main-copy isolation: a PRE-EXISTING untracked file rewritten during the campa
 T("main-copy isolation: pre-existing baseline dirt and engine-owned safe-list paths are NOT incidents; the baseline is recorded", async () => {
   const baseline = [" M notes.txt", "?? nul", " M .beads/issues.jsonl"];
   const baseContent = [SHA_A + " notes.txt", SHA_B + " nul", SHA_C + " .beads/issues.jsonl"];
-  // safe-listed .beads changed bytes (bd export) and new engine files: still NOT incidents; the unchanged dirt keeps its sha
+  // safe-listed .beads changed bytes (br sync --flush-only) and new engine files: still NOT incidents; the unchanged dirt keeps its sha
   const premerge = baseline.concat(["?? .agile-js-test/sprint-1.jsonl", "?? .ai/sdd/specs/x/tasks.md", "?? ledger-ag-task-1/"]);
   const preContent = [SHA_A + " notes.txt", SHA_B + " nul", SHA_D + " .beads/issues.jsonl"];
   const runs = makeRuns([

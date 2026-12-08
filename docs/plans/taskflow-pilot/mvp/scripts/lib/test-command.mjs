@@ -2,7 +2,7 @@
 //
 // Three copies existed (gates.mjs, merge.mjs, campaign/integration.mjs) with three different regexes
 // and different handling of quotes, so `npm run "test:unit"` could be split three ways and only one
-// of them was right. The pipeline stores commands as strings in bd/config, so the parser is the
+// of them was right. The pipeline stores commands as strings in br/config, so the parser is the
 // boundary: it must be total, explain itself, and never silently drop a token.
 
 /**

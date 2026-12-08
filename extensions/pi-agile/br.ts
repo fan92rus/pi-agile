@@ -1,5 +1,5 @@
 /**
- * bd.ts — read-only helpers for the `bd` CLI (beads task manager).
+ * br.ts — read-only helpers for the `br` CLI (beads task manager).
  *
  * Only read-only `show` and `list` commands are issued from here: the launch station
  * never writes to br. Closing leaves is the engine's and the driver's job.
@@ -8,22 +8,22 @@
 import { execFile } from "node:child_process";
 
 /** Runs `br <args>` in `cwd` and resolves with stdout. Injected in tests. */
-export type BdRunner = (args: string[], cwd: string) => Promise<string>;
+export type BrRunner = (args: string[], cwd: string) => Promise<string>;
 
-export interface BdDependency {
+export interface BrDependency {
   id: string;
   dependency_type: string;
 }
 
-export interface BdIssue {
+export interface BrIssue {
   id: string;
   title: string;
   description: string;
   status: string;
-  dependencies: BdDependency[];
+  dependencies: BrDependency[];
 }
 
-export const runBd: BdRunner = (args, cwd) =>
+export const runBr: BrRunner = (args, cwd) =>
   new Promise((resolve, reject) => {
     const child = execFile(
       "br",
@@ -49,7 +49,7 @@ function parseJsonRows(output: string): Record<string, unknown>[] {
   return rows.filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
 }
 
-function toIssue(raw: Record<string, unknown>): BdIssue {
+function toIssue(raw: Record<string, unknown>): BrIssue {
   const deps = Array.isArray(raw.dependencies) ? raw.dependencies : [];
   return {
     id: String(raw.id ?? ""),
@@ -63,14 +63,14 @@ function toIssue(raw: Record<string, unknown>): BdIssue {
 }
 
 /** Full issues (description, dependencies) for the given ids: ONE `br show` call. */
-export async function showIssues(run: BdRunner, ids: string[], cwd: string): Promise<BdIssue[]> {
+export async function showIssues(run: BrRunner, ids: string[], cwd: string): Promise<BrIssue[]> {
   if (ids.length === 0) return [];
   const out = await run(["show", ...ids, "--json"], cwd);
   return parseJsonRows(out).map(toIssue);
 }
 
 /** Direct children ids of an issue (`br list --all --json`, filtered by dotted child ids). */
-export async function listChildIds(run: BdRunner, parentId: string, cwd: string): Promise<string[]> {
+export async function listChildIds(run: BrRunner, parentId: string, cwd: string): Promise<string[]> {
   const out = await run(["list", "--all", "--json"], cwd);
   const parent = parentId.toLowerCase();
   return parseJsonRows(out)
@@ -81,12 +81,12 @@ export async function listChildIds(run: BdRunner, parentId: string, cwd: string)
 }
 
 export interface EpicTree {
-  epic: BdIssue;
+  epic: BrIssue;
   /** Children of the epic that have no children of their own (direct children only). */
-  leaves: BdIssue[];
+  leaves: BrIssue[];
   /**
    * Direct children EXCLUDED from `leaves` because they have children of their own.
-   * A closed placeholder child (bd leaves it behind after reparent experiments, seen live:
+   * A closed placeholder child (br leaves it behind after reparent experiments, seen live:
    * taskflow-bk5.1) silently turns a work leaf into a non-leaf, and the campaign launches
    * without it. Surfaced so the launcher can warn instead of the operator finding out from
    * a half-launched epic.
@@ -98,8 +98,8 @@ export interface EpicTree {
  * Reads an epic and its leaves (children with no children of their own), read-only.
  * A missing epic is reported as `epic <id> not found`.
  */
-export async function readEpic(run: BdRunner, epicId: string, cwd: string): Promise<EpicTree> {
-  let epic: BdIssue | undefined;
+export async function readEpic(run: BrRunner, epicId: string, cwd: string): Promise<EpicTree> {
+  let epic: BrIssue | undefined;
   try {
     epic = (await showIssues(run, [epicId], cwd))[0];
   } catch (e) {

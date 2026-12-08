@@ -2,11 +2,11 @@
 //
 // gates.mjs (before review) and merge.mjs (before commit) both answer this question, and they used
 // to answer it with two hand-written loops that drifted: gates ignored `.beads/` after the planner
-// ran `bd`, merge did not, so the same leaf could pass the gate and die at the merge. One pure
+// ran `br`, merge did not, so the same leaf could pass the gate and die at the merge. One pure
 // function now answers for both, and property tests state the rule instead of examples.
 //
 // The rule:
-//   * `.beads/`      — pipeline side effect (bd re-exports issues.jsonl on every invocation): ignore
+//   * `.beads/`      — pipeline side effect (br re-exports issues.jsonl on every invocation): ignore
 //   * `.taskflow-mvp/` — the leaf's own bookkeeping: never part of a change set
 //   * anything else  — must be inside the leaf's Files hint
 
@@ -18,7 +18,7 @@ export function normalizePath(file) {
 }
 
 // Windows paths differ only by case for the same file; gates must not invent an out-of-scope
-// leaf because a bd hint was written with the wrong register (pi-agile-auu.5, pi-agile-teu).
+// leaf because a br hint was written with the wrong register (pi-agile-auu.5, pi-agile-teu).
 // POSIX keeps the historical byte-exact comparison.
 const comparePath = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
 const sameOrPrefix = (file, prefix) => file === prefix || file.startsWith(`${prefix}/`);

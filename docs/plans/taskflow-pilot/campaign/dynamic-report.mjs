@@ -33,7 +33,7 @@ if (fs.existsSync(queuePath)) {
 // result itself has to be an object — a string/number here used to be able to flip a failed
 // leaf into ok (pi-agile-7c6.4).
 const isMerged = (result) => isPlainObject(result) && result.status === 'merged' && result.merged === true
-  && result.bdClosed === true && !result.needsAttention
+  && result.brClosed === true && !result.needsAttention
   && (result.blockers === undefined || (Array.isArray(result.blockers) && result.blockers.length === 0));
 const resultsDir = path.join(config.repo, '.pi', 'taskflows', 'results');
 const recordArtifactFailure = (id, resultFile, error, raw) => {

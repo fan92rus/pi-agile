@@ -89,8 +89,8 @@ test('inline leaf uses fresh reviewers and skips clean final cycles', async (t) 
 test('fails closed on broken epic children JSON or no eligible leaves', async (t) => {
   const { build, repo } = fixture(t);
   await assert.rejects(build({ epic: 'E-BAD' }), SyntaxError);
-  await assert.rejects(build({ epic: 'E-NOACC' }), /no eligible open bd leaves/);
-  await assert.rejects(build({ tasks: ['T-CLOSED'] }), /no eligible open bd leaves/);
+  await assert.rejects(build({ epic: 'E-NOACC' }), /no eligible open br leaves/);
+  await assert.rejects(build({ tasks: ['T-CLOSED'] }), /no eligible open br leaves/);
   assert.deepEqual(fs.readdirSync(repo), []);
 });
 

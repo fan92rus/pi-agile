@@ -45,7 +45,7 @@ function dynamicFixture(name, slotNames) {
   };
 }
 
-const mergedResult = { status: 'merged', merged: true, bdClosed: true, needsAttention: null, blockers: [] };
+const mergedResult = { status: 'merged', merged: true, brClosed: true, needsAttention: null, blockers: [] };
 
 // ---------------------------------------------------------------------------
 // Acceptance (1): unreadable or non-object slot artifacts are explicit
@@ -166,7 +166,7 @@ test('campaign report refuses merged status when blockers is a corrupt non-array
     const results = path.join(repo, '.pi', 'taskflows', 'results');
     fs.mkdirSync(results, { recursive: true });
     fs.writeFileSync(path.join(results, 'T-CORRUPT.json'), JSON.stringify({
-      status: 'merged', merged: true, bdClosed: true, needsAttention: null, blockers,
+      status: 'merged', merged: true, brClosed: true, needsAttention: null, blockers,
     }));
 
     const output = spawnSync(process.execPath, [campaignReport, repo, 'T-CORRUPT', `wave-corrupt-${name}`], { encoding: 'utf8', windowsHide: true });
@@ -188,7 +188,7 @@ test('dynamic-report queue drain refuses a corrupt blockers artifact', (t) => {
     // Merged-looking artifact with a falsy non-array blockers: old isMerged() accepted it and
     // moved D-1 to completed over a corrupt artifact.
     fs.writeFileSync(path.join(fx.resultsDir, 'D-1.json'), JSON.stringify({
-      status: 'merged', merged: true, bdClosed: true, needsAttention: null, blockers: 0,
+      status: 'merged', merged: true, brClosed: true, needsAttention: null, blockers: 0,
     }));
 
     const report = fx.run();

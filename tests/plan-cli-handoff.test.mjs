@@ -25,12 +25,12 @@ function fixture(t) {
     risks: [],
     amendment: { filesHint: 'docs/x.mjs,tests/parser.test.mjs', acceptance: 'Implement the validator' },
   }));
-  const shim = path.join(dir, 'bd-shim.mjs');
+  const shim = path.join(dir, 'br-shim.mjs');
   fs.writeFileSync(shim, [
     "import fs from 'node:fs';",
     "const args = process.argv.slice(2);",
     "if (args[0] === 'show') process.stdout.write(JSON.stringify([{id: 'T', description: fs.readFileSync(process.env.PLAN_APPLY_ORIGINAL_FILE, 'utf8')}]));",
-    "if (args[0] === 'update') fs.writeFileSync(process.env.PLAN_APPLY_BODY_OUT, fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'));",
+    "if (args[0] === 'update') fs.writeFileSync(process.env.PLAN_APPLY_BODY_OUT, fs.readFileSync(args[args.indexOf('--description-file') + 1], 'utf8'));",
   ].join('\n'));
   return { dir, originalFile, draft, shim, canonical: path.join(dir, 'plan.json'), bodyOut: path.join(dir, 'body.md') };
 }
@@ -50,7 +50,7 @@ function runApply(fx, env = process.env) {
     encoding: 'utf8', timeout: 120000,
     env: {
       ...env,
-      TF_MVP_BD_BIN: `"${process.execPath}" "${fx.shim}"`,
+      TF_MVP_BR_BIN: `"${process.execPath}" "${fx.shim}"`,
       PLAN_APPLY_ORIGINAL_FILE: fx.originalFile,
       PLAN_APPLY_BODY_OUT: fx.bodyOut,
     },
@@ -75,7 +75,7 @@ test('a failed validator leaves the previous canonical plan untouched', (t) => {
   const badDraft = path.join(fx.dir, 'bad.json');
   fs.writeFileSync(badDraft, JSON.stringify({
     analysis: 'bad', criteria: [{ criterion: 'x', check: 'y' }], tests: [], risks: [],
-    amendment: { filesHint: 'docs/x.mjs', acceptance: 'run bd show after timeout' },
+    amendment: { filesHint: 'docs/x.mjs', acceptance: 'run br show after timeout' },
   }));
   const failed = runSpec(fx, badDraft);
   assert.notEqual(failed.status, 0);

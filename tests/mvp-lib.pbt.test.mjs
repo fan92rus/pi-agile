@@ -62,7 +62,7 @@ test('pipeline metadata is bucketed by role, whatever the hint says', () => {
         changed: [`${ignoredPrefix}issues.jsonl`, `${forbiddenPrefix}gates.log`, 'src/a.mjs'],
         hints: [...hints, 'src/a.mjs', ignoredPrefix, forbiddenPrefix],
       });
-      assert.deepEqual(buckets.ignored, [`${ignoredPrefix}issues.jsonl`], 'bd side effect is ignored, never fatal');
+      assert.deepEqual(buckets.ignored, [`${ignoredPrefix}issues.jsonl`], 'br side effect is ignored, never fatal');
       assert.deepEqual(buckets.forbidden, [`${forbiddenPrefix}gates.log`], 'leaf bookkeeping never becomes a change');
       assert.deepEqual(buckets.scoped, ['src/a.mjs']);
       assert.deepEqual(buckets.outOfScope, []);

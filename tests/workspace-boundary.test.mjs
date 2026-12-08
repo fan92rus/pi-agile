@@ -55,7 +55,7 @@ function advanceBase(git, repo, name) {
 }
 
 function runPreflight(dir, repo, env) {
-  const shim = path.join(dir, 'bd-shim.mjs');
+  const shim = path.join(dir, 'br-shim.mjs');
   if (!fs.existsSync(shim)) fs.writeFileSync(shim, 'console.log("{}");\n');
   const acceptance = path.join(dir, 'acceptance.md');
   const criteria = path.join(dir, 'criteria.md');
@@ -66,7 +66,7 @@ function runPreflight(dir, repo, env) {
     env: {
       ...process.env,
       TF_MVP_ACCEPTANCE_FILE: acceptance, TF_MVP_CRITERIA_FILE: criteria,
-      TF_MVP_BD_BIN: `node ${shim}`,
+      TF_MVP_BR_BIN: `node ${shim}`,
       ...env,
     },
   });

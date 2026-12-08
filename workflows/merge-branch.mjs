@@ -108,12 +108,12 @@ export async function mergeBranch(options) {
   if (!worktree || !branch || !mainBranch || !approvedSha || !options.testCommand) throw new Error("required: --worktree --branch --approved-sha --test-command (integration branch must be checked out)");
   // Compiled before the squash: an invalid regex must not leave a staged squash behind.
   const knownFlakes = options.knownFlakes ? new RegExp(options.knownFlakes) : null;
-  // Only the tracked bd export is an allowed pre-flight dirt exception.
+  // Only the tracked br sync --flush-only is an allowed pre-flight dirt exception.
   const dirty = git(main, ["status", "--porcelain", "--untracked-files=no"]).stdout.trim().split("\n").filter(Boolean);
   if (dirty.length) {
     if (dirty.every((line) => line.slice(3) === ".beads/issues.jsonl")) {
       git(main, ["add", ".beads/issues.jsonl"]);
-      git(main, ["commit", "-m", "chore(bd): auto-commit claim-dirt export (merge pre-flight)"]);
+      git(main, ["commit", "-m", "chore(br): auto-commit claim-dirt export (merge pre-flight)"]);
       if (git(main, ["status", "--porcelain", "--", ".beads/issues.jsonl"]).stdout.trim()) throw new Error("claim-dirt auto-commit failed: .beads/issues.jsonl still dirty");
     } else throw new Error(`main working copy dirty: ${dirty.join(", ")}`);
   }
@@ -219,46 +219,48 @@ export async function mergeBranch(options) {
     fs.appendFileSync(journal, JSON.stringify({ task: options.taskTitle || branch, verdict: "merged", branch, head: approvedSha, note: "deterministic CLI merge", ...(flakeRetried.length ? { flakeRetried } : {}) }) + "\n");
     journalWritten = true;
   }
-  let bdClosed = false;
-  if (options.bdLeaf) {
-    // bd closure is post-merge bookkeeping: it must never turn a committed merge
-    // into a failed merge response when bd is unavailable or its state is broken.
+  let brClosed = false;
+  if (options.brLeaf) {
+    // br closure is post-merge bookkeeping: it must never turn a committed merge
+    // into a failed merge response when br is unavailable or its state is broken.
     try {
-      const existing = run("bd", ["show", options.bdLeaf, "--json"], { cwd: main });
+      const existing = run("br", ["show", options.brLeaf, "--json"], { cwd: main });
       let alreadyClosed = false;
       if (existing.status === 0) { try { alreadyClosed = JSON.parse(existing.stdout).status === "closed"; } catch {} }
-      if (alreadyClosed) bdClosed = true;
+      if (alreadyClosed) brClosed = true;
       else {
-        const close = run("bd", ["close", options.bdLeaf, "-r", `${options.bdLeaf}: merge ${mergeCommit} - merged`], { cwd: main });
+        const close = run("br", ["close", options.brLeaf, "-r", `${options.brLeaf}: merge ${mergeCommit} - merged`], { cwd: main });
         if (close.status === 0) {
-          // Some repos intentionally keep the bd database out of git. Determine that
+          // Some repos intentionally keep the br database out of git. Determine that
           // from the actual path state, not a project setting: ignored or untracked
           // exports have nothing safe/useful to commit.
           const ignored = git(main, ["check-ignore", "-q", ".beads/issues.jsonl"], false).status === 0;
           const tracked = git(main, ["ls-files", "--error-unmatch", ".beads/issues.jsonl"], false).status === 0;
-          if (ignored || !tracked) bdClosed = true;
-          else if (run("bd", ["export"], { cwd: main }).status === 0) {
+          if (ignored || !tracked) brClosed = true;
+          else if (run("br", ["sync", "--flush-only"], { cwd: main }).status === 0) {
             try {
               git(main, ["add", ".beads/issues.jsonl"]);
-              git(main, ["commit", "-m", `chore(bd): auto-close done leaf (${options.bdLeaf})`]);
-              bdClosed = !git(main, ["status", "--porcelain", "--", ".beads/issues.jsonl"]).stdout.trim();
-            } catch { bdClosed = false; }
+              git(main, ["commit", "-m", `chore(br): auto-close done leaf (${options.brLeaf})`]);
+              const remotes = git(main, ["remote"], false).stdout.trim();
+              if (remotes && git(main, ["push"], false).status !== 0) brClosed = false;
+              brClosed = brClosed && !git(main, ["status", "--porcelain", "--", ".beads/issues.jsonl"]).stdout.trim();
+            } catch { brClosed = false; }
           }
         }
       }
-    } catch { bdClosed = false; }
+    } catch { brClosed = false; }
   }
   git(main, ["worktree", "remove", worktree]);
   const branchDeleted = deleteCampaignBranch(main, mainBranch, branch, options);
-  return { status: 0, data: { merged: true, checksOk: true, journalWritten, mergeCommit, bdClosed, branchDeleted, phantomDirtCleared, flakeRetried, note: "" } };
+  return { status: 0, data: { merged: true, checksOk: true, journalWritten, mergeCommit, brClosed, branchDeleted, phantomDirtCleared, flakeRetried, note: "" } };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   try {
     const args = parseArgs(process.argv.slice(2));
-    if (args.help) { console.log("merge-branch --main-dir DIR --main-branch NAME --worktree DIR --branch NAME --approved-sha SHA --test-command COMMAND [--bd-leaf ID] [--known-flakes REGEX] [--branch-prefix PREFIX] [--campaign-branch NAME]"); }
+    if (args.help) { console.log("merge-branch --main-dir DIR --main-branch NAME --worktree DIR --branch NAME --approved-sha SHA --test-command COMMAND [--br-leaf ID] [--known-flakes REGEX] [--branch-prefix PREFIX] [--campaign-branch NAME]"); }
     else {
-      const result = await mergeBranch({ mainDir: args["main-dir"], mainBranch: args["main-branch"], worktree: args.worktree, branch: args.branch, approvedSha: args["approved-sha"], testCommand: args["test-command"], bdLeaf: args["bd-leaf"], message: args.message, journalFile: args["journal-file"], taskTitle: args["task-title"], sddFile: args["sdd-file"], sddItem: args["sdd-item"], knownFlakes: args["known-flakes"], branchPrefix: args["branch-prefix"], campaignBranch: args["campaign-branch"] });
+      const result = await mergeBranch({ mainDir: args["main-dir"], mainBranch: args["main-branch"], worktree: args.worktree, branch: args.branch, approvedSha: args["approved-sha"], testCommand: args["test-command"], brLeaf: args["br-leaf"], message: args.message, journalFile: args["journal-file"], taskTitle: args["task-title"], sddFile: args["sdd-file"], sddItem: args["sdd-item"], knownFlakes: args["known-flakes"], branchPrefix: args["branch-prefix"], campaignBranch: args["campaign-branch"] });
       output(result.status, result.data);
     }
   } catch (error) { output(1, { error: error.message }); }

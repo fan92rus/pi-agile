@@ -81,7 +81,7 @@ export function classifyKey(key) {
 export function roleFromKey(key) {
   const k = key || "";
   if (/-review(-r\d+)?(~retry\d+)?$/.test(k)) return "reviewer";
-  if (/-(merge|arbiter|drop|boundary|bd-close)(~retry\d+)?$/.test(k)) return "integrator";
+  if (/-(merge|arbiter|drop|boundary|br-close)(~retry\d+)?$/.test(k)) return "integrator";
   if (/-(curator|discovery|retro|sdd-setup|analytics)(~retry\d+)?$/.test(k)) return "curator";
   if (/-(work|rework\d*|repair|report-repair|cleanup)(~retry\d+)?$/.test(k)) return "worker";
   return "?";

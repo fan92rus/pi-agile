@@ -59,7 +59,7 @@ try {
     const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
     const parents = spawnSync('git', ['rev-list', '--parents', '-n', '1', commit], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
     const identity = spawnSync('git', ['rev-parse', `${commit}^{commit}`], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
-    const owner = artifact(join(dir, 'bd-owner.json'));
+    const owner = artifact(join(dir, 'br-owner.json'));
     mergeVerified = !ancestor.error && ancestor.status === 0
       && !parents.error && parents.status === 0 && parents.stdout.trim().split(/\s+/).length >= 3
       && !identity.error && identity.status === 0 && identity.stdout.trim() === commit
@@ -78,7 +78,7 @@ try {
     status,
     commit,
     merged: status === 'merged',
-    bdClosed: Boolean(artifact(join(dir, 'bd-owner.json'))?.closed) && mergeVerified,
+    brClosed: Boolean(artifact(join(dir, 'br-owner.json'))?.closed) && mergeVerified,
     blockers,
     planning: artifact(join(dir, 'planning-result.json')),
     needsAttention: status === 'merged' ? null : (tailFailure?.error || needsAttentionFromCycle || blockers.join('; ') || worker?.error || String(gates || recheck || 'Taskflow did not complete successfully')),

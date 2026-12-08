@@ -1,4 +1,4 @@
-/** Pure resume decision for a reused leaf worktree (bd pi-agile-5oj.3).
+/** Pure resume decision for a reused leaf worktree (br pi-agile-5oj.3).
  *
  * The caller owns all file and git reads. This module only answers one question: does a stamped
  * checkpoint still describe the current main HEAD and a passed gate/review pair? Any doubt is a

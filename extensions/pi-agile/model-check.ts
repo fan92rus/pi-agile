@@ -2,7 +2,7 @@
 //
 // Why: a campaign used to accept "zcode/glm-5.3-flash" blindly and then lose every leaf at its review
 // phase hours later, because that id stopped resolving inside spawned children while the operator's
-// CLI still listed it minutes before (bd pi-agile-djc, campaign mx4pa4vh). A model outage is a launch
+// CLI still listed it minutes before (br pi-agile-djc, campaign mx4pa4vh). A model outage is a launch
 // condition, not a leaf failure: check it once, before spending work.
 //
 // The source of truth is the CLI's own `--list-models`, not a cached models store — the cache was

@@ -1,4 +1,4 @@
-// The import scanner behind the merge guard (bd pi-agile-ic2.1).
+// The import scanner behind the merge guard (br pi-agile-ic2.1).
 //
 // Two reviewers rejected the first two versions of this guard, both times correctly: one version
 // ignored the merge result entirely, the next misread `/` and either invented a dangling import or

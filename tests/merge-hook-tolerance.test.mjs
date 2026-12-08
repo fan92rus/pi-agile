@@ -1,7 +1,7 @@
 // 2026-12-05: internal merge commits must not die on repository-local git hooks
 // (pi-agile-xa0.5, discovered from failed leaf pi-agile-xa0.1 in run mx9xvdm9-2b6f45).
 // core.hooksPath pointed at .beads/hooks; its beads pre-commit printed an export line and
-// exited nonzero, so merge.mjs aborted with 'MERGE FAIL: <raw hook stdout>'. The explicit bd
+// exited nonzero, so merge.mjs aborted with 'MERGE FAIL: <raw hook stdout>'. The explicit br
 // phases own export and close, so a failing repo hook is now reported by name and exit code
 // and the commit lands with --no-verify.
 //
@@ -45,7 +45,7 @@ function fixture(t, hookExit, hookBody = null) {
   const hooksDir = path.join(repo, '.beads', 'hooks');
   fs.mkdirSync(hooksDir, { recursive: true });
   const hook = path.join(hooksDir, 'pre-commit');
-  fs.writeFileSync(hook, hookBody ?? '#!/bin/sh\necho "bd: exported 7 issues"\nexit ' + hookExit + '\n');
+  fs.writeFileSync(hook, hookBody ?? '#!/bin/sh\necho "br: exported 7 issues"\nexit ' + hookExit + '\n');
   fs.chmodSync(hook, 0o755);
   git(repo, ['config', 'core.hooksPath', hooksDir]);
   fs.writeFileSync(path.join(repo, 'main.txt'), 'base\n');
@@ -81,7 +81,7 @@ test('a failing repo-local hook is reported by name and exit code without aborti
   assert.match(result.stdout, /MERGE OK/);
   // The diagnostic names the hook, its exit code, and keeps the hook's own output line.
   assert.match(result.stderr, /repo-local hook 'pre-commit' exited 3/);
-  assert.match(result.stderr, /bd: exported 7 issues/);
+  assert.match(result.stderr, /br: exported 7 issues/);
   // The old failure mode was 'MERGE FAIL: <raw hook stdout>' — it must be gone.
   assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /MERGE FAIL/);
   // The leaf commit and the merge commit landed despite the failing hook.
@@ -113,7 +113,7 @@ test('a beads prepare-commit-msg failure survives --no-verify and is retried wit
 });
 
 test('a beads export line with a memories count is recognised as a hook failure', (t) => {
-  // Regression for pi-agile-auu.5, run mxdjkfgq-1d759e: bd printed
+  // Regression for pi-agile-auu.5, run mxdjkfgq-1d759e: br printed
   // "Exported 304 issues and 1 memories to ...issues.jsonl". The issues-only pattern missed it,
   // so failedRepoHook returned null and merge.mjs died with the raw hook line as MERGE FAIL.
   const fx = fixture(t, 0);
@@ -133,7 +133,7 @@ test('a beads export line with a memories count is recognised as a hook failure'
   assert.match(git(fx.repo, ['log', '--merges', '--oneline']).stdout, /Merge branch/);
 });
 
-test('a failing bd export hook that drops staged export does not abort the merge', (t) => {
+test('a failing br sync --flush-only hook that drops staged export does not abort the merge', (t) => {
   const fx = fixture(t, 0);
   // prepare-commit-msg probes green without GIT_INDEX_FILE, then rewrites the staged beads
   // export back to HEAD while failing the real commit. The hookless retry sees an empty
@@ -150,7 +150,7 @@ test('a failing bd export hook that drops staged export does not abort the merge
   const result = runMerge(fx);
   assert.equal(result.status, 0, `the merge must not abort on an empty retry:\n${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /MERGE OK/);
-  assert.match(result.stderr, /bd export commit: repo-local hook 'prepare-commit-msg' exited/);
+  assert.match(result.stderr, /br sync --flush-only commit: repo-local hook 'prepare-commit-msg' exited/);
   assert.match(result.stderr, /no staged changes remained after hook isolation; continuing/);
   assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /MERGE FAIL/);
   assert.match(git(fx.repo, ['log', '--merges', '--oneline']).stdout, /Merge branch/);

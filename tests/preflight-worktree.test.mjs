@@ -98,7 +98,7 @@ test('preflight rebases a reused worktree onto the fresh base and preserves unco
     assert.equal(git(['add', '.']).status, 0);
     commitTree('initial');
 
-    const shim = path.join(dir, 'bd-shim.mjs');
+    const shim = path.join(dir, 'br-shim.mjs');
     fs.writeFileSync(shim, 'console.log("{}");\n');
     const acceptance = path.join(dir, 'acceptance.md');
     const criteria = path.join(dir, 'criteria.md');
@@ -112,7 +112,7 @@ test('preflight rebases a reused worktree onto the fresh base and preserves unco
       TF_MVP_TASK_ID: 'test-1',
       TF_MVP_ACCEPTANCE_FILE: acceptance,
       TF_MVP_CRITERIA_FILE: criteria,
-      TF_MVP_BD_BIN: `node ${shim}`,
+      TF_MVP_BR_BIN: `node ${shim}`,
     };
     const runPreflight = () => spawnSync(process.execPath, [preflight], { cwd: repo, encoding: 'utf8', env });
     assert.equal(runPreflight().status, 0);
@@ -122,7 +122,7 @@ test('preflight rebases a reused worktree onto the fresh base and preserves unco
     // Stale cycle bookkeeping from the PREVIOUS run must not survive preflight: merge-gate
     // reads leftover snapshots/cycle-* as "a final cycle ran but its result is missing" and
     // fails the leaf before it starts (live: run mx7olwna died on a stale cycle-1 from 19:40).
-    // The snapshots subdirectory is the regression case: it used to survive because the
+    // The snapshots subrirectory is the regression case: it used to survive because the
     // cleanup regex expected a slash inside a bare readdirSync name.
     fs.writeFileSync(path.join(worktree, '.taskflow-mvp', 'diff-cycle-1.patch'), 'stale');
     fs.writeFileSync(path.join(worktree, '.taskflow-mvp', 'blockers-cycle-1.json'), '[]');

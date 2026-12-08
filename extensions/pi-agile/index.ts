@@ -122,11 +122,11 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "agile_run",
     label: "agile_run",
-    description: "Start a bd epic campaign as a detached Taskflow run and return its runId and state. Pass action:\"plan\" for a read-only dry-run snapshot.",
+    description: "Start a br epic campaign as a detached Taskflow run and return its runId and state. Pass action:\"plan\" for a read-only dry-run snapshot.",
     parameters: Type.Object({
       action: Type.Optional(Type.Union([Type.Literal("start"), Type.Literal("plan")], { description: "start (default) launches the campaign; plan is a read-only dry-run snapshot" })),
       attachUi: Type.Optional(Type.Boolean({ description: "Attach progress to the current UI on start (default true)" })),
-      epic: Type.String({ description: "bd epic id whose open leaves form the campaign" }),
+      epic: Type.String({ description: "br epic id whose open leaves form the campaign" }),
       testCommand: Type.String({ description: "Host gate command (the full suite) the campaign must keep green" }),
       cwd: Type.Optional(Type.String({ description: "Repository root (defaults to session cwd)" })),
       sprintTasks: Type.Optional(Type.Integer({ description: "Dry-run snapshot only: tasks per sprint (default 3)" })),
@@ -135,7 +135,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       mergeApproval: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("confirm")], { description: "Dry-run snapshot only: who authorizes merges (default auto)" })),
       workModels: Type.Optional(Type.Array(Type.String(), { description: "Rotation of work models" })),
       reviewModels: Type.Optional(Type.Array(Type.String(), { description: "Review models; start uses only the first" })),
-      bdBin: Type.Optional(Type.String({ description: "bd command line for leaf phases (e.g. 'bd --db <path>' when the campaign repo has no .beads database)" })),
+      brBin: Type.Optional(Type.String({ description: "br command line for leaf phases (e.g. 'br --db <path>' when the campaign repo has no .beads database)" })),
       bundleScript: Type.Optional(Type.String({ description: "Dry-run snapshot only: STEP 0 context bundle script" })),
       debug: Type.Optional(Type.Boolean({ description: "Diagnostic run: keep Pi session transcripts for analysis (default false; normal runs delete them)" })),
       launchTimeoutMs: Type.Optional(Type.Integer({ description: "Maximum campaign runtime in milliseconds (default 4 hours; PI_AGILE_LAUNCH_TIMEOUT_MS may override)" })),

@@ -23,13 +23,13 @@ function fixture(t, epicId = 'E-EMPTY') {
   const calls = path.join(dir, 'calls.log');
   const shimDir = path.join(dir, 'shim dir');
   fs.mkdirSync(shimDir);
-  const shim = path.join(shimDir, 'bd.mjs');
+  const shim = path.join(shimDir, 'br.mjs');
   const issue = (id, description, parent, status = 'open') => ({
     id, title: id, description, status, dependencies: parent ? [{ id: parent, type: 'parent-child' }] : [],
   });
   const eligible = 'Files: a.mjs Acceptance: works';
   const rows = [
-    issue('E-EMPTY', 'goal'), issue('E-PLAN', 'goal with details'),
+    issue('E-EMPTY', 'goal'), issue('E-BLANK', 'goal'), issue('E-PLAN', 'goal with details'),
     issue('C-1', eligible, 'E-PLAN'), issue('C-2', eligible, 'E-PLAN', 'closed'),
     issue('NEW-1', eligible, 'E-EMPTY'), issue('NEW-2', eligible, 'E-EMPTY'),
     issue('BAD-1', 'no markers', 'E-EMPTY'), issue('ORPHAN-1', eligible, 'OTHER'),
@@ -42,10 +42,11 @@ function fixture(t, epicId = 'E-EMPTY') {
     const [cmd, id, labelId] = args;
     const write = (value) => process.stdout.write(JSON.stringify(value));
     if (cmd === 'show') {
-      const issue = rows.find((row) => row.id === id);
-      if (!issue) process.exit(1);
-      write(issue);
-    } else if (cmd === 'children') write(id === 'E-PLAN' ? rows.filter((row) => /^C-/.test(row.id)) : []);
+      const ids = args.slice(1).filter((value) => value !== '--json');
+      const found = rows.filter((row) => ids.includes(row.id));
+      if (found.length !== ids.length) process.exit(1);
+      write(ids.length === 1 ? found[0] : found);
+    } else if (cmd === 'dep') { const parent = args[2]; write(rows.filter((row) => (row.dependencies || []).some((dep) => dep.id === parent && dep.type === 'parent-child')).map((row) => ({ issue_id: row.id, depends_on_id: parent, type: 'parent-child' }))); }
     else if (cmd === 'ready') write(rows.filter((row) => row.status === 'open'));
     else if (cmd === 'label' && labelId !== process.env.FAIL_LABEL) write({ id: labelId });
     else process.exit(1);
@@ -54,7 +55,7 @@ function fixture(t, epicId = 'E-EMPTY') {
   fs.mkdirSync(slotArtifactDir);
   const configPath = path.join(dir, 'config.json');
   const config = {
-    name: 'epic-planning-test', epicId, repo: dir, bdBin: `node "${shim.replaceAll('\\', '/')}"`,
+    name: 'epic-planning-test', epicId, repo: dir, brBin: `node "${shim.replaceAll('\\', '/')}"`,
     queuePath: path.join(dir, 'queue.json'), queueParent: epicId, slotArtifactDir, slots: ['slot-0', 'slot-1'],
     epicContextPath: path.join(dir, 'epic-context.json'), epicPlanApplyPath: path.join(dir, 'epic-plan-apply.json'),
     worktreeRoot: path.join(dir, 'worktrees'), branchPrefix: 'tf-test', testCommand: 'npm test',
@@ -97,11 +98,11 @@ test('queue lock acquires exclusively, releases only its own token, and fails cl
 });
 
 test('epic-context can snapshot an empty epic for standalone planning', (t) => {
-  const fx = fixture(t);
+  const fx = fixture(t, 'E-BLANK');
   const run = fx.run('epic-context.mjs');
   assert.equal(run.status, 0, run.stderr);
   const context = readJson(fx.config.epicContextPath);
-  assert.equal(context.epic.id, 'E-EMPTY');
+  assert.equal(context.epic.id, 'E-BLANK');
   assert.deepEqual(context.openChildren, []);
   assert.deepEqual(context.eligibleIds, []);
 });
@@ -116,7 +117,7 @@ test('epic-context writes a read-only planning artifact', (t) => {
   assert.deepEqual(context.closedChildren.map((row) => row.id), ['C-2']);
   assert.deepEqual(context.eligibleIds, ['C-1']);
   assert.ok(Array.isArray(context.repoFiles));
-  assert.deepEqual(fx.calls().map((args) => args[0]), ['show', 'children', 'ready']);
+  assert.deepEqual(fx.calls().map((args) => args[0]), ['show', 'dep', 'show', 'ready']);
 });
 
 test('epic-context carries child and backlog descriptions verbatim past char 1200', (t) => {
@@ -124,7 +125,7 @@ test('epic-context carries child and backlog descriptions verbatim past char 120
   assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
   const shimDir = path.join(dir, 'shim dir');
   fs.mkdirSync(shimDir);
-  const shim = path.join(shimDir, 'bd.mjs');
+  const shim = path.join(shimDir, 'br.mjs');
   const criterion = 'Acceptance: CRITERION-BEYOND-CHAR-1200-VERBATIM';
   const longDescription = `Files: a.mjs\n${'detail '.repeat(400)}\n${criterion}`;
   assert.ok(longDescription.length > 1200, 'fixture description must exceed the old 1200-char slice');
@@ -139,17 +140,18 @@ test('epic-context carries child and backlog descriptions verbatim past char 120
     const [cmd, id] = process.argv.slice(2);
     const write = (value) => process.stdout.write(JSON.stringify(value));
     if (cmd === 'show') {
-      const issue = rows.find((row) => row.id === id);
-      if (!issue) process.exit(1);
-      write(issue);
-    } else if (cmd === 'children') write(rows.filter((row) => row.dependencies.some((dep) => dep.id === id)));
+      const ids = process.argv.slice(3).filter((value) => value !== '--json');
+      const found = rows.filter((row) => ids.includes(row.id));
+      if (found.length !== ids.length) process.exit(1);
+      write(ids.length === 1 ? found[0] : found);
+    } else if (cmd === 'dep') { const parent = process.argv[4]; write(rows.filter((row) => row.dependencies.some((dep) => dep.id === parent && dep.type === 'parent-child')).map((row) => ({ issue_id: row.id, depends_on_id: parent, type: 'parent-child' }))); }
     else if (cmd === 'ready') write(rows.filter((row) => row.status === 'open'));
     else process.exit(1);
   `);
   const configPath = path.join(dir, 'config.json');
   const epicContextPath = path.join(dir, 'epic-context.json');
   writeJson(configPath, {
-    epicId: 'E-LONG', repo: dir, bdBin: `node "${shim.replaceAll('\\', '/')}"`, epicContextPath,
+    epicId: 'E-LONG', repo: dir, brBin: `node "${shim.replaceAll('\\', '/')}"`, epicContextPath,
   });
   const run = spawnSync(process.execPath, [path.join(campaignDir, 'epic-context.mjs'), configPath], {
     cwd: dir, encoding: 'utf8', windowsHide: true,
@@ -170,7 +172,7 @@ test('epic-context carries child and backlog descriptions verbatim past char 120
 test('epic-context carries the epic description verbatim past char 4000', (t) => {
   const dir = temp(t, 'epic-context-epic-desc-');
   assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
-  const shim = path.join(dir, 'bd.mjs');
+  const shim = path.join(dir, 'br.mjs');
   const criterion = 'Acceptance: EPIC-CRITERION-BEYOND-CHAR-4000-VERBATIM';
   const description = `goal\\n${'padding '.repeat(600)}\\n${criterion}`;
   assert.ok(description.length > 4000);
@@ -180,12 +182,12 @@ test('epic-context carries the epic description verbatim past char 4000', (t) =>
     const epic = ${JSON.stringify(epic)};
     const [cmd] = process.argv.slice(2);
     if (cmd === 'show') process.stdout.write(JSON.stringify(epic));
-    else if (cmd === 'children' || cmd === 'ready') process.stdout.write('[]');
+    else if (cmd === 'dep' || cmd === 'ready') process.stdout.write('[]');
     else process.exit(1);
   `);
   const configPath = path.join(dir, 'config.json');
   const epicContextPath = path.join(dir, 'epic-context.json');
-  writeJson(configPath, { epicId: 'E-LONG', repo: dir, bdBin: `node "${shim.replaceAll('\\', '/')}"`, epicContextPath });
+  writeJson(configPath, { epicId: 'E-LONG', repo: dir, brBin: `node "${shim.replaceAll('\\', '/')}"`, epicContextPath });
   const run = spawnSync(process.execPath, [path.join(campaignDir, 'epic-context.mjs'), configPath], {
     cwd: dir, encoding: 'utf8', windowsHide: true,
   });
@@ -207,7 +209,7 @@ test('epic-plan-apply rejects over-limit plans and label failures before queue i
   assert.deepEqual(readJson(fx.config.queuePath), cleanQueue());
   const labelFailure = fx.run('epic-plan-apply.mjs', ['NEW-1'], { env: { ...process.env, FAIL_LABEL: 'NEW-1' } });
   assert.notEqual(labelFailure.status, 0);
-  assert.match(labelFailure.stderr, /bd label add NEW-1 failed/);
+  assert.match(labelFailure.stderr, /br label add NEW-1 failed/);
   assert.deepEqual(readJson(fx.config.queuePath), cleanQueue());
 });
 
@@ -236,13 +238,13 @@ function gitFixture(t) {
   git('config', 'core.hooksPath', '.git/hooks');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
-  fs.writeFileSync(path.join(dir, '.gitignore'), 'bd.mjs\nconfig.json\nqueue.json.lock/\n');
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'br.mjs\nconfig.json\nqueue.json.lock/\n');
   assert.equal(git('add', '.gitignore', '.beads/issues.jsonl').status, 0);
   assert.equal(git('commit', '-m', 'base').status, 0);
-  const shim = path.join(dir, 'bd.mjs');
+  const shim = path.join(dir, 'br.mjs');
   fs.writeFileSync(shim, 'import fs from "node:fs"; fs.writeFileSync(".beads/issues.jsonl", "exported\\n");');
   const config = path.join(dir, 'config.json');
-  writeJson(config, { repo: dir, queuePath: path.join(dir, 'queue.json'), bdBin: `node ${shim}`, epicId: 'E' });
+  writeJson(config, { repo: dir, queuePath: path.join(dir, 'queue.json'), brBin: `node ${shim}`, epicId: 'E' });
   return {
     issues, git, indexPath: path.join(dir, '.git', 'index'),
     failHook: (hook) => fs.writeFileSync(path.join(dir, '.git', 'hooks', hook), '#!/bin/sh\nexit 1\n', { mode: 0o755 }),
@@ -256,7 +258,7 @@ test('epic-plan-commit names failing pre-commit hook and retries without verific
   const result = fx.run();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /repo-local hook 'pre-commit' failed \(git exit 1\)[\s\S]*retrying with --no-verify/);
-  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(bd\): commit epic planner output/);
+  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(br\): commit epic planner output/);
   assert.equal(fs.readFileSync(fx.issues, 'utf8'), 'exported\n');
   assert.equal(fx.git('status', '--porcelain').stdout, '');
 });
@@ -269,7 +271,7 @@ test('epic-plan-commit retries a one-shot pre-commit failure without probing it 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /repo-local hook 'pre-commit' failed \(git exit 1\)[\s\S]*retrying with --no-verify/);
   assert.equal(fs.existsSync(marker), true);
-  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(bd\): commit epic planner output/);
+  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(br\): commit epic planner output/);
 });
 
 test('epic-plan-commit names failing commit-msg hook and retries without verification', (t) => {
@@ -278,7 +280,7 @@ test('epic-plan-commit names failing commit-msg hook and retries without verific
   const result = fx.run();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /repo-local hook 'commit-msg' failed \(git exit 1\)[\s\S]*retrying with --no-verify/);
-  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(bd\): commit epic planner output/);
+  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(br\): commit epic planner output/);
 });
 
 test('epic-plan-commit identifies commit-msg when both commit hooks exist', (t) => {
@@ -328,7 +330,7 @@ test('epic-plan-commit reports and preserves a commit followed by failing post-c
   fx.failHook('post-commit');
   const result = fx.run();
   assert.equal(result.status, 0, result.stderr);
-  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(bd\): commit epic planner output/);
+  assert.match(fx.git('log', '-1', '--format=%s').stdout, /chore\(br\): commit epic planner output/);
   assert.equal(fs.readFileSync(fx.issues, 'utf8'), 'exported\n');
   assert.equal(fx.git('status', '--porcelain').stdout, '');
 });
@@ -392,7 +394,7 @@ test('epic-plan-apply accepts fenced json/jsonc planner output identically to ba
   assert.deepEqual(pending(), ['NEW-2']);
 });
 
-test('epic-plan-apply rejects prose that is neither JSON nor an id list before any bd work', (t) => {
+test('epic-plan-apply rejects prose that is neither JSON nor an id list before any br work', (t) => {
   const fx = fixture(t);
   const run = fx.run('epic-plan-apply.mjs', ['I created two tasks for the epic. Please queue: NEW-1, NEW-2.']);
   assert.notEqual(run.status, 0);

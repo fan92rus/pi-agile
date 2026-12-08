@@ -16,17 +16,17 @@ function check(property, params = {}) {
   return fc.assert(property, { numRuns: RUNS, seed: SEED, ...params });
 }
 
-function writeBdShim(dir, issues, createIds) {
-  const shim = path.join(dir, 'bd.mjs');
+function writeBrShim(dir, issues, createIds) {
+  const shim = path.join(dir, 'br.mjs');
   fs.writeFileSync(shim, [
     'import fs from "node:fs";',
     `const issues = ${JSON.stringify(issues)};`,
     `const createIds = ${JSON.stringify(createIds)};`,
     'const args = process.argv.slice(2);',
-    'if (process.env.BD_CALLS_FILE) fs.appendFileSync(process.env.BD_CALLS_FILE, JSON.stringify(args) + "\\n");',
+    'if (process.env.BR_CALLS_FILE) fs.appendFileSync(process.env.BR_CALLS_FILE, JSON.stringify(args) + "\\n");',
     'if (args[0] === "ready") { process.stdout.write(JSON.stringify(Object.values(issues).filter((x) => x.status === "open"))); process.exit(0); }',
     'if (args[0] === "show") { const issue = issues[args[1]]; if (!issue) { console.error("issue not found: " + args[1]); process.exit(1); } process.stdout.write(JSON.stringify(issue)); process.exit(0); }',
-    'if (args[0] === "create") { const n = Number(fs.existsSync(process.env.BD_COUNTER || "") ? fs.readFileSync(process.env.BD_COUNTER, "utf8") : "0"); fs.writeFileSync(process.env.BD_COUNTER || (process.env.BD_COUNTER = "counter"), String(n + 1)); process.stdout.write(JSON.stringify({ id: createIds[n] })); process.exit(0); }',
+    'if (args[0] === "create") { const n = Number(fs.existsSync(process.env.BR_COUNTER || "") ? fs.readFileSync(process.env.BR_COUNTER, "utf8") : "0"); fs.writeFileSync(process.env.BR_COUNTER || (process.env.BR_COUNTER = "counter"), String(n + 1)); process.stdout.write(JSON.stringify({ id: createIds[n] })); process.exit(0); }',
     'process.exit(0);',
     '',
   ].join('\n'));
@@ -64,7 +64,7 @@ test('property: prepare-slot never loses or duplicates queue ids', (t) => {
   check(fc.property(issuesArb, idListArb, idListArb, (issues, pending, activeSeed) => {
     const fx = temp();
     try {
-      const bdBin = writeBdShim(fx.dir, Object.fromEntries(issues.map((issue) => [issue.id, issue])), []);
+      const brBin = writeBrShim(fx.dir, Object.fromEntries(issues.map((issue) => [issue.id, issue])), []);
       const decisionDir = path.join(fx.dir, 'decisions');
       fs.mkdirSync(decisionDir, { recursive: true });
       const queuePath = path.join(fx.dir, 'queue.json');
@@ -72,7 +72,7 @@ test('property: prepare-slot never loses or duplicates queue ids', (t) => {
       writeQueue(queuePath, { version: 2, pending, active, completed: [], skipped: [] });
       const configPath = path.join(fx.dir, 'config.json');
       fs.writeFileSync(configPath, JSON.stringify({
-        repo: fx.dir, bdBin, queuePath, decisionDir,
+        repo: fx.dir, brBin, queuePath, decisionDir,
         flowProjectRoot: fx.dir, slotArtifactDir: path.join(fx.dir, 'slots'),
         worktreeRoot: path.join(fx.dir, 'worktrees'),
         branchPrefix: 'tf-prop', testCommand: 'npm test', maxCycles: 1,
@@ -105,7 +105,7 @@ test('lead-decision files are applied once and moved out of the pending decision
   const fx = temp();
   try {
     const issue = { id: 'P-A', status: 'open', title: 'P-A', description: 'Files: a.mjs\\nAcceptance: works' };
-    const bdBin = writeBdShim(fx.dir, { 'P-A': issue }, []);
+    const brBin = writeBrShim(fx.dir, { 'P-A': issue }, []);
     const decisionDir = path.join(fx.dir, 'decisions');
     fs.mkdirSync(decisionDir, { recursive: true });
     const decisionFile = path.join(decisionDir, 'P-A.json');
@@ -115,7 +115,7 @@ test('lead-decision files are applied once and moved out of the pending decision
     fs.mkdirSync(path.join(fx.dir, 'slots'), { recursive: true });
     const configPath = path.join(fx.dir, 'config.json');
     fs.writeFileSync(configPath, JSON.stringify({
-      repo: fx.dir, bdBin, queuePath, decisionDir, flowProjectRoot: fx.dir,
+      repo: fx.dir, brBin, queuePath, decisionDir, flowProjectRoot: fx.dir,
       slotArtifactDir: path.join(fx.dir, 'slots'),
       worktreeRoot: path.join(fx.dir, 'worktrees'), branchPrefix: 'tf-decision',
       testCommand: 'npm test', maxCycles: 1, reuseReviewerSession: 'false',
@@ -149,7 +149,7 @@ test('property: dynamic-report status matches queue cleanliness and task results
         for (const [index, taskId] of tasks.entries()) {
           const merged = scenario === 0 ? true : scenario === 1 ? false : dirty;
           fs.writeFileSync(path.join(resultsDir, `${taskId}.json`), JSON.stringify({
-            status: merged ? 'merged' : 'failed', merged, bdClosed: merged,
+            status: merged ? 'merged' : 'failed', merged, brClosed: merged,
             blockers: merged ? [] : ['x'], needsAttention: merged ? null : 'x',
           }));
           fs.writeFileSync(path.join(slotArtifactDir, `slot-${index}.json`), JSON.stringify({
@@ -232,7 +232,7 @@ test('property: inline planner flow preserves per-round contract', async (t) => 
         assert.equal(phase.expect, undefined, `final-cycle.json:${phase.id} expect`);
       }
       const renderedTask = plan.task.replace(/\{args\.(\w+)\}/g, (original, key) => flow.args[key]?.default ?? original);
-      for (const text of ['ROUND DIGEST', roundDigest, queuePath, queueParent, taskId, 'bd create', 'dep', 'label']) assert.ok(renderedTask.includes(text), `missing ${text}`);
+      for (const text of ['ROUND DIGEST', roundDigest, queuePath, queueParent, taskId, 'br create', 'dep', 'label']) assert.ok(renderedTask.includes(text), `missing ${text}`);
       const repair = flow.phases.find((phase) => phase.id === 'final-cycles').def.phases[0].def;
       for (const phase of repair.phases.filter((phase) => phase.type === 'agent' && phase.id.startsWith('review-'))) {
         assert.ok(phase.session);

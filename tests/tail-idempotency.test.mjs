@@ -80,9 +80,9 @@ test('cleanup copies the result artifact when it exists and verifies the copy', 
   }
 });
 
-// bd-owner: fake bd binary prints a chosen message and exits chosen status.
-function bdOwnerFixture(bdOutput, exitCode, id = 'leaf-test', mergeMode = 'no-ff') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tail-bdowner-'));
+// br-owner: fake br binary prints a chosen message and exits chosen status.
+function brOwnerFixture(brOutput, exitCode, id = 'leaf-test', mergeMode = 'no-ff') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tail-browner-'));
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(repo);
   const git = (args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
@@ -108,16 +108,16 @@ function bdOwnerFixture(bdOutput, exitCode, id = 'leaf-test', mergeMode = 'no-ff
   }
   const commit = git(['rev-parse', 'HEAD']).stdout.trim();
   fs.mkdirSync(path.join(dir, '.taskflow-mvp'), { recursive: true });
-  const shim = path.join(dir, 'bd-shim.mjs');
-  fs.writeFileSync(shim, `console.log(${JSON.stringify(bdOutput)}); process.exit(${exitCode});\n`);
-  const spacedShim = path.join(dir, 'shim dir', 'bd shim.mjs');
+  const shim = path.join(dir, 'br-shim.mjs');
+  fs.writeFileSync(shim, `console.log(${JSON.stringify(brOutput)}); process.exit(${exitCode});\n`);
+  const spacedShim = path.join(dir, 'shim dir', 'br shim.mjs');
   fs.mkdirSync(path.dirname(spacedShim), { recursive: true });
   fs.copyFileSync(shim, spacedShim);
   const shimPath = spacedShim.replace(/\\/g, '/');
-  const env = { ...process.env, TF_MVP_TASK_ID: id, TF_MVP_BD_BIN: `node "${shimPath}"`, TF_MVP_WORKTREE_CWD: dir, TF_MVP_REPO: repo };
+  const env = { ...process.env, TF_MVP_TASK_ID: id, TF_MVP_BR_BIN: `node "${shimPath}"`, TF_MVP_WORKTREE_CWD: dir, TF_MVP_REPO: repo };
   return {
     dir, env, commit,
-    run: () => spawnSync(process.execPath, [path.join(scripts, 'bd-owner.mjs')], {
+    run: () => spawnSync(process.execPath, [path.join(scripts, 'br-owner.mjs')], {
       cwd: dir,
       env: { ...env, TF_MVP_COMMIT: commit },
       encoding: 'utf8',
@@ -125,9 +125,9 @@ function bdOwnerFixture(bdOutput, exitCode, id = 'leaf-test', mergeMode = 'no-ff
   };
 }
 
-test('bd-owner rejects fast-forward, squash, and rebase commits as unverified', () => {
+test('br-owner rejects fast-forward, squash, and rebase commits as unverified', () => {
   for (const mode of ['fast-forward', 'squash', 'rebase']) {
-    const f = bdOwnerFixture('closed', 0, 'leaf-test', mode);
+    const f = brOwnerFixture('closed', 0, 'leaf-test', mode);
     try {
       const result = f.run();
       assert.notEqual(result.status, 0, `${mode} unexpectedly passed`);
@@ -168,15 +168,15 @@ test('cleanup never copies a shared result into a run-scoped destination', () =>
   }
 });
 
-test('bd-owner uses the current-run merge-commit file when the env var is absent', () => {
-  const f = bdOwnerFixture('closed', 0);
+test('br-owner uses the current-run merge-commit file when the env var is absent', () => {
+  const f = brOwnerFixture('closed', 0);
   try {
     fs.writeFileSync(path.join(f.dir, '.taskflow-mvp', 'merge-commit.txt'), `${f.commit}\n`);
     const env = { ...f.env };
     delete env.TF_MVP_COMMIT;
-    const result = spawnSync(process.execPath, [path.join(scripts, 'bd-owner.mjs')], { cwd: f.dir, env, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [path.join(scripts, 'br-owner.mjs')], { cwd: f.dir, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(f.dir, '.taskflow-mvp', 'bd-owner.json'), 'utf8')).commit, f.commit);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(f.dir, '.taskflow-mvp', 'br-owner.json'), 'utf8')).commit, f.commit);
   } finally {
     fs.rmSync(f.dir, { recursive: true, force: true });
   }
@@ -185,8 +185,8 @@ test('bd-owner uses the current-run merge-commit file when the env var is absent
 test('tail scripts receive required environment values or produce them in-run', () => {
   const flow = JSON.parse(fs.readFileSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'flow.json'), 'utf8'));
   const contracts = [
-    { script: 'bd-owner', phase: 'bd-owner', required: ['TF_MVP_TASK_ID'], produced: ['TF_MVP_COMMIT'] },
-    { script: 'bd-export', phase: 'bd-export', required: ['TF_MVP_REPO', 'TF_MVP_TASK_ID'] },
+    { script: 'br-owner', phase: 'br-owner', required: ['TF_MVP_TASK_ID'], produced: ['TF_MVP_COMMIT'] },
+    { script: 'br-export', phase: 'br-export', required: ['TF_MVP_REPO', 'TF_MVP_TASK_ID'] },
     { script: 'report', phase: 'report', required: ['TF_MVP_WORKTREE_CWD', 'TF_MVP_TASK_ID'] },
     { script: 'merge', phase: 'merge', required: ['TF_MVP_REPO', 'TF_MVP_WORKTREE_CWD', 'TF_MVP_BRANCH', 'TF_MVP_FILES_HINT'] },
   ];
@@ -202,43 +202,43 @@ test('tail scripts receive required environment values or produce them in-run', 
       assert.ok(args.has(variable) || contract.produced?.includes(variable), `${contract.script}: ${variable} has neither a flow arg nor an in-run producer`);
     }
   }
-  const owner = fs.readFileSync(path.join(scripts, 'bd-owner.mjs'), 'utf8');
+  const owner = fs.readFileSync(path.join(scripts, 'br-owner.mjs'), 'utf8');
   const merge = fs.readFileSync(path.join(scripts, 'merge.mjs'), 'utf8');
-  assert.match(owner, /process\.env\.TF_MVP_COMMIT\s*\|\|\s*\(existsSync\(commitFile\)\s*\?\s*readFileSync\(commitFile,\s*'utf8'\)/, 'bd-owner must read the in-run merge commit when TF_MVP_COMMIT is absent');
-  assert.ok(merge.includes("writeFileSync(join(worktree, '.taskflow-mvp', 'merge-commit.txt')"), 'merge must produce merge-commit.txt before bd-owner');
+  assert.match(owner, /process\.env\.TF_MVP_COMMIT\s*\|\|\s*\(existsSync\(commitFile\)\s*\?\s*readFileSync\(commitFile,\s*'utf8'\)/, 'br-owner must read the in-run merge commit when TF_MVP_COMMIT is absent');
+  assert.ok(merge.includes("writeFileSync(join(worktree, '.taskflow-mvp', 'merge-commit.txt')"), 'merge must produce merge-commit.txt before br-owner');
 });
 
-test('bd-owner bounds the close subprocess and reports timeout errors', () => {
-  // pi-agile-y0x.4: the close goes through the bd boundary; the 30s bound and the spawn-failure
+test('br-owner bounds the close subprocess and reports timeout errors', () => {
+  // pi-agile-y0x.4: the close goes through the br boundary; the 30s bound and the spawn-failure
   // report live there now, so the pin follows the call instead of the removed raw spawn.
-  const owner = fs.readFileSync(path.join(scripts, 'bd-owner.mjs'), 'utf8');
-  assert.match(owner, /from '\.\/lib\/bd-boundary\.mjs'/, 'the close goes through the bd boundary');
-  assert.doesNotMatch(owner, /spawnSync\(\s*bdCmd/, 'no raw bd spawn remains in bd-owner');
-  const boundary = fs.readFileSync(path.join(scripts, 'lib', 'bd-boundary.mjs'), 'utf8');
-  assert.match(boundary, /timeoutMs\s*=\s*30_000/, 'the boundary bounds every bd spawn at 30s');
+  const owner = fs.readFileSync(path.join(scripts, 'br-owner.mjs'), 'utf8');
+  assert.match(owner, /from '\.\/lib\/br-boundary\.mjs'/, 'the close goes through the br boundary');
+  assert.doesNotMatch(owner, /spawnSync\(\s*brCmd/, 'no raw br spawn remains in br-owner');
+  const boundary = fs.readFileSync(path.join(scripts, 'lib', 'br-boundary.mjs'), 'utf8');
+  assert.match(boundary, /timeoutMs\s*=\s*30_000/, 'the boundary bounds every br spawn at 30s');
   assert.match(boundary, /timeout:\s*timeoutMs/);
-  assert.match(boundary, /'SPAWN_FAILED'/, 'a failed bd spawn is reported through the boundary');
+  assert.match(boundary, /'SPAWN_FAILED'/, 'a failed br spawn is reported through the boundary');
 });
 
-test('bd-owner treats an already-closed message for THIS id as success', () => {
-  const f = bdOwnerFixture('issue leaf-test already closed', 1);
+test('br-owner treats an already-closed message for THIS id as success', () => {
+  const f = brOwnerFixture('issue leaf-test already closed', 1);
   try {
     const result = f.run();
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.match(result.stdout, /BD CLOSE OK/);
+    assert.match(result.stdout, /BR CLOSE OK/);
   } finally {
     fs.rmSync(f.dir, { recursive: true, force: true });
   }
 });
 
-test('bd-owner rejects a close error about a DIFFERENT id', () => {
-  const f = bdOwnerFixture('issue other-id already closed', 1);
+test('br-owner rejects a close error about a DIFFERENT id', () => {
+  const f = brOwnerFixture('issue other-id already closed', 1);
   try {
     const result = f.run();
     // It fails earlier on the merge-commit guard, so the regex is exercised via a valid merge
-    // commit below; here we only assert no false BD CLOSE OK leaks from the shim's message.
+    // commit below; here we only assert no false BR CLOSE OK leaks from the shim's message.
     assert.notEqual(result.status, 0);
-    assert.doesNotMatch(result.stdout, /BD CLOSE OK/);
+    assert.doesNotMatch(result.stdout, /BR CLOSE OK/);
   } finally {
     fs.rmSync(f.dir, { recursive: true, force: true });
   }

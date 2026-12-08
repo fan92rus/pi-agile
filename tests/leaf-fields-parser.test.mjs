@@ -7,7 +7,7 @@
 //      naming the leaf instead of silently skipping it;
 //  (4) two different field lines fail at launch - no silent last-wins;
 //  (5) no 200-char filesHint cut, no mid-path truncation;
-//  (6) preflight checkFilesHint parses the bd description through the shared parser;
+//  (6) preflight checkFilesHint parses the br description through the shared parser;
 //  (7) the engine's embedded copy stays byte-identical (mutation proof: break either side and
 //      the identity test, or the wildcard test against a relaxed PATH_TOKEN_RE, goes red).
 import test from 'node:test';
@@ -24,14 +24,14 @@ import { buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// --- mock bd: answers only the read-only commands the launch planner is allowed to issue ---
+// --- mock br: answers only the read-only commands the launch planner is allowed to issue ---
 function issue(id, description) {
   return {
     id, title: 'title ' + id, description, status: 'open',
     dependencies: [{ id: 'E', dependency_type: 'parent-child' }],
   };
 }
-function mockBd(issues) {
+function mockBr(issues) {
   const epic = { id: 'E', title: 'Epic', status: 'open', description: '', dependencies: [] };
   return async (args) => {
     if (args[0] === 'list' && args[1] === '--all') {
@@ -41,11 +41,11 @@ function mockBd(issues) {
       const ids = args.slice(1, args.indexOf('--json'));
       return JSON.stringify(ids.map((id) => (id === 'E' ? epic : issues[id])).filter(Boolean));
     }
-    throw new Error('mock bd: unexpected command ' + args.join(' '));
+    throw new Error('mock br: unexpected command ' + args.join(' '));
   };
 }
 const BASE = { epic: 'E', testCommand: 'npm test' };
-const plan = (issues) => planLaunch({ ...BASE, bundleScript: 'C:/bundle.sh' }, { cwd: '/repo', run: mockBd(issues) });
+const plan = (issues) => planLaunch({ ...BASE, bundleScript: 'C:/bundle.sh' }, { cwd: '/repo', run: mockBr(issues) });
 
 function campaignFixture(rows) {
   const repo = path.join(os.tmpdir(), 'leaf-fields-parser-fixture');
@@ -156,7 +156,7 @@ test('filesHint survives whole: no 200-char cut, no mid-path truncation', async 
   const parsed = codeFields(leaf.description);
   assert.equal(parsed.filesHint, long);
   const planResult = await plan({ 'L-long': leaf });
-  assert.equal(planResult.args.bdTasks.find((t) => t.id === 'L-long').files_hint, long);
+  assert.equal(planResult.args.brTasks.find((t) => t.id === 'L-long').files_hint, long);
 });
 
 // --- item 1: campaign.ts, launch.ts and the engine agree on the same description ---------
@@ -173,7 +173,7 @@ test('campaign and launch produce identical filesHint/acceptance for the same de
     const leaf = issue(`L-id-${index}`, description);
     const expected = codeFields(description);
     const planResult = await plan({ [`L-id-${index}`]: leaf });
-    const engineLeaf = planResult.args.bdTasks.find((t) => t.id === `L-id-${index}`);
+    const engineLeaf = planResult.args.brTasks.find((t) => t.id === `L-id-${index}`);
     assert.equal(engineLeaf.files_hint, expected.filesHint, `form ${index} launch files_hint`);
     assert.equal(engineLeaf.acceptance, expected.acceptance, `form ${index} launch acceptance`);
     assert.equal(engineLeaf.measure, expected.measure, `form ${index} launch measure`);
@@ -204,7 +204,7 @@ test('the engine embeds a byte-identical copy of the shared parser', () => {
   assert.ok(shared.includes('function codeFields') && shared.includes('function parseFilesHint'));
 });
 
-// --- item 6: preflight parses the bd description through the shared parser ---------------
+// --- item 6: preflight parses the br description through the shared parser ---------------
 
 function preflightFixture(t, description) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leaf-fields-preflight-'));
@@ -218,7 +218,7 @@ function preflightFixture(t, description) {
   fs.writeFileSync(path.join(repo, 'base.txt'), 'base\n');
   assert.equal(git(['add', '.']).status, 0);
   git(['commit', '-qm', 'initial']);
-  const shim = path.join(dir, 'bd-shim.mjs');
+  const shim = path.join(dir, 'br-shim.mjs');
   fs.writeFileSync(shim, `console.log(JSON.stringify([{ id: 'test-1', description: ${JSON.stringify(description)} }]));\n`);
   const acceptance = path.join(dir, 'acceptance.md');
   const criteria = path.join(dir, 'criteria.md');
@@ -237,7 +237,7 @@ function preflightFixture(t, description) {
         TF_MVP_ACCEPTANCE_FILE: acceptance,
         TF_MVP_CRITERIA_FILE: criteria,
         TF_MVP_FILES_HINT: hint,
-        TF_MVP_BD_BIN: `node ${shim}`,
+        TF_MVP_BR_BIN: `node ${shim}`,
       },
     }),
   };
@@ -249,16 +249,16 @@ test('preflight drift check reads the description through the shared parser', (t
   const clean = ok.run('leaf.mjs');
   assert.equal(clean.status, 0, clean.stderr || clean.stdout);
   assert.match(clean.stdout, /PREFLIGHT OK/);
-  // bd ADDED a file the campaign never declared: the old dead task.Files lookup could never see
+  // br ADDED a file the campaign never declared: the old dead task.Files lookup could never see
   // it; the shared parser does, and preflight fails asking for a regenerated campaign. This is
   // the mutation proof: restore `task.Files ?? ...` and this case greens silently.
   const drift = preflightFixture(t, 'Goal.\nFiles: leaf.mjs,extra.mjs\nAcceptance: ok');
   const added = drift.run('leaf.mjs');
-  assert.notEqual(added.status, 0, 'a bd-side added file must fail preflight');
-  assert.match(added.stderr, /filesHint drift: bd added extra\.mjs; regenerate the campaign/);
-  // the hint names a file bd no longer has: warn (narrower scope), do not fail
+  assert.notEqual(added.status, 0, 'a br-side added file must fail preflight');
+  assert.match(added.stderr, /filesHint drift: br added extra\.mjs; regenerate the campaign/);
+  // the hint names a file br no longer has: warn (narrower scope), do not fail
   const removed = preflightFixture(t, 'Goal.\nFiles: leaf.mjs\nAcceptance: ok');
   const narrower = removed.run('leaf.mjs,ghost.mjs');
   assert.equal(narrower.status, 0, narrower.stderr || narrower.stdout);
-  assert.match(narrower.stderr, /filesHint drift: bd removed ghost\.mjs/);
+  assert.match(narrower.stderr, /filesHint drift: br removed ghost\.mjs/);
 });

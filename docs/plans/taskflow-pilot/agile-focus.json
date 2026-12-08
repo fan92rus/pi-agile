@@ -7,7 +7,7 @@
   "strictInterpolation": true,
   "budget": { "maxUSD": 5.0, "maxTokens": 2000000 },
   "args": {
-    "issue": { "description": "Issue id, for example relampa-pi-agile-engine-bd-to-br-mc1gg" },
+    "issue": { "description": "Issue id, for example relampa-pi-agile-engine-br-to-br-mc1gg" },
     "issueCwd": { "default": ".", "description": "Repository/cwd where the br issue can be read" },
     "gateCommand": { "default": "npm run test:unit", "description": "Full repository gate the worker and reviewer must run" },
     "scope": { "default": "", "description": "Optional exact hard file allowlist; empty means derive the scope from the issue" },

@@ -1,7 +1,7 @@
 // Contract tests for the two pi-agile tools (agile_run launch station, agile_status).
 // Runs the TypeScript modules directly (node >= 22 type stripping):
 //   node --experimental-strip-types --test tests/pi-agile-tools.test.mjs
-// bd is never touched: the launch planner receives a mock runner.
+// br is never touched: the launch planner receives a mock runner.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import { statusReport } from "../extensions/pi-agile/status.ts";
 
 const T = (name, fn) => test(name, { timeout: 15000 }, fn);
 
-// --- mock bd: answers only the read-only commands the planner is allowed to issue ---
+// --- mock br: answers only the read-only commands the planner is allowed to issue ---
 function issue(id, status, description, blocks = []) {
   return {
     id,
@@ -34,7 +34,7 @@ function fixtureData() {
     epic: { id: "E", title: "Epic title", status: "open", description: "", dependencies: [] },
     children: { E: ["L1", "L2", "L3", "L4", "P"], P: ["C"] },
     issues: {
-      L1: issue("L1", "open", "Add parser (old notes in tests/old.mjs). review: lite\nФайлы: extensions/pi-agile/bd.ts\nAcceptance: (1) node --test passes (2) exit 0"),
+      L1: issue("L1", "open", "Add parser (old notes in tests/old.mjs). review: lite\nФайлы: extensions/pi-agile/br.ts\nAcceptance: (1) node --test passes (2) exit 0"),
       L2: issue("L2", "open", "Wire launch in docs/old.md\nФайлы: extensions/pi-agile/launch.ts", ["L1"]),
       L3: issue("L3", "closed", "Old leaf, already merged"),
       L4: issue("L4", "open", "Docs only\nФайлы: README.md", ["L3"]),
@@ -43,7 +43,7 @@ function fixtureData() {
   };
 }
 
-function mockBd(data, calls = []) {
+function mockBr(data, calls = []) {
   return async (args) => {
     calls.push(args);
     if (args[0] === "list" && args[1] === "--all") {
@@ -58,11 +58,11 @@ function mockBd(data, calls = []) {
       const rows = ids.map((id) => {
         if (id === "E") return data.epic;
         if (data.issues[id]) return data.issues[id];
-        throw new Error(`bd show ${id} failed: no issue found matching "${id}"`);
+        throw new Error(`br show ${id} failed: no issue found matching "${id}"`);
       });
       return JSON.stringify(rows);
     }
-    throw new Error("mock bd: unexpected command " + args.join(" "));
+    throw new Error("mock br: unexpected command " + args.join(" "));
   };
 }
 
@@ -70,9 +70,9 @@ const BASE = { epic: "E", testCommand: "npm test" };
 
 // --- agile_run -------------------------------------------------------------
 
-T("agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, defaults)", async () => {
+T("agile_run: br-epic launch plan from a mocked br (open leaves, engine shape, defaults)", async () => {
   const calls = [];
-  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(fixtureData(), calls) });
+  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(fixtureData(), calls) });
 
   assert.ok(plan.workflow.endsWith(path.join("workflows", "agile-loop.js")), plan.workflow);
   assert.equal(plan.workflow, ENGINE_WORKFLOW);
@@ -82,9 +82,9 @@ T("agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, d
   assert.equal(LAUNCH_TIMEOUT_MS, 14400000);
 
   const a = plan.args;
-  assert.equal(a.taskSource, "bd-epic");
-  assert.equal(a.bdEpic, "E");
-  assert.equal(a.doneWhen, "bd-epic-closed");
+  assert.equal(a.taskSource, "br-epic");
+  assert.equal(a.brEpic, "E");
+  assert.equal(a.doneWhen, "br-epic-closed");
   assert.equal(a.mergeApproval, "auto");
   assert.equal(a.testCommand, "npm test");
   assert.equal(a.sprintTasks, 3);
@@ -94,12 +94,12 @@ T("agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, d
   assert.equal(a.workModels, undefined);
 
   // open leaves only, closed deps dropped (satisfied), normalizeLeaf fields in engine order
-  assert.deepEqual(a.bdTasks, [
+  assert.deepEqual(a.brTasks, [
     {
       id: "L1", title: "title L1",
-      rationale: "Add parser (old notes in tests/old.mjs). review: lite\nФайлы: extensions/pi-agile/bd.ts\nAcceptance: (1) node --test passes (2) exit 0",
+      rationale: "Add parser (old notes in tests/old.mjs). review: lite\nФайлы: extensions/pi-agile/br.ts\nAcceptance: (1) node --test passes (2) exit 0",
       acceptance: "(1) node --test passes (2) exit 0",
-      files_hint: "extensions/pi-agile/bd.ts",
+      files_hint: "extensions/pi-agile/br.ts",
       measure: "",
       deps: [], open: true, review: "lite",
     },
@@ -136,7 +136,7 @@ T("agile_run: bd-epic launch plan from a mocked bd (open leaves, engine shape, d
 });
 
 T("agile_run: launchTimeoutMs input overrides the 4h default and propagates into the generated call", async () => {
-  const plan = await planLaunch({ ...BASE, launchTimeoutMs: 900000, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(fixtureData()) });
+  const plan = await planLaunch({ ...BASE, launchTimeoutMs: 900000, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(fixtureData()) });
   assert.equal(plan.timeoutMs, 900000);
   assert.ok(plan.call.includes("options: { timeoutMs: 900000 }"), plan.call);
 });
@@ -145,10 +145,10 @@ T("agile_run: PI_AGILE_LAUNCH_TIMEOUT_MS overrides the default; an explicit inpu
   const previous = process.env.PI_AGILE_LAUNCH_TIMEOUT_MS;
   try {
     process.env.PI_AGILE_LAUNCH_TIMEOUT_MS = "600000";
-    const fromEnv = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(fixtureData()) });
+    const fromEnv = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(fixtureData()) });
     assert.equal(fromEnv.timeoutMs, 600000);
     assert.ok(fromEnv.call.includes("options: { timeoutMs: 600000 }"), fromEnv.call);
-    const fromInput = await planLaunch({ ...BASE, launchTimeoutMs: 900000, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(fixtureData()) });
+    const fromInput = await planLaunch({ ...BASE, launchTimeoutMs: 900000, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(fixtureData()) });
     assert.equal(fromInput.timeoutMs, 900000);
   } finally {
     if (previous === undefined) delete process.env.PI_AGILE_LAUNCH_TIMEOUT_MS;
@@ -158,12 +158,12 @@ T("agile_run: PI_AGILE_LAUNCH_TIMEOUT_MS overrides the default; an explicit inpu
 
 T("agile_run: launchTimeoutMs must be a positive integer", async () => {
   for (const bad of [0, -1, 1.5]) {
-    await assert.rejects(planLaunch({ ...BASE, launchTimeoutMs: bad }, { cwd: "/repo", run: mockBd(fixtureData()) }), /launchTimeoutMs must be a positive integer/);
+    await assert.rejects(planLaunch({ ...BASE, launchTimeoutMs: bad }, { cwd: "/repo", run: mockBr(fixtureData()) }), /launchTimeoutMs must be a positive integer/);
   }
 });
 
 T("agile_run: bundleScript absent -> warning in the output, args carry no bundleScript", async () => {
-  const plan = await planLaunch(BASE, { cwd: "/repo", run: mockBd(fixtureData()) });
+  const plan = await planLaunch(BASE, { cwd: "/repo", run: mockBr(fixtureData()) });
   assert.equal(plan.args.bundleScript, undefined);
   assert.equal(plan.warnings.length, 2);
   assert.match(plan.warnings[0], /NOT campaign leaves/);
@@ -174,8 +174,8 @@ T("agile_run: files_hint is the literal CSV from the shared parser - no 200-char
   const data = fixtureData();
   data.issues.L4.description = "Docs only\nФайлы: a/b.js, c/d.mjs";
   data.issues.L2.description = "Wire launch\nФайлы: " + "x/".repeat(120) + "y.js";
-  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) });
-  const byId = Object.fromEntries(plan.args.bdTasks.map((t) => [t.id, t]));
+  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(data) });
+  const byId = Object.fromEntries(plan.args.brTasks.map((t) => [t.id, t]));
   assert.equal(byId.L4.files_hint, "a/b.js,c/d.mjs");
   const long = "x/".repeat(120) + "y.js";
   assert.equal(byId.L2.files_hint, long, "the hint survives whole: the 200-char cut is gone");
@@ -189,13 +189,13 @@ T("agile_run: a wildcard or a prose Files token fails the launch naming the leaf
   const wild = fixtureData();
   wild.issues.L4.description = "Docs only\nФайлы: tests/*.test.mjs\nAcceptance: gate green";
   await assert.rejects(
-    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(wild) }),
+    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(wild) }),
     /leaf L4 has unparseable Files: tokens tests\/\*\.test\.mjs/,
   );
   const prose = fixtureData();
   prose.issues.L2.description = "Wire launch\nФайлы: extensions/pi-agile/launch.ts. trailing prose here\nAcceptance: gate green";
   await assert.rejects(
-    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(prose) }),
+    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(prose) }),
     /leaf L2 has unparseable Files: tokens/,
   );
 });
@@ -204,7 +204,7 @@ T("agile_run: a near-miss acceptance alias fails the launch naming the leaf (pi-
   const data = fixtureData();
   data.issues.L4.description = "Docs only\nФайлы: README.md\nКритерии: gate green";
   await assert.rejects(
-    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) }),
+    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(data) }),
     /leaf L4: near-miss acceptance marker "критерии:"/i,
   );
 });
@@ -213,7 +213,7 @@ T("agile_run: two different Files field lines fail the launch - no silent last-w
   const data = fixtureData();
   data.issues.L4.description = "Docs only\nФайлы: README.md\nFiles: other.md\nAcceptance: gate green";
   await assert.rejects(
-    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) }),
+    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(data) }),
     /leaf L4: duplicate Files:\/Файлы: fields with different values/,
   );
 });
@@ -221,8 +221,8 @@ T("agile_run: two different Files field lines fail the launch - no silent last-w
 T("agile_run: leaf without a Файлы: line -> empty files_hint and a warning; prose paths never used", async () => {
   const data = fixtureData();
   data.issues.L2.description = "Wire launch in extensions/pi-agile/launch.ts";
-  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) });
-  const l2 = plan.args.bdTasks.find((t) => t.id === "L2");
+  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(data) });
+  const l2 = plan.args.brTasks.find((t) => t.id === "L2");
   assert.equal(l2.files_hint, "");
   assert.equal(plan.warnings.length, 2);
   const hintWarning = plan.warnings.find((w) => /L2/.test(w) && /Файлы:/.test(w));
@@ -237,9 +237,9 @@ T("agile_run: Метод измерения: line -> measure (whole line, uncapp
   data.issues.L4.description = "Docs only\nФайлы: README.md\nAcceptance: баннер визуально совпадает с макетом\nМетод измерения:  попиксельное сравнение с design/banner.png, порог 0.02";
   data.issues.L2.description = "Wire launch\nФайлы: extensions/pi-agile/launch.ts\nAcceptance: gate green";
   const longMeasure = "М".repeat(250);
-  data.issues.L1.description = "Add parser\nФайлы: extensions/pi-agile/bd.ts\nAcceptance: совпадение с макетом\nМетод измерения: " + longMeasure;
-  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) });
-  const byId = Object.fromEntries(plan.args.bdTasks.map((t) => [t.id, t]));
+  data.issues.L1.description = "Add parser\nФайлы: extensions/pi-agile/br.ts\nAcceptance: совпадение с макетом\nМетод измерения: " + longMeasure;
+  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(data) });
+  const byId = Object.fromEntries(plan.args.brTasks.map((t) => [t.id, t]));
   assert.equal(byId.L4.measure, "попиксельное сравнение с design/banner.png, порог 0.02");
   // The shared parser stops the acceptance value at the next field marker: the Метод измерения:
   // line no longer rides inside the acceptance text (identical across campaign/launch/engine).
@@ -257,26 +257,26 @@ T("agile_run: rationale/acceptance pass through uncapped (pi-agile-ocd: no silen
   const longDesc = "review: lite\nФайлы: extensions/pi-agile/launch.ts\nAcceptance: " + "a".repeat(350) + " and every clause survives";
   data.issues.L1 = issue("L1", "open", longDesc);
   data.issues.L4 = issue("L4", "open", "c".repeat(310) + " tail", ["L3"]); // rationale only, no acceptance marker
-  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBd(data) });
+  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(data) });
 
   assert.deepEqual(plan.warnings.filter((w) => /truncated/.test(w)), []);
-  const byId = (id) => plan.args.bdTasks.find((t) => t.id === id);
+  const byId = (id) => plan.args.brTasks.find((t) => t.id === id);
   assert.equal(byId("L1").rationale, longDesc);
   assert.ok(byId("L1").acceptance.endsWith("every clause survives"), "multi-part acceptance is complete");
   assert.equal(byId("L4").rationale, "c".repeat(310) + " tail");
 });
 
 T("agile_run: overlapping workModels/reviewModels are allowed, including one model", async () => {
-  const plan = await planLaunch({ ...BASE, workModels: ["m-a", "m-b"], reviewModels: ["m-b"] }, { cwd: "/repo", run: mockBd(fixtureData()) });
+  const plan = await planLaunch({ ...BASE, workModels: ["m-a", "m-b"], reviewModels: ["m-b"] }, { cwd: "/repo", run: mockBr(fixtureData()) });
   assert.deepEqual(plan.args.workModels, ["m-a", "m-b"]);
   assert.deepEqual(plan.args.reviewModels, ["m-b"]);
-  const same = await planLaunch({ ...BASE, workModels: ["m-luna"], reviewModels: ["m-luna"] }, { cwd: "/repo", run: mockBd(fixtureData()) });
+  const same = await planLaunch({ ...BASE, workModels: ["m-luna"], reviewModels: ["m-luna"] }, { cwd: "/repo", run: mockBr(fixtureData()) });
   assert.deepEqual(same.args.workModels, ["m-luna"]);
   assert.deepEqual(same.args.reviewModels, ["m-luna"]);
 });
 
 T("agile_run: distinct workModels/reviewModels pass through to args", async () => {
-  const plan = await planLaunch({ ...BASE, workModels: ["m-a"], reviewModels: ["m-b"], sprintTasks: 2, maxSprints: 1, maxParallel: 2, mergeApproval: "confirm" }, { cwd: "/repo", run: mockBd(fixtureData()) });
+  const plan = await planLaunch({ ...BASE, workModels: ["m-a"], reviewModels: ["m-b"], sprintTasks: 2, maxSprints: 1, maxParallel: 2, mergeApproval: "confirm" }, { cwd: "/repo", run: mockBr(fixtureData()) });
   assert.deepEqual(plan.args.workModels, ["m-a"]);
   assert.deepEqual(plan.args.reviewModels, ["m-b"]);
   assert.equal(plan.args.sprintTasks, 2);
@@ -286,29 +286,29 @@ T("agile_run: distinct workModels/reviewModels pass through to args", async () =
 });
 
 T("agile_run: invalid mergeApproval -> error string", async () => {
-  await assert.rejects(planLaunch({ ...BASE, mergeApproval: "yes" }, { cwd: "/repo", run: mockBd(fixtureData()) }), /mergeApproval/);
+  await assert.rejects(planLaunch({ ...BASE, mergeApproval: "yes" }, { cwd: "/repo", run: mockBr(fixtureData()) }), /mergeApproval/);
 });
 
 T("agile_run: epic with no open leaves -> error (nothing to launch)", async () => {
   const data = fixtureData();
   data.children.E = ["L3"];
-  await assert.rejects(planLaunch(BASE, { cwd: "/repo", run: mockBd(data) }), /no open leaves/);
+  await assert.rejects(planLaunch(BASE, { cwd: "/repo", run: mockBr(data) }), /no open leaves/);
 });
 
-T("agile_run: closed leaf whose dep is still open -> error (bd inconsistency)", async () => {
+T("agile_run: closed leaf whose dep is still open -> error (br inconsistency)", async () => {
   const data = fixtureData();
   data.children.E = ["L1", "L3"];
   data.issues.L3 = issue("L3", "closed", "Closed on top of open work", ["L1"]);
-  await assert.rejects(planLaunch(BASE, { cwd: "/repo", run: mockBd(data) }), /closed leaf L3 depends on open leaf L1/);
+  await assert.rejects(planLaunch(BASE, { cwd: "/repo", run: mockBr(data) }), /closed leaf L3 depends on open leaf L1/);
 });
 
 T("agile_run: missing epic -> error naming the epic", async () => {
-  await assert.rejects(planLaunch({ ...BASE, epic: "NOPE" }, { cwd: "/repo", run: mockBd(fixtureData()) }), /epic NOPE not found/);
+  await assert.rejects(planLaunch({ ...BASE, epic: "NOPE" }, { cwd: "/repo", run: mockBr(fixtureData()) }), /epic NOPE not found/);
 });
 
 T("agile_run: missing epic/testCommand -> error", async () => {
-  await assert.rejects(planLaunch({ testCommand: "x" }, { cwd: "/repo", run: mockBd(fixtureData()) }), /epic is required/);
-  await assert.rejects(planLaunch({ epic: "E" }, { cwd: "/repo", run: mockBd(fixtureData()) }), /testCommand is required/);
+  await assert.rejects(planLaunch({ testCommand: "x" }, { cwd: "/repo", run: mockBr(fixtureData()) }), /epic is required/);
+  await assert.rejects(planLaunch({ epic: "E" }, { cwd: "/repo", run: mockBr(fixtureData()) }), /testCommand is required/);
 });
 
 // --- agile_status ----------------------------------------------------------

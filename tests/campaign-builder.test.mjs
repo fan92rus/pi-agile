@@ -332,16 +332,16 @@ test('builds trusted inline leaf and repair defs from plugin assets without writ
   assert.doesNotMatch(argDefaults, /D:\/Documents\/Repositories\/pi-agile|D:\/tmp\/tf-leaf-mvp-/);
 });
 
-test('bdBin opt-in reaches every leaf def args and stays off by default', async (t) => {
-  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-bdbin-campaign-'));
+test('brBin opt-in reaches every leaf def args and stays off by default', async (t) => {
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-brbin-campaign-'));
   t.after(() => fs.rm(repo, { recursive: true, force: true }));
   const rows = [row('T-a'), row('T-b')];
   const off = await fixture(rows, {}, repo).build({ tasks: ['T-a', 'T-b'] });
-  for (const leaf of leaves(off.def)) assert.equal(leaf.def.args.bdBin.default, 'br');
-  const bdBin = 'C:/tools/bd.exe --db D:/x/.beads/x.db';
-  const on = await fixture(rows, {}, repo).build({ tasks: ['T-a', 'T-b'], bdBin });
-  const leafArgs = leaves(on.def).map((leaf) => leaf.def.args.bdBin.default);
-  assert.deepEqual(leafArgs, [bdBin, bdBin]);
+  for (const leaf of leaves(off.def)) assert.equal(leaf.def.args.brBin.default, 'br');
+  const brBin = 'C:/tools/br.exe --db D:/x/.beads/x.db';
+  const on = await fixture(rows, {}, repo).build({ tasks: ['T-a', 'T-b'], brBin });
+  const leafArgs = leaves(on.def).map((leaf) => leaf.def.args.brBin.default);
+  assert.deepEqual(leafArgs, [brBin, brBin]);
 });
 
 test('runtime packet phase materializes the snapshotted criteria only when executed', async (t) => {
@@ -365,7 +365,7 @@ test('runtime packet phase materializes the snapshotted criteria only when execu
   assert.match(await fs.readFile(path.join(tmpDir, 'criteriaFile.md'), 'utf8'), /a\.ts,b\.ts/);
 });
 
-test('literal backslash-n in bd descriptions does not leak into filesHint', async () => {
+test('literal backslash-n in br descriptions does not leak into filesHint', async () => {
   // Real defect (pi-agile-vc3 runs mx66j3qn/mx66mrdx/mx67akjt): an issue description created with
   // escaped newlines made codeFields yield filesHint "docs/CAMPAIGN.md\\n"; trim() keeps the literal
   // two-char sequence, gates compared the changed file against the suffixed hint and failed the
@@ -424,7 +424,7 @@ test('campaign generator hot path exports every symbol it uses', () => {
   assert.ok(inlineLeaf.safeId instanceof RegExp, 'safeId regex is present');
 });
 
-test('a stale hot-path export fails before bd is read and names extension identity', async () => {
+test('a stale hot-path export fails before br is read and names extension identity', async () => {
   const broken = { ...inlineLeaf, guardrailConflict: undefined };
   assert.throws(() => assertHotPathExports(broken), (error) =>
     /Cannot build campaign: hot-path export missing guardrailConflict/.test(error.message)
@@ -434,5 +434,5 @@ test('a stale hot-path export fails before bd is read and names extension identi
   const fx = fixture([row('T', { description: 'Files: tests/foo.test.mjs\nAcceptance: normal work' })]);
   await assert.rejects(() => fx.build({ tasks: ['T'] }, {}, { hotPathModule: broken }),
     /Cannot build campaign: hot-path export missing guardrailConflict/);
-  assert.deepEqual(fx.calls, [], 'the self-check runs before any bd read');
+  assert.deepEqual(fx.calls, [], 'the self-check runs before any br read');
 });

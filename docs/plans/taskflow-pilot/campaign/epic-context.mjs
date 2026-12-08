@@ -10,16 +10,18 @@ if (!configPath) fail('usage: node epic-context.mjs <config.json>');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 const epicId = String(config.epicId || '');
 if (!/^[A-Za-z0-9._-]+$/.test(epicId)) fail(`unsafe epic id ${epicId}`);
-const [bin, ...prefix] = (String(config.bdBin || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
-const bd = (args) => spawnSync(bin, [...prefix, ...args], {
+const [bin, ...prefix] = (String(config.brBin || 'br').match(/"[^"]*"|'[^']*'|\S+/g) || ['br']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
+const br = (args) => spawnSync(bin, [...prefix, ...args], {
   cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,
 });
 const json = (args, label) => {
-  const result = bd(args);
+  const result = br(args);
   if (result.error || result.status !== 0) fail(`${label} failed: ${result.stderr || result.error?.message || 'unknown error'}`);
   try {
     const parsed = JSON.parse(result.stdout);
-    return Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+    if (Array.isArray(parsed)) return parsed;
+    if (Array.isArray(parsed?.issues)) return parsed.issues;
+    return parsed ? [parsed] : [];
   } catch { fail(`${label} returned invalid JSON`); }
 };
 const eligible = (row) => {
@@ -31,17 +33,19 @@ const summarize = (row) => ({
   id: String(row.id),
   title: String(row.title || ''),
   status: String(row.status || ''),
-  // Full bd description verbatim (pi-agile-7c6.6): the planner must see the whole
+  // Full br description verbatim (pi-agile-7c6.6): the planner must see the whole
   // Files:/Acceptance: text; any future size guard must be explicit (truncated:true + reason), never silent.
   description: String(row.description || ''),
 });
-const epic = json(['show', epicId, '--json'], `bd show ${epicId}`)[0];
+const epic = json(['show', epicId, '--json'], `br show ${epicId}`)[0];
 if (!epic) fail(`epic ${epicId} not found`);
-const children = json(['children', epicId, '--json'], `bd children ${epicId}`).map(summarize);
-const ready = json(['ready', '--json'], 'bd ready').map(summarize);
-const childIds = new Set(children.map((row) => row.id));
+const childRefs = json(['dep', 'list', epicId, '--direction', 'up', '--type', 'parent-child', '--json'], `br dep list ${epicId}`);
+const childIdList = childRefs.map((row) => String(row.issue_id || row.id)).filter(Boolean);
+const children = (childIdList.length ? json(['show', ...childIdList, '--json'], 'br show epic children') : []).map(summarize);
+const ready = json(['ready', '--json'], 'br ready').map(summarize);
+const childIdSet = new Set(children.map((row) => row.id));
 const eligibleIds = [...new Set(children.filter(eligible).map((row) => String(row.id)))];
-const backlog = ready.filter((row) => eligible(row) && !childIds.has(row.id)).slice(0, 100);
+const backlog = ready.filter((row) => eligible(row) && !childIdSet.has(row.id)).slice(0, 100);
 let repoFiles = [];
 try {
   const listed = spawnSync('git', ['ls-files'], { cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
@@ -50,7 +54,7 @@ try {
   repoFiles = listed.stdout.split(/\r?\n/).filter(Boolean).slice(0, 500);
 } catch { /* repo map is best-effort */ }
 const context = {
-  // Full epic bd description verbatim; any future size guard must be explicit
+  // Full epic br description verbatim; any future size guard must be explicit
   // (truncated:true plus reason), never silent.
   epic: { id: String(epic.id), title: String(epic.title || ''), description: String(epic.description || '') },
   generatedAt: new Date().toISOString(),

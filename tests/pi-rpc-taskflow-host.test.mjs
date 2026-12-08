@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * factory; a module-resolution hook replaces only `pi-taskflow/host` with a
  * deterministic facade that writes real run-state files, emits the canonical
  * taskflow renderer's widget through ctx.ui and sends one terminal result
- * message. No LLM request, bd command or repository mutation is involved.
+ * message. No LLM request, br command or repository mutation is involved.
  */
 const fixture = JSON.parse(await fs.readFile(new URL("./fixtures/pi-rpc-taskflow-host.json", import.meta.url), "utf8"));
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));

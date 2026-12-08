@@ -41,7 +41,7 @@ test('validatePlanSpec rejects unverifiable criteria checks with their index', (
     'ok', 'looks good', 'verify manually',
     'node --test tests/parser.test.mjs ; verify manually',
     'node --test\nverify manually',
-    'npm run test:unit && bd close x',
+    'npm run test:unit && br close x',
   ]) {
     assert.throws(() => validatePlanSpec({ plan: plan({ criteria: [{ criterion: 'x', check }] }), repo }),
       /criteria\[0\]\.check/);
@@ -91,10 +91,10 @@ test('validatePlanSpec refuses an installed hot path in the proposed filesHint',
   }), /installed hot-path scope .*merge\.mjs/);
 });
 
-test('validatePlanSpec refuses acceptance that requires a bd command', (t) => {
+test('validatePlanSpec refuses acceptance that requires a br command', (t) => {
   const repo = repoFixture(t);
   assert.throws(() => validatePlanSpec({
-    plan: plan({ amendment: { filesHint: 'docs/x.mjs', acceptance: 'run bd show after timeout' } }),
+    plan: plan({ amendment: { filesHint: 'docs/x.mjs', acceptance: 'run br show after timeout' } }),
     repo,
   }), /guardrail rule \(1\)/);
 });

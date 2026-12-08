@@ -8,7 +8,7 @@
     "fail. The command runner reuses the PBT suite, so a surviving mutant means a property is",
     "vacuous rather than that the code is safe.",
     "import-specifiers.mjs is NOT mutated here on purpose: a tokenizer has ~980 mutants (61% of them survivor-equivalents in character tables) and one run took 36+ minutes, which makes the score a ceremony instead of a signal. It is covered by its own examples and two properties (tests/import-specifiers.test.mjs); a dedicated, narrower profile is tracked separately.",
-    "bd-boundary.mjs is excluded: it is a git-spawning integration boundary; tests/bd-boundary.test.mjs is its real gate."
+    "br-boundary.mjs is excluded: it is a git-spawning integration boundary; tests/br-boundary.test.mjs is its real gate."
   ],
   "testRunner": "command",
   "commandRunner": {
@@ -17,7 +17,7 @@
   "mutate": [
     "docs/plans/taskflow-pilot/mvp/scripts/lib/*.mjs",
     "!docs/plans/taskflow-pilot/mvp/scripts/lib/import-specifiers.mjs",
-    "!docs/plans/taskflow-pilot/mvp/scripts/lib/bd-boundary.mjs"
+    "!docs/plans/taskflow-pilot/mvp/scripts/lib/br-boundary.mjs"
   ],
   "thresholds": {
     "high": 95,

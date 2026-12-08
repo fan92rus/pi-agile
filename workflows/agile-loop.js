@@ -3,7 +3,7 @@
 // receipt carries the whole trace. No observer/event channel.
 // Test gate: .githooks/pre-commit runs this file's deterministic contract suite
 // (node --test agile-loop.test.mjs) whenever it is staged for commit; installed
-// as the pre-commit chain via core.hooksPath=.githooks (bd hooks are forwarded).
+// as the pre-commit chain via core.hooksPath=.githooks (br hooks are forwarded).
 //
 // Judgment moved into children (the ledger-loop-mem pattern):
 //   sdd-setup (phase 0: SDD artifacts become the TASK SOURCE; classifies or skips)
@@ -63,7 +63,7 @@
 //                  review pools, ladder start) skips cooling models (until > now); ALL
 //                  cooling -> minimal until; expired until -> eligible again.
 //   mergePolicy    ('confirm'|'auto', default 'confirm') caller confirms merges
-//   mergeApproval  ('auto'|'confirm', default 'auto' in bd-epic mode, else 'confirm')
+//   mergeApproval  ('auto'|'confirm', default 'auto' in br-epic mode, else 'confirm')
 //                  who authorizes each merge commit. 'auto' = the merger child commits
 //                  when the MECHANICAL evidence converged - branch HEAD == the claimed
 //                  SHA, the squash staged a non-empty clean change set, the FULL suite
@@ -215,18 +215,18 @@ const sddOverride = args.sdd === true ? "on" : args.sdd === false ? "off" : "aut
 const sddDir = String(args.sddDir || ".ai/sdd");
 const mainBranch = String(args.mainBranch || "");
 const MAIN_BRANCH_NOTE = "MAIN BRANCH: " + (mainBranch ? "the integration branch is '" + mainBranch + "'" : "detect the integration branch name FIRST (it may be 'master', not 'main'): `git branch --show-current` in the MAIN working copy; NEVER create or switch to a 'main' branch that does not exist") + ". Substitute the real name for 'main' in every git command below.";
-// claim-dirt (agents-92w djr): workers bd-claim leaves MID-sprint and the bd daemon
+// claim-dirt (agents-92w djr): workers br-claim leaves MID-sprint and the br daemon
 // re-exports .beads/issues.jsonl - a TRACKED file - into the main tree. A pre-flight
 // that refuses on it makes every merge fail headless (no driver exists to commit the
 // dirt), so the leaf restarts from zero (qu2 s2 precedent: 14 min, 63k tokens). The
 // merger and drop pre-flights instead auto-commit EXACTLY that one file with a
-// mechanical chore(bd) message and proceed - FAIL-SAFE (rework of the first pass):
+// mechanical chore(br) message and proceed - FAIL-SAFE (rework of the first pass):
 // `|| true` + continue let a failed add/commit leave the dirt staged and the merge
 // blocked anyway, so the rule now VERIFIES the path is clean before continuing and
 // turns a failed auto-commit into an explicit merge/drop refusal; any other dirt
 // still refuses.
 function claimDirtRule(refusal) {
-  return "CLAIM-DIRT EXCEPTION (headless viability): workers bd-claim leaves mid-sprint and the bd daemon re-exports .beads/issues.jsonl (a TRACKED file) into the main tree - that alone is NOT dirt: if .beads/issues.jsonl is the only dirty path (staged or modified), commit it FIRST with `git add .beads/issues.jsonl && git commit -m \"chore(bd): auto-commit claim-dirt export (merge pre-flight)\" </dev/null`; then VERIFY before proceeding: `git status --porcelain -- .beads/issues.jsonl` must print NOTHING - only a CLEAN path proves the commit landed, and then you CONTINUE (never refuse and never reset because of bd claim-dirt). If the path is STILL dirty (the add/commit failed: locked index, missing user identity, hook rejection), do NOT proceed and do NOT retry blindly: " + refusal + " and make NO further git changes. ";
+  return "CLAIM-DIRT EXCEPTION (headless viability): workers br-claim leaves mid-sprint and the br daemon re-exports .beads/issues.jsonl (a TRACKED file) into the main tree - that alone is NOT dirt: if .beads/issues.jsonl is the only dirty path (staged or modified), commit it FIRST with `git add .beads/issues.jsonl && git commit -m \"chore(br): auto-commit claim-dirt export (merge pre-flight)\" </dev/null`; then VERIFY before proceeding: `git status --porcelain -- .beads/issues.jsonl` must print NOTHING - only a CLEAN path proves the commit landed, and then you CONTINUE (never refuse and never reset because of br claim-dirt). If the path is STILL dirty (the add/commit failed: locked index, missing user identity, hook rejection), do NOT proceed and do NOT retry blindly: " + refusal + " and make NO further git changes. ";
 }
 
 const agentWork = String(args.agentWork || "worker");
@@ -515,7 +515,7 @@ let mainBaseline = (cpPrev && typeof cpPrev === "object" && Array.isArray(cpPrev
 // move when a dirty file is overwritten again (` M src/a.txt` stays ` M src/a.txt`).
 let mainBaselineContent = (cpPrev && typeof cpPrev === "object" && Array.isArray(cpPrev.mainBaselineContent)) ? cpPrev.mainBaselineContent.map(String) : [];
 const mainIncidents = (cpPrev && typeof cpPrev === "object" && Array.isArray(cpPrev.mainIncidents)) ? cpPrev.mainIncidents.slice() : [];
-// Engine-owned writes into the main copy that are NOT incidents: the journal and SDD dirs, bd's
+// Engine-owned writes into the main copy that are NOT incidents: the journal and SDD dirs, br's
 // exported issue file (.beads/issues.jsonl ONLY - claim-dirt export, boundary export) and the ledger ceremony dirs (ledgerDir).
 function mainSafePath(p) {
   const n = String(p || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
@@ -665,7 +665,7 @@ function contractMismatch(t, changed) {
 // NO-CODE ANALYSIS LEAF: a line 'deliverable: analysis' within the first 300 chars of the
 // leaf's description (the rationale field). The deliverable is a report artifact at the
 // leaf's files_hint path: no commit, empty diff is expected, and the merge is a no-code
-// disposition (bd close + worktree removal) instead of a merge-branch CLI squash.
+// disposition (br close + worktree removal) instead of a merge-branch CLI squash.
 function isAnalysisLeaf(t) {
   return /^\s*deliverable:\s*analysis\s*$/im.test(String((t && t.rationale) || "").slice(0, 300));
 }
@@ -740,35 +740,35 @@ const RETRY_DELAYS = [15000, 30000, 60000, 120000, 240000]; // honored only wher
 const retryDelays = (Array.isArray(args.retryDelays) ? args.retryDelays.map(Number) : RETRY_DELAYS).filter(function (n) { return Number.isFinite(n) && n >= 0; });
 const maxRetryAttempts = Math.min(Math.max(Number(args.maxRetryAttempts) || 6, 1), 20);
 // Optional context-bundle script ("codemode path"): when set, the worker brief gains
-// a STEP 0 line - one read-only call (bd + git + task map) replacing discovery.
+// a STEP 0 line - one read-only call (br + git + task map) replacing discovery.
 // Absent/empty = brief unchanged (portable across machines/containers).
 const bundleScript = typeof args.bundleScript === "string" && args.bundleScript.trim() ? args.bundleScript.trim() : "";
-// --- Federation mode (bd-epic): bd is the task source, this workflow is the stage
-// executor, the driver (goal-x / operator) owns bd writes and relaunches stages.
-// taskSource "curator" (default) = 1:1 legacy behavior. "bd-epic": discovery and
-// curator children are SKIPPED; tasks come from the leaf snapshot (args.bdTasks on
+// --- Federation mode (br-epic): br is the task source, this workflow is the stage
+// executor, the driver (goal-x / operator) owns br writes and relaunches stages.
+// taskSource "curator" (default) = 1:1 legacy behavior. "br-epic": discovery and
+// curator children are SKIPPED; tasks come from the leaf snapshot (args.brTasks on
 // sprint 1, then ONE mechanical boundary child per sprint boundary (snapshot
-// refresh: picks up mid-flight growth; bd-close is NOT a boundary duty anymore - each
+// refresh: picks up mid-flight growth; br-close is NOT a boundary duty anymore - each
 // MERGE child closes the leaf it just merged, best-effort; after the loop ONE post-loop
 // child closes whatever is still pending - unconfirmed closes - whatever the
-// stopReason). doneWhen "bd-epic-closed": the campaign stops with stopReason
+// stopReason). doneWhen "br-epic-closed": the campaign stops with stopReason
 // epic-closed as soon as the snapshot shows no open leaves. A leaf is READY when
 // every dep id is in the done set (closed in snapshot OR merged by this campaign earlier).
-const taskSource = args.taskSource === "bd-epic" ? "bd-epic" : "curator";
-const bdEpic = String(args.bdEpic || "");
-const doneWhen = args.doneWhen === "bd-epic-closed" ? "bd-epic-closed" : "";
+const taskSource = args.taskSource === "br-epic" ? "br-epic" : "curator";
+const brEpic = String(args.brEpic || "");
+const doneWhen = args.doneWhen === "br-epic-closed" ? "br-epic-closed" : "";
 // Merge approval mode (see Args): 'auto' commits a merge on converged mechanical
 // evidence with no supervisor round (headless viability); 'confirm' keeps the ask.
 const mergeApproval = (function () {
   const v = args.mergeApproval !== undefined
     ? String(args.mergeApproval).toLowerCase()
-    : (taskSource === "bd-epic" || mergePolicy === "auto") ? "auto" : "confirm";
+    : (taskSource === "br-epic" || mergePolicy === "auto") ? "auto" : "confirm";
   return v === "auto" ? "auto" : "confirm";
 })();
 log.push("mergeApproval: " + mergeApproval + (mergeApproval === "auto"
   ? " (merges commit on converged mechanical evidence - no supervisor round)"
   : " (supervisor confirm before each merge commit)"));
-// Review tier per task (bd leaf field `review`): none = no review child (merge gate,
+// Review tier per task (br leaf field `review`): none = no review child (merge gate,
 // head-binding and acceptance evidence stay), lite = checklist review without the
 // judge block, full = the default review. Missing or unknown values are full.
 const REVIEW_TIERS = ["full", "lite", "none"];
@@ -777,12 +777,12 @@ function reviewTierOf(v) {
   return REVIEW_TIERS.indexOf(s) !== -1 ? s : "full";
 }
 // The block between the SHARED LEAF-FIELDS PARSER sentinels below is a VERBATIM COPY of
-// docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs (the single owner of the bd leaf field
+// docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs (the single owner of the br leaf field
 // forms): campaign.ts, launch.ts and normalizeLeaf must read a description identically
 // (pi-agile-7c6.1). The workflow compiles through new AsyncFunction and cannot import, hence the
 // copy; tests/leaf-fields-parser.test.mjs pins the two copies byte-identical - change one, change both.
 // === SHARED LEAF-FIELDS PARSER: BEGIN ===
-// The single owner of the bd leaf field forms (pi-agile-7c6.1): campaign.ts, launch.ts and the
+// The single owner of the br leaf field forms (pi-agile-7c6.1): campaign.ts, launch.ts and the
 // engine's normalizeLeaf (workflows/agile-loop.js) all read a description through THIS code, so
 // the same description can never yield different filesHint/acceptance on different paths. The
 // workflow compiles through new AsyncFunction and cannot import: agile-loop.js carries a VERBATIM
@@ -825,7 +825,7 @@ const PATH_TOKEN_RE = /^[A-Za-z0-9._\/-]+$/;
 
 /**
  * Normalize a Files:/Файлы: field into a literal CSV of relative paths.
- * Supported forms (all seen or plausible in real bd descriptions):
+ * Supported forms (all seen or plausible in real br descriptions):
  *   Files: a.ts, b.ts; tests/             — CSV / semicolon separated
  *   Files: docs/{preflight,merge-gate}.mjs — brace group with a shared prefix/suffix
  *   Files:
@@ -883,13 +883,13 @@ function parseFilesHint(raw) {
 }
 
 /**
- * Read every leaf field of a bd description through the shared marker machinery.
+ * Read every leaf field of a br description through the shared marker machinery.
  * @typedef {{filesHint: string, filesProblems: string[], acceptance: string, measure: string, fieldProblems: string[]}} CodeFields
  * @param {string} description
  * @returns {CodeFields}
  */
 function codeFields(description) {
-  // bd descriptions written through JSON tooling may carry literal "\n" two-char sequences instead of
+  // br descriptions written through JSON tooling may carry literal "\n" two-char sequences instead of
   // real newlines (issue text was escaped at creation time). Unescape so field boundaries and the
   // filesHint CSV never carry the literal backslash-n: trim() does not remove it, and gates then
   // reports the leaf's own hint files as out-of-scope (seen live: three runs of pi-agile-vc3 failed
@@ -953,7 +953,7 @@ function codeFields(description) {
 // === SHARED LEAF-FIELDS PARSER: END ===
 function normalizeLeaf(l) {
   l = l && typeof l === "object" ? l : {};
-  // The field parser above is the shared one (verbatim copy): the engine reads a bd description
+  // The field parser above is the shared one (verbatim copy): the engine reads a br description
   // exactly the way the campaign launch does. Problems are the launch's job (planLaunch /
   // buildCampaignDef fail there, naming the leaf); the engine takes the parsed values and falls
   // back to the snapshot fields when the description carries no marker (planner-authored tasks).
@@ -970,7 +970,7 @@ function normalizeLeaf(l) {
 }
 // П6 (CR marker): an acceptance criterion that demands a visual/pixel judgment
 // (совпад / не изменя / pixel / макет / визуальн) is evidenceable ONLY through the leaf's
-// declared measurement method (measure <- the bd "Метод измерения:" line): a git diff and
+// declared measurement method (measure <- the br "Метод измерения:" line): a git diff and
 // the test gate prove nothing about pixels. A marker leaf WITHOUT measure is never issued
 // into work - the campaign report names CRITERION-NOT-MEASURABLE; leaves without markers
 // (or with one plus a measure) issue exactly as before.
@@ -978,14 +978,14 @@ const CR_RE = /совпад|не изменя|pixel|макет|визуальн/
 function unmeasurable(l) {
   return CR_RE.test(String(l.acceptance || "")) && !String(l.measure || "").trim();
 }
-let bdSnapshot = (Array.isArray(args.bdTasks) ? args.bdTasks : []).map(normalizeLeaf).filter(function (l) { return l.id; });
-// ids whose bd close is CONFIRMED done (the merger reported bd_closed=true, or the
+let brSnapshot = (Array.isArray(args.brTasks) ? args.brTasks : []).map(normalizeLeaf).filter(function (l) { return l.id; });
+// ids whose br close is CONFIRMED done (the merger reported br_closed=true, or the
 // post-loop child closed them) - never closed twice (exactly-once: a failed close stays
 // unmarked and is retried by the post-loop child or the driver).
-const bdClosedIds = new Set();
+const brClosedIds = new Set();
 function doneSet() {
   const s = new Set();
-  bdSnapshot.forEach(function (l) { if (!l.open) s.add(l.id); });
+  brSnapshot.forEach(function (l) { if (!l.open) s.add(l.id); });
   taskResults.forEach(function (r) { if (r && r.id && r.verdict === "merged") s.add(r.id); });
   return s;
 }
@@ -1125,10 +1125,10 @@ const FACTS = "FACTS DISCIPLINE: state only facts you personally verified this s
 const CMDS = "Every long command runs with piped stdin and an explicit timeout; running servers, tests or solvers without piped stdin is a violation. Work incrementally.\n";
 const GIT_RULES = "Git rules: work on YOUR feature branch only; never push; never mutate main; never rewrite history.\n";
 // ys9/wave-5 precedent: workers twice burned 250k+ tokens on self-written helper
-// scripts (bd-cursor ys9, debug-tracker.mjs) because they read BRIEFS, not AGENTS.md.
+// scripts (br-cursor ys9, debug-tracker.mjs) because they read BRIEFS, not AGENTS.md.
 // Shared by the work/rework/repair briefs below.
-const NO_SCRATCH_DEBUG = "NO SCRATCH DEBUG SCRIPTS: find answers with EXISTING commands (`bd list --json`, `bd show`, `node --test <file>` with a timeout, ready-made repo analyzers); self-written helper scripts (debug-*.mjs, temp-file+node:fs scripting) are FORBIDDEN without explicit justification in your final report.\n";
-const NO_BD_LEAF_CLOSE = "BD LEAF SAFETY: as a work/rework/repair child, NEVER run `bd close` or `bd reopen` on any issue. Only the campaign merger or post-loop engine may close leaves.\n";
+const NO_SCRATCH_DEBUG = "NO SCRATCH DEBUG SCRIPTS: find answers with EXISTING commands (`br list --json`, `br show`, `node --test <file>` with a timeout, ready-made repo analyzers); self-written helper scripts (debug-*.mjs, temp-file+node:fs scripting) are FORBIDDEN without explicit justification in your final report.\n";
+const NO_BR_LEAF_CLOSE = "BR LEAF SAFETY: as a work/rework/repair child, NEVER run `br close` or `br reopen` on any issue. Only the campaign merger or post-loop engine may close leaves.\n";
 
 // L4: a failed edit is retried from the FILE, never from memory (CRLF files defeated three memory-based edits in one campaign).
 const EDIT_FAILURE_RULE = "EDIT FAILURE RULE (mandatory; counted per file): 1) on the FIRST failed edit of a file (oldText not found or not unique - typical for CRLF files), READ THE WHOLE FILE with the read tool (no offset/limit) and retry the edit with oldText copied verbatim from that read, never from memory; 2) on the SECOND failure of the same file, OVERWRITE the whole file with the write tool using the content you read, then check `git diff --stat` shows only your intended change; 3) on the THIRD failure (or a failed write), STOP - make no further attempts and report completed=false with the file path, the failed calls and what is left undone.";
@@ -1301,10 +1301,10 @@ const MERGE_SCHEMA = {
     checks_ok: { type: "boolean" },
     journal_written: { type: "boolean" },
     merge_commit: { type: "string" },
-    // bd-epic only: the merger's best-effort close of the leaf it just merged (omitted
-    // when no bd-close step ran). false/absent NEVER fails the merge; the unconfirmed
-    // id stays out of bdClosedIds and is retried by the post-loop child or the driver.
-    bd_closed: { type: "boolean" },
+    // br-epic only: the merger's best-effort close of the leaf it just merged (omitted
+    // when no br-close step ran). false/absent NEVER fails the merge; the unconfirmed
+    // id stays out of brClosedIds and is retried by the post-loop child or the driver.
+    br_closed: { type: "boolean" },
     // K2: the campaign's own merged branch was deleted. false/absent keeps the branch listed
     // in return.keptBranches (git cherry '+' or a foreign branch name): the merge still stands.
     branch_deleted: { type: "boolean" },
@@ -1400,12 +1400,12 @@ function keptBranchEntries(recs) {
     return { id: String(r.id || ""), title: String(r.title || ""), sprint: r.sprint, verdict: String(r.verdict || "unknown"), branch: b, worktree: String(r.wt) };
   });
 }
-// bd-epic auto-close: leaves carrying a FINAL done verdict of THIS campaign -
+// br-epic auto-close: leaves carrying a FINAL done verdict of THIS campaign -
 // merged/merged-after-arbitration (merge commit recorded by the merger). Everything else
-// (failed/dropped/merge-failed/unknown/no-head/arbiter-failed) is NEVER closed: bd
+// (failed/dropped/merge-failed/unknown/no-head/arbiter-failed) is NEVER closed: br
 // stays the source of truth for not-delivered work. Feeds the POST-LOOP close (the
 // merger closes the merged ones eagerly during the loop).
-function bdCloseEntries(recs) {
+function brCloseEntries(recs) {
   const out = [];
   (recs || []).forEach(function (r) {
     if (!r || !r.id) return;
@@ -1420,39 +1420,40 @@ function analyticsBrief() {
     "STEP 1 - locate THIS campaign's workflow run dir: the async-subagent-runs/<runid> whose workflow-children.jsonl contains your own launch key \"campaign-analytics\" (the start record is written at launch, so your own dir matches). Search the temp roots, first that exists: \"${TMPDIR:-${TEMP:-/tmp}}\" and C:/Users/*/AppData/Local/Temp - glob pi-subagents-*/async-subagent-runs/*/workflow-children.jsonl. Several matches (parallel campaign on the same machine): take the newest by mtime and say so in reason.",
     "STEP 2 - persist the sources: mkdir -p " + journalDir + "/<runid> && cp -f the run dir's events.jsonl, workflow-children.jsonl and status.json into " + journalDir + "/<runid>/ (keep the names).",
     "STEP 3 - analyze: " + metricsRunner + " \"" + metricsScript + "\" <workflow-run-dir> --agile-journal \"" + journalDir + "/sprint-*.jsonl\" --out " + journalDir + "/<runid>/metrics.json --retro " + journalDir + "/<runid>/retro-<runid>.md (runner or script missing -> still do STEP 2, report skipped=true with the reason).",
-    "Report the collected facts honestly: wallMs/children/totalTokens/failureClasses from metrics.json; summaryLine = ONE line 'wall=<human> children=<n> tokens=<n|?> failures=<n> (<classes|none>)' - the DRIVER mirrors it into the bd epic-close comment. Missing data stays '?' - never zeros.",
+    "Report the collected facts honestly: wallMs/children/totalTokens/failureClasses from metrics.json; summaryLine = ONE line 'wall=<human> children=<n> tokens=<n|?> failures=<n> (<classes|none>)' - the DRIVER mirrors it into the br epic-close comment. Missing data stays '?' - never zeros.",
     "Do NOT modify the campaign repo, do NOT run tests, do NOT commit anything.",
     FACTS, FINAL_MSG,
     "Schema keys: runid, skipped, reason, wallMs, children, totalTokens, failureClasses, summaryLine, files[]."
   ].join("\n");
 }
-// ONE boundary child per sprint boundary (bd-epic): PART 2 refreshes the bd snapshot only
+// ONE boundary child per sprint boundary (br-epic): PART 2 refreshes the br snapshot only
 // when it can have changed. The boundary child deletes NOTHING (K1: unmerged work is kept for
-// the lead). PART 1 (bd-close) now fires ONLY through the post-loop child: at a sprint boundary
+// the lead). PART 1 (br-close) now fires ONLY through the post-loop child: at a sprint boundary
 // `closables` is never passed - the close moved into the MERGE child (perf: boundary
 // children burned 1.5-4 min per boundary on it).
 function boundaryBrief(refresh, closables) {
-  const bdClose = (closables || []).length ? [
-    "PART 1 - BD CLOSE (mechanical bookkeeping, NOT a judgment call): the leaves below carry a FINAL done verdict from this campaign (merged / merged-after-arbitration) but bd may still show them open - close EACH of them so bd catches up with the merges (a headless campaign must reach bd-epic-closed on its own).",
+  const brClose = (closables || []).length ? [
+    "PART 1 - BR CLOSE (mechanical bookkeeping, NOT a judgment call): the leaves below carry a FINAL done verdict from this campaign (merged / merged-after-arbitration) but br may still show them open - close EACH of them so br catches up with the merges (a headless campaign must reach br-epic-closed on its own).",
     "Run each command line below from the MAIN working copy, piped stdin, VERBATIM (the grep pre-check skips an already-closed leaf without error - a driver's close is never overwritten):",
     ...closables.map(function (e) {
-      return "  bd show " + e.id + " --json </dev/null | grep -q '\"status\": *\"closed\"' || bd close " + e.id + " -r \"" + e.id + ": merge " + (e.commit || "no-commit") + " - " + e.verdict + "\" </dev/null";
+      return "  br show " + e.id + " --json </dev/null | grep -q '\"status\": *\"closed\"' || br close " + e.id + " -r \"" + e.id + ": merge " + (e.commit || "no-commit") + " - " + e.verdict + "\" </dev/null";
     }),
     "The -r string is the MECHANICAL close comment: leaf id, merge commit, short verdict - exactly this form, no prose.",
-    "Before exporting, inspect the actual git path state from the MAIN working copy: run `git check-ignore -q .beads/issues.jsonl` and `git ls-files --error-unmatch .beads/issues.jsonl`. If check-ignore succeeds OR ls-files fails, this is stealth-bd (ignored or untracked): do NOT run bd export, git add, or git commit for .beads; report note='export=stealth' and consider each close successful only when bd confirms the id closed. Otherwise the file is tracked and not ignored: run the export commit below as before.",
+    "Before exporting, inspect the actual git path state from the MAIN working copy: run `git check-ignore -q .beads/issues.jsonl` and `git ls-files --error-unmatch .beads/issues.jsonl`. If check-ignore succeeds OR ls-files fails, this is stealth-br (ignored or untracked): do NOT run br sync --flush-only, git add, or git commit for .beads; report note='export=stealth' and consider each close successful only when br confirms the id closed. Otherwise the file is tracked and not ignored: run the export commit below as before.",
     "Tracked export path only: flush the JSONL export and commit it to the integration tree (the merge pre-flight requires a clean porcelain; this is the ONLY commit this child ever makes; NEVER `git add -A`, only this one file). NO `|| true` - a failed git command must SURFACE, never be swallowed:",
-    "  bd export </dev/null",
-    "  git add .beads/issues.jsonl && git commit -m \"chore(bd): auto-close done leaves (" + closables.map(function (e) { return e.id; }).join(",") + ")\"",
+    "  br sync --flush-only </dev/null",
+    "  git add .beads/issues.jsonl && git commit -m \"chore(br): auto-close done leaves (" + closables.map(function (e) { return e.id; }).join(",") + ")\"",
+    "After the tracked export commit: if `git remote` prints any remote, run `git push`; if it prints nothing, report note='export=local-only'. A failed push must be reported, never swallowed.",
     "On the tracked path VERIFY: `git status --porcelain -- .beads/issues.jsonl` must print NOTHING - only a CLEAN path proves the commit landed. If the path is STILL dirty (the add/commit/export failed: locked index, missing user identity, hook rejection), do NOT retry blindly and do NOT reset: report the failure EXPLICITLY - every closed[] entry of this run gets closed=false with note='export commit failed: .beads/issues.jsonl still dirty'.",
-    "NEVER close an id NOT listed here; do NOT create or modify any other bd issue.",
-    "Report each listed leaf: closed=true ONLY when the leaf is closed in bd and (tracked export commit landed clean OR note identifies export=stealth); false otherwise, with the reason in note."
+    "NEVER close an id NOT listed here; do NOT create or modify any other br issue.",
+    "Report each listed leaf: closed=true ONLY when the leaf is closed in br and (tracked export commit landed clean OR note identifies export=stealth); false otherwise, with the reason in note."
   ] : [];
   const snapshot = refresh ? [
-    "PART 2 - BD SNAPSHOT (read-only). Report EVERY leaf of bd epic " + JSON.stringify(bdEpic) + " (children with no children of their own).",
-    "Run these commands with piped stdin (read-only; do NOT create, close or modify anything in bd):",
-    "  (a) bd list --parent " + bdEpic + " --all -n 0 --json </dev/null   - the epic's children (JSON array: id, title, status)",
-    "  (b) bd show <ALL child ids from (a), space-separated> --json </dev/null   - ONE call, JSON array with description and dependencies[]",
-    "  (c) ONE bash for-loop: for i in <child ids>; do bd list --parent \"$i\" --all -n 0 --json </dev/null; done   - a child with a non-empty result has children of its own: it is NOT a leaf, omit it",
+    "PART 2 - BR SNAPSHOT (read-only). Report EVERY leaf of br epic " + JSON.stringify(brEpic) + " (children with no children of their own).",
+    "Run these commands with piped stdin (read-only; do NOT create, close or modify anything in br):",
+    "  (a) br list --all --json </dev/null   - ALL issues; select rows whose id starts with " + JSON.stringify(brEpic + ".") + " as the epic's children",
+    "  (b) br show <ALL child ids from (a), space-separated> --json </dev/null   - ONE call, JSON array with description and dependencies[]",
+    "  (c) Inspect the SAME output of (a): any row whose id starts with \"<child id>.\" means that child has children of its own; it is NOT a leaf, omit it",
     "Map each leaf exactly:",
     "  id = id; title = title; open = (status != \"closed\");",
     "  rationale = the complete description (do NOT truncate);",
@@ -1462,13 +1463,13 @@ function boundaryBrief(refresh, closables) {
     "  deps = ids of dependencies[] entries whose dependency_type is \"blocks\" (parent-child entries are NOT deps), [] if none;",
     "  review = the tier word full|lite|none that the description states for the task; missing or unknown -> \"full\".",
     "Return only leaves shown by (a)-(c); NEVER invent ids."
-  ] : ["PART 2 - BD SNAPSHOT: NOT requested at this boundary (the snapshot did not change) - run NO bd command; leaves=[]."];
+  ] : ["PART 2 - BR SNAPSHOT: NOT requested at this boundary (the snapshot did not change) - run NO br command; leaves=[]."];
   return [
     "You are the SPRINT BOUNDARY crew - ONE mechanical child, NOT a planner and NOT an implementer. Do exactly the parts below and nothing else. Do NOT remove any worktree or branch.",
-    ...bdClose,
+    ...brClose,
     ...snapshot,
     FINAL_MSG,
-    "Schema keys: closed[{id, closed (boolean), note}] (omit when there is no BD CLOSE section), leaves[{id, title, rationale, acceptance, files_hint, measure, deps, open, review}]."
+    "Schema keys: closed[{id, closed (boolean), note}] (omit when there is no BR CLOSE section), leaves[{id, title, rationale, acceptance, files_hint, measure, deps, open, review}]."
   ].join("\n");
 }
 function salvageReport(ctx, fromLabel) {
@@ -1535,7 +1536,7 @@ function workPhase(t, rec, parallel) {
     "Expected files (hint, not a straitjacket): " + (t.files_hint || "as the code dictates"),
     "Global constraints: " + constraints,
     "TASK-END",
-    bundleScript ? "STEP 0 (context bundle, ONE call, before anything else): sh " + bundleScript + " '' " + JSON.stringify(String(t.title || "").slice(0, 160)) + " - returns bd task + git state + task-relevant map; replaces DISCOVERY only, never your own gate runs or reading the field files." : "",
+    bundleScript ? "STEP 0 (context bundle, ONE call, before anything else): sh " + bundleScript + " '' " + JSON.stringify(String(t.title || "").slice(0, 160)) + " - returns br task + git state + task-relevant map; replaces DISCOVERY only, never your own gate runs or reading the field files." : "",
     ...carryLines(carryByBranch[rec.branch]),
     MAIN_BRANCH_NOTE,
     "",
@@ -1553,7 +1554,7 @@ function workPhase(t, rec, parallel) {
     "Verification command (must pass before you finish): " + (relayMode && testCommandQuick ? gateRun(testCommandQuick) + " (quick gate; the FULL suite runs again at merge)" : gateRun(testCommand)),
     "",
     "Global constraints (repeated for direct workers): " + constraints,
-    GIT_RULES, CMDS, NO_SCRATCH_DEBUG, NO_BD_LEAF_CLOSE, EDIT_FAILURE_RULE,
+    GIT_RULES, CMDS, NO_SCRATCH_DEBUG, NO_BR_LEAF_CLOSE, EDIT_FAILURE_RULE,
     "MINIMALITY CONTRACT: the acceptance criteria and the verification command are the source of truth; delete anything no criterion needs before finishing.",
     "TDD preference: for aspects the verification command does not cover, write a failing test first and keep it in the deliverable.",
     isAnalysisLeaf(t) ? "NO-CODE EXCEPTION: do NOT commit. Leave the branch at its original HEAD; report that HEAD SHA and the exact artifact path. The artifact may be ignored/untracked and must be verified by review." : parallel ? "Before finishing: commit all your changes ON YOUR BRANCH inside your worktree (git add <files> && git commit), leave the worktree clean, report branch + worktree." : "Before finishing: commit all your changes to your branch (git add <your changed files> && git commit - NEVER 'git add -A': journal/.env/beads files must not leak into the branch), leave the working copy clean, report your branch name.",
@@ -1714,35 +1715,35 @@ function postPhase(t, rec, wOut, parallel) {
   }
   function doMergeChild() {
     const closedAtStart = doneSet().has(String(t.id || ""));
-    const cliArgs = ["node", "workflows/merge-branch.mjs", "--main-dir", JSON.stringify("."), ...(mainBranch ? ["--main-branch", JSON.stringify(mainBranch)] : []), "--worktree", JSON.stringify(wt), "--branch", JSON.stringify(slug), "--approved-sha", JSON.stringify(rec.head), "--test-command", JSON.stringify(testCommand), "--journal-file", JSON.stringify(journalDir + "/sprint-" + sprint + ".jsonl"), "--task-title", JSON.stringify(t.title), ...(sddActive && t.sdd_item ? ["--sdd-file", JSON.stringify(sddTasksFile), "--sdd-item", JSON.stringify(String(t.sdd_item))] : []), ...(bdEpic && t.id && !closedAtStart ? ["--bd-leaf", JSON.stringify(t.id)] : []), "--branch-prefix", JSON.stringify(branchPrefix), "--campaign-branch", JSON.stringify(slug)].join(" ");
+    const cliArgs = ["node", "workflows/merge-branch.mjs", "--main-dir", JSON.stringify("."), ...(mainBranch ? ["--main-branch", JSON.stringify(mainBranch)] : []), "--worktree", JSON.stringify(wt), "--branch", JSON.stringify(slug), "--approved-sha", JSON.stringify(rec.head), "--test-command", JSON.stringify(testCommand), "--journal-file", JSON.stringify(journalDir + "/sprint-" + sprint + ".jsonl"), "--task-title", JSON.stringify(t.title), ...(sddActive && t.sdd_item ? ["--sdd-file", JSON.stringify(sddTasksFile), "--sdd-item", JSON.stringify(String(t.sdd_item))] : []), ...(brEpic && t.id && !closedAtStart ? ["--br-leaf", JSON.stringify(t.id)] : []), "--branch-prefix", JSON.stringify(branchPrefix), "--campaign-branch", JSON.stringify(slug)].join(" ");
     // NO-CODE ANALYSIS merge: nothing lands on the integration branch, so the merge CLI (which
     // squashes commits) is not run. The merger closes the leaf, journals it and removes the worktree.
     const noCode = isAnalysisLeaf(t);
-    const bdLeafClose = bdEpic && t.id && !closedAtStart;
+    const brLeafClose = brEpic && t.id && !closedAtStart;
     const artifactPath = wt + "/" + String(t.files_hint || "");
     const noCodeSteps = [
       "NO-CODE ANALYSIS MERGE: the deliverable is the report artifact at " + JSON.stringify(artifactPath) + "; no merge CLI runs and NO git commit is created. Run these steps from the repository root:",
       "1) artifact check: `test -f " + JSON.stringify(artifactPath) + "` must succeed; otherwise merged=false, note='analysis artifact missing', and stop.",
       "2) no-code check: `git rev-parse " + slug + "` must equal the approved SHA and `git rev-list --count " + (mainBranch || "main") + ".." + slug + "` must print 0; otherwise merged=false with the reason and stop.",
-      bdLeafClose ? "3) bd close: `bd close " + t.id + " -r " + JSON.stringify(t.id + ": no-code analysis deliverable - merged") + " </dev/null`; bd_closed = exit 0; a failed close does not fail the merge." : "3) bd close: not applicable (no open bd leaf to close).",
+      brLeafClose ? "3) br close: `br close " + t.id + " -r " + JSON.stringify(t.id + ": no-code analysis deliverable - merged") + " </dev/null`; then if .beads/issues.jsonl is tracked and not ignored run `br sync --flush-only`, `git add .beads/issues.jsonl`, `git commit -m \"chore(br): close no-code analysis leaf\"`, and if `git remote` prints any remote run `git push` (otherwise note='export=local-only'); br_closed = close exit 0 AND export clean (or note='export=stealth' when ignored/untracked). A failed close does not fail the merge." : "3) br close: not applicable (no open br leaf to close).",
       "4) journal: mkdir -p " + journalDir + " and append ONE json line to " + journalDir + "/sprint-" + sprint + ".jsonl: {\"task\": " + JSON.stringify(t.title) + ", \"verdict\": \"merged\", \"branch\": " + JSON.stringify(slug) + ", \"head\": " + JSON.stringify(rec.head) + ", \"note\": \"no-code analysis deliverable at " + String(t.files_hint || "").replace(/["\\]/g, "") + "; no git commit\"}; journal_written = true only when the append succeeded.",
       "5) worktree: `git worktree remove --force " + wt + "`.",
       "6) branch (K2): delete the campaign's own branch " + slug + " ONLY when its name starts with " + JSON.stringify(branchPrefix) + " AND `git cherry " + (mainBranch || "main") + " " + slug + "` prints NO line starting with '+' (empty output is fine): run `git branch -D " + slug + "`. branch_deleted = true only when that delete exited 0; otherwise branch_deleted=false and the branch is kept (not a failure).",
-      "7) report: merged=true, checks_ok=true (steps 1-2 passed), journal_written, merge_commit='' (no git commit exists), bd_closed when step 3 applies, branch_deleted from step 6, note='no-code analysis deliverable'."
+      "7) report: merged=true, checks_ok=true (steps 1-2 passed), journal_written, merge_commit='' (no git commit exists), br_closed when step 3 applies, branch_deleted from step 6, note='no-code analysis deliverable'."
     ];
     const mergeLines = [
-      noCode ? "You are the MERGER for a NO-CODE ANALYSIS deliverable. Follow the no-code steps exactly; do not run any merge CLI." : "You are the MERGER. Run the deterministic merge CLI; do not perform deterministic git, test, bd, or cleanup steps yourself.",
+      noCode ? "You are the MERGER for a NO-CODE ANALYSIS deliverable. Follow the no-code steps exactly; do not run any merge CLI." : "You are the MERGER. Run the deterministic merge CLI; do not perform deterministic git, test, br, or cleanup steps yourself.",
       "Branch: " + slug + " | Task: " + t.title + " | approved SHA: " + rec.head,
       ...(noCode ? noCodeSteps : ["Run from the repository root exactly: " + cliArgs]),
       ...(mergeApproval === "confirm" ? [
         "Before running the CLI, perform the merge approval gate from the repository root: show `git diff --stat " + mainBranch + "..." + slug + "` and run the full checks with `" + testCommand + " </dev/null`. Present the diff stat and exact check result to the calling side via contact_supervisor (reason: \"merge approval\"). If refused, abort without running the merge CLI or changing either tree. Proceed only after explicit approval.",
       ] : []),
       ...(noCode ? [] : [
-        "CLI exit 0: report its JSON facts as merged=true, checks_ok=true, journal_written=<journalWritten>, merge_commit=<mergeCommit>, bd_closed=<bdClosed when applicable>, branch_deleted=<branchDeleted>; do not alter the result.",
+        "CLI exit 0: report its JSON facts as merged=true, checks_ok=true, journal_written=<journalWritten>, merge_commit=<mergeCommit>, br_closed=<brClosed when applicable>, branch_deleted=<branchDeleted>; do not alter the result.",
         "CLI exit 2: its JSON lists conflictFiles and worktree. Resolve only those conflicts in that worktree as a sibling-aware editor: read sibling branches' diffs to preserve both intents, with ours being the new base during rebase; stage resolved files, run `git rebase --continue` there, then rerun the exact CLI command. No main-tree write occurs on exit 2.",
         "Any other exit or invalid JSON: report merged=false and the CLI error; make no manual integration changes.",
       ]),
-      noCode ? "Only report bd_closed when step 3 closed the leaf; already-closed leaves skip it. Schema keys: merged, checks_ok, journal_written, merge_commit, note, branch_deleted" + (bdLeafClose ? ", bd_closed" : "") + "." : "Only report bd_closed when the CLI returns it; already-closed leaves omit --bd-leaf. Schema keys: merged, checks_ok, journal_written, merge_commit, note, branch_deleted" + (bdLeafClose ? ", bd_closed" : "") + "."
+      noCode ? "Only report br_closed when step 3 closed the leaf; already-closed leaves skip it. Schema keys: merged, checks_ok, journal_written, merge_commit, note, branch_deleted" + (brLeafClose ? ", br_closed" : "") + "." : "Only report br_closed when the CLI returns it; already-closed leaves omit --br-leaf. Schema keys: merged, checks_ok, journal_written, merge_commit, note, branch_deleted" + (brLeafClose ? ", br_closed" : "") + "."
     ].join("\n");
     return runChild(taskKey(t, "merge"), childOpts({ task: [mergeLines, selfCheckLine("merge")].join("\n"), outputSchema: MERGE_SCHEMA })).then(
       function (mg) {
@@ -1751,23 +1752,23 @@ function postPhase(t, rec, wOut, parallel) {
         // the integration evidence must be complete, not just the git operation.
         rec.verdict = (mOut.merged === true && mOut.checks_ok === true) ? "merged" : "merge-failed";
         if (rec.verdict === "merge-failed") { rec.stop = "merge: merged/checks_ok not confirmed"; rec.failText = String(mOut.note || ""); }
-        // Merge commit lands on main - the bd-close comment carries it as evidence.
+        // Merge commit lands on main - the br-close comment carries it as evidence.
         if (rec.verdict === "merged" && mOut.merge_commit) rec.mergeCommit = String(mOut.merge_commit);
         // K2: the merge stands either way; a branch the merger did not confirm deleted stays kept.
         if (rec.verdict === "merged" && mOut.branch_deleted !== true) {
           rec.branchKept = true;
           log.push("sprint " + sprint + " task " + ((t._idx || 0) + 1) + ": merged, branch " + slug + " kept (not deleted: " + (mOut.branch_deleted === false ? "git cherry '+' or foreign branch" : "no deletion confirmed") + ") - listed in keptBranches");
         }
-        // MERGER bd-close (perf: boundary children burned 1.5-4 min per boundary on it):
+        // MERGER br-close (perf: boundary children burned 1.5-4 min per boundary on it):
         // the merger closes the leaf it just merged - best-effort. Only a CONFIRMED close
-        // marks bdClosedIds (exactly-once); an unconfirmed one stays unmarked and is
+        // marks brClosedIds (exactly-once); an unconfirmed one stays unmarked and is
         // retried by the post-loop child or the driver. A close failure never fails the merge.
-        if (rec.verdict === "merged" && bdEpic && t.id) {
-          if (mOut.bd_closed === true) {
-            bdClosedIds.add(String(t.id));
-            log.push("sprint " + sprint + " task " + ((t._idx || 0) + 1) + ": merge bd-close closed " + t.id + " in bd");
+        if (rec.verdict === "merged" && brEpic && t.id) {
+          if (mOut.br_closed === true) {
+            brClosedIds.add(String(t.id));
+            log.push("sprint " + sprint + " task " + ((t._idx || 0) + 1) + ": merge br-close closed " + t.id + " in br");
           } else {
-            log.push("sprint " + sprint + " task " + ((t._idx || 0) + 1) + ": merge bd-close not confirmed (" + String(mOut.note || "no bd_closed report").slice(0, 140) + "); leaf " + t.id + " stays open in bd (post-hoc close possible)");
+            log.push("sprint " + sprint + " task " + ((t._idx || 0) + 1) + ": merge br-close not confirmed (" + String(mOut.note || "no br_closed report").slice(0, 140) + "); leaf " + t.id + " stays open in br (post-hoc close possible)");
           }
         }
         log.push("sprint " + sprint + " task " + ((t._idx || 0) + 1) + ": " + rec.verdict);
@@ -2180,7 +2181,7 @@ if (!mainBaseline) {
 let sddActive = false;
 let sddTasksFile = "";
 let sddItemsTotal = 0;
-if (sddOverride !== "off" && taskSource !== "bd-epic") {
+if (sddOverride !== "off" && taskSource !== "br-epic") {
   const sddLines = [
     "You are the SDD TASK-ENGINE for a sprint campaign in this repository.",
     "Campaign goal: " + description,
@@ -2249,12 +2250,12 @@ while (sprint < maxSprints && continueCampaign && !stopReason) {
   log.push("sprint " + sprint + ": start");
 
   let tasks = [];
-  if (taskSource === "bd-epic") {
+  if (taskSource === "br-epic") {
     // doneWhen pre-check BEFORE any refresh: an already-closed epic costs zero children.
     // STRICT predicate on purpose: this snapshot has not seen a cursor refresh yet, so
     // "every open leaf is already merged by us" must NOT stop the campaign here - the
     // refresh may reveal growth. Driver-lag tolerance lives in the POST-refresh check.
-    if (bdSnapshot.length && doneWhen === "bd-epic-closed" && !bdSnapshot.some(function (l) { return l.open; })) {
+    if (brSnapshot.length && doneWhen === "br-epic-closed" && !brSnapshot.some(function (l) { return l.open; })) {
       stopReason = "epic-closed";
       break;
     }
@@ -2265,17 +2266,17 @@ while (sprint < maxSprints && continueCampaign && !stopReason) {
     const prevMerged = taskResults.filter(function (r) {
       return r.sprint === sprint - 1 && (r.verdict === "merged" || r.verdict === "merged-after-arbitration");
     }).length;
-    const refresh = bdSnapshot.length === 0 || (sprint > 1 && prevMerged > 0);
-    // bd-close is NOT a boundary duty anymore (perf: it burned 1.5-4 min per boundary):
+    const refresh = brSnapshot.length === 0 || (sprint > 1 && prevMerged > 0);
+    // br-close is NOT a boundary duty anymore (perf: it burned 1.5-4 min per boundary):
     // each MERGE child closes the leaf it just merged (best-effort); the boundary child is
     // cursor only (K1: it never deletes leftovers). Sprints without a snapshot change skip it.
     if (refresh) {
       try {
-        const bd = await runChild("s" + sprint + "-boundary", childOpts({ task: boundaryBrief(refresh), outputSchema: BOUNDARY_SCHEMA, acceptance: false }));
-        const bo = outOf(bd);
+        const br = await runChild("s" + sprint + "-boundary", childOpts({ task: boundaryBrief(refresh), outputSchema: BOUNDARY_SCHEMA, acceptance: false }));
+        const bo = outOf(br);
         if (refresh && Array.isArray(bo.leaves) && bo.leaves.length) {
-          bdSnapshot = bo.leaves.map(normalizeLeaf);
-          log.push("bd-cursor: snapshot refreshed (" + bdSnapshot.filter(function (l) { return l.open; }).length + " open / " + bdSnapshot.length + " leaves)");
+          brSnapshot = bo.leaves.map(normalizeLeaf);
+          log.push("br-cursor: snapshot refreshed (" + brSnapshot.filter(function (l) { return l.open; }).length + " open / " + brSnapshot.length + " leaves)");
         }
       } catch (e) {
         log.push("sprint " + sprint + ": boundary child failed (" + String(e).slice(0, 120) + ")" + (refresh ? "; continuing on the previous snapshot" : ""));
@@ -2284,21 +2285,21 @@ while (sprint < maxSprints && continueCampaign && !stopReason) {
     if (refresh) {
       // Same predicate as the pre-check: snapshot-open leaves that this campaign
       // already merged do not block epic-closed (end-of-campaign driver-lag race).
-      if (bdSnapshot.length && doneWhen === "bd-epic-closed" && !bdSnapshot.some(function (l) { return l.open && !doneSet().has(String(l.id)); })) {
+      if (brSnapshot.length && doneWhen === "br-epic-closed" && !brSnapshot.some(function (l) { return l.open && !doneSet().has(String(l.id)); })) {
         stopReason = "epic-closed";
         break;
       }
     } else if (sprint > 1) {
-      log.push("bd-cursor: skipped (sprint " + (sprint - 1) + " merged 0 leaves; previous snapshot reused)");
+      log.push("br-cursor: skipped (sprint " + (sprint - 1) + " merged 0 leaves; previous snapshot reused)");
     }
     const doneIds = doneSet();
     // A leaf already merged by THIS campaign must never re-run, even when the
-    // cursor snapshot is stale (driver lag between our merge and its bd close).
-    const ready = bdSnapshot.filter(function (l) {
+    // cursor snapshot is stale (driver lag between our merge and its br close).
+    const ready = brSnapshot.filter(function (l) {
       return l.open && !doneIds.has(String(l.id)) && l.deps.every(function (d) { return doneIds.has(String(d)); });
     });
     // П6: an unmeasurable visual criterion never reaches a worker. The leaf stays open in
-    // the snapshot (the epic cannot close until bd carries its "Метод измерения:" line),
+    // the snapshot (the epic cannot close until br carries its "Метод измерения:" line),
     // and the report carries CRITERION-NOT-MEASURABLE per withheld leaf id.
     const withheld = ready.filter(unmeasurable);
     withheld.forEach(function (l) {
@@ -2308,14 +2309,14 @@ while (sprint < maxSprints && continueCampaign && !stopReason) {
     tasks = issued.slice(0, sprintTasks);
     tasks.forEach(function (t) { t.wave = 1; }); // deps live OUTSIDE this sprint -> picked tasks are mutually independent
     plannedTotal += tasks.length;
-    log.push("bd-epic: " + ready.length + " ready / " + bdSnapshot.filter(function (l) { return l.open; }).length + " open; taking " + tasks.length + " (driver pre-approved)");
+    log.push("br-epic: " + ready.length + " ready / " + brSnapshot.filter(function (l) { return l.open; }).length + " open; taking " + tasks.length + " (driver pre-approved)");
     if (!tasks.length) {
-      const openLeft = bdSnapshot.filter(function (l) { return l.open && !doneIds.has(String(l.id)); });
+      const openLeft = brSnapshot.filter(function (l) { return l.open && !doneIds.has(String(l.id)); });
       if (openLeft.length) {
-        stopReason = "bd-epic-stalled: open leaves with unsatisfied deps: " + openLeft.map(function (l) { return String(l.id); }).join(",");
-        log.push("bd-epic: stalled - " + stopReason);
+        stopReason = "br-epic-stalled: open leaves with unsatisfied deps: " + openLeft.map(function (l) { return String(l.id); }).join(",");
+        log.push("br-epic: stalled - " + stopReason);
       } else {
-        stopReason = doneWhen === "bd-epic-closed" ? "epic-closed" : "bd tasks exhausted this snapshot";
+        stopReason = doneWhen === "br-epic-closed" ? "epic-closed" : "br tasks exhausted this snapshot";
       }
       break;
     }
@@ -2516,11 +2517,11 @@ while (sprint < maxSprints && continueCampaign && !stopReason) {
   // sprint boundary checkpoint: phase/progress snapshot for resume reconciliation
   await cpWrite({ phase: "running", sprintDone: sprint, used: usedCount, repairUsed: repairUsedCount, overloadStrikes: Object.assign({}, overloadStrikes) });
 
-  // 4. retrospective (curator campaigns only): in bd-epic federation mode the STOP
+  // 4. retrospective (curator campaigns only): in br-epic federation mode the STOP
   // decision belongs to doneWhen/maxSprints/budget - an LLM retro must not veto a
-  // stage that bd still shows open.
-  if (taskSource === "bd-epic") {
-    log.push("sprint " + sprint + ": retro skipped (bd-epic: stopping owned by doneWhen/maxSprints/budget)");
+  // stage that br still shows open.
+  if (taskSource === "br-epic") {
+    log.push("sprint " + sprint + ": retro skipped (br-epic: stopping owned by doneWhen/maxSprints/budget)");
   } else if (!stopReason) { // budget stop: no retro child spends the reserve
   const retroLines = [
     "You are the RETROSPECTIVE engine for sprint " + sprint + " of the campaign.",
@@ -2557,13 +2558,13 @@ if (budgetHit && /^(max-sprints reached|stop-criteria \(retro\)|sdd tasks exhaus
 // POST-LOOP recovery: a child may have closed a leaf despite a failed campaign verdict.
 // Reopen those accidental closes and surface each confirmed incident to the caller.
 const failedClosedLeaves = [];
-if (taskSource === "bd-epic") {
+if (taskSource === "br-epic") {
   const failedLeaves = taskResults.filter(function (r) { return r && r.id && ["failed", "arbiter-failed", "merge-failed", "drop-failed", "main-mutated", "needs-attention"].indexOf(r.verdict) !== -1; });
   if (failedLeaves.length) {
     try {
-      const recovery = await runChild("final-bd-failed-leaf-check", childOpts({ task: [
+      const recovery = await runChild("final-br-failed-leaf-check", childOpts({ task: [
         "From the MAIN working copy, inspect these failed campaign leaves only: " + failedLeaves.map(function (r) { return String(r.id); }).join(", "),
-        "For each, run bd show <id> --json. If status is closed, run bd reopen <id> and verify status is open. Never change any other issue.",
+        "For each, run br show <id> --json. If status is closed, run br reopen <id> and verify status is open. Never change any other issue.",
         "Return closed entries for every inspected id; closed=true means it was closed and successfully reopened, note identifies the incident. Otherwise closed=false.",
         FINAL_MSG, "Schema keys: closed[{id, closed, note}], leaves."
       ].join("\\n"), outputSchema: BOUNDARY_SCHEMA, acceptance: false }));
@@ -2588,39 +2589,39 @@ if (taskSource === "bd-epic") {
     }
   }
 }
-// POST-LOOP bd-close (bd-epic): mergers close their own merges eagerly, but a close can
-// fail or go unreported (best-effort) - those would stay open in bd when the loop ends
+// POST-LOOP br-close (br-epic): mergers close their own merges eagerly, but a close can
+// fail or go unreported (best-effort) - those would stay open in br when the loop ends
 // (maxSprints/budget/stall/epic-closed).
 // One mechanical child closes whatever is still pending, whatever the stopReason.
 // Best-effort: a failed close is logged and the merge verdict stands.
-if (taskSource === "bd-epic") {
-  const finalClosables = bdCloseEntries(taskResults).filter(function (e) { return !bdClosedIds.has(e.id); });
+if (taskSource === "br-epic") {
+  const finalClosables = brCloseEntries(taskResults).filter(function (e) { return !brClosedIds.has(e.id); });
   if (finalClosables.length) {
     try {
-      const fb = await runChild("final-bd-close", childOpts({ task: boundaryBrief(false, finalClosables), outputSchema: BOUNDARY_SCHEMA, acceptance: false }));
+      const fb = await runChild("final-br-close", childOpts({ task: boundaryBrief(false, finalClosables), outputSchema: BOUNDARY_SCHEMA, acceptance: false }));
       const fbClosed = (outOf(fb).closed || []).filter(function (c) { return c && c.closed === true; }).length;
-      log.push("post-loop: bd-close closed " + fbClosed + "/" + finalClosables.length + " done leaf(s) in bd" + (fbClosed < finalClosables.length ? " (rest stays open in bd)" : ""));
+      log.push("post-loop: br-close closed " + fbClosed + "/" + finalClosables.length + " done leaf(s) in br" + (fbClosed < finalClosables.length ? " (rest stays open in br)" : ""));
     } catch (e) {
-      log.push("post-loop: bd-close child failed (" + String(e).slice(0, 120) + "); " + finalClosables.length + " done leaf(s) stay open in bd");
+      log.push("post-loop: br-close child failed (" + String(e).slice(0, 120) + "); " + finalClosables.length + " done leaf(s) stay open in br");
     }
   }
 }
-// A fully completed bd epic must be closed explicitly after its leaves. Keep this
+// A fully completed br epic must be closed explicitly after its leaves. Keep this
 // mechanical action in the engine so headless runs do not depend on an outer driver.
-if (taskSource === "bd-epic" && doneWhen === "bd-epic-closed" && stopReason === "epic-closed" && bdEpic) {
+if (taskSource === "br-epic" && doneWhen === "br-epic-closed" && stopReason === "epic-closed" && brEpic) {
   const epicCloseTask = [
-    "You perform only the final bd epic-close bookkeeping for " + JSON.stringify(bdEpic) + ".",
-    "From the MAIN working copy, verify the epic is not already closed (`bd show " + bdEpic + " --json </dev/null`). If open, run `bd close " + bdEpic + " -r \"all done leaves merged\" </dev/null` and verify with bd show. Do not close any leaf or other issue.",
-    "Inspect git state for .beads/issues.jsonl using `git check-ignore -q .beads/issues.jsonl` and `git ls-files --error-unmatch .beads/issues.jsonl`. If ignored or untracked, do not export/add/commit. If tracked and not ignored, run bd export then git add only .beads/issues.jsonl and commit the export. Report closed=true only if bd confirms the epic closed and tracked export is clean when applicable; otherwise false.",
+    "You perform only the final br epic-close bookkeeping for " + JSON.stringify(brEpic) + ".",
+    "From the MAIN working copy, verify the epic is not already closed (`br show " + brEpic + " --json </dev/null`). If open, run `br close " + brEpic + " -r \"all done leaves merged\" </dev/null` and verify with br show. Do not close any leaf or other issue.",
+    "Inspect git state for .beads/issues.jsonl using `git check-ignore -q .beads/issues.jsonl` and `git ls-files --error-unmatch .beads/issues.jsonl`. If ignored or untracked, do not export/add/commit. If tracked and not ignored, run br sync --flush-only, git add only .beads/issues.jsonl, commit the export, then if `git remote` prints any remote run `git push` (otherwise note='export=local-only'). Report closed=true only if br confirms the epic closed and tracked export is clean when applicable; otherwise false.",
     FINAL_MSG,
     "Schema keys: cleaned, closed[{id, closed, note}], leaves."
   ].join("\n");
   try {
     const ec = await runChild("epic-close", childOpts({ task: epicCloseTask, outputSchema: BOUNDARY_SCHEMA, acceptance: false }));
-    const ecClosed = (outOf(ec).closed || []).some(function (c) { return c && String(c.id) === bdEpic && c.closed === true; });
-    log.push("post-loop: bd epic-close " + (ecClosed ? "confirmed " : "not confirmed ") + bdEpic);
+    const ecClosed = (outOf(ec).closed || []).some(function (c) { return c && String(c.id) === brEpic && c.closed === true; });
+    log.push("post-loop: br epic-close " + (ecClosed ? "confirmed " : "not confirmed ") + brEpic);
   } catch (e) {
-    log.push("post-loop: bd epic-close failed (" + String(e).slice(0, 120) + ")");
+    log.push("post-loop: br epic-close failed (" + String(e).slice(0, 120) + ")");
   }
 }
 // K1: NO final cleanup. Unmerged branches and worktrees are never deleted by the engine; they
@@ -2669,7 +2670,7 @@ const droppedCount = taskResults.filter(function (r) { return r.verdict === "dro
 const failedCount = taskResults.filter(function (r) { return ["failed", "arbiter-failed", "merge-failed", "drop-failed", "main-mutated", "needs-attention"].indexOf(r.verdict) !== -1; }).length;
 let STATUS;
 if (stopReason === "approval-required" || stopReason === "sdd-setup-failed") STATUS = "blocked";
-else if (/^bd-epic-stalled/.test(stopReason)) STATUS = "blocked";
+else if (/^br-epic-stalled/.test(stopReason)) STATUS = "blocked";
 else if (/budget exhausted/.test(stopReason)) STATUS = taskResults.length ? "partial" : "failed";
 else if (mergedCount > 0 && taskResults.length > mergedCount) STATUS = "partial";
 else if (mergedCount > 0) STATUS = "completed";

@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { readEpic } from "../extensions/pi-agile/bd.ts";
+import { readEpic } from "../extensions/pi-agile/br.ts";
 
 /** In-memory br runner: routes show/list calls to a fixture table. */
 function fakeBr(issues) {

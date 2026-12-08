@@ -22,22 +22,22 @@ function buildFor(acceptance) {
   }, { run });
 }
 
-test('guardrailConflict names the rule for a positive bd command requirement', () => {
-  const conflict = guardrailConflict('run bd show after timeout');
+test('guardrailConflict names the rule for a positive br command requirement', () => {
+  const conflict = guardrailConflict('run br show after timeout');
   assert.equal(conflict.rule, 1);
-  assert.match(conflict.text, /bd show/);
+  assert.match(conflict.text, /br show/);
 });
 
 test('guardrailConflict ignores negative mentions of prohibited actions', () => {
-  assert.equal(guardrailConflict('no bd calls from worker'), null);
+  assert.equal(guardrailConflict('no br calls from worker'), null);
   assert.equal(guardrailConflict('worker must not commit'), null);
   assert.equal(guardrailConflict('does not git push the branch'), null);
 });
 
 test('guardrailConflict does not let an earlier negation hide a later prohibited clause', () => {
-  assert.equal(guardrailConflict('Do not call bd show, then run bd update to close the task').rule, 1);
-  assert.equal(guardrailConflict('no bd calls from worker; run bd show after timeout').rule, 1);
-  assert.equal(guardrailConflict('Do not call bd show and never push'), null);
+  assert.equal(guardrailConflict('Do not call br show, then run br update to close the task').rule, 1);
+  assert.equal(guardrailConflict('no br calls from worker; run br show after timeout').rule, 1);
+  assert.equal(guardrailConflict('Do not call br show and never push'), null);
 });
 
 test('guardrailConflict catches commit, push and reset-hard requirements', () => {
@@ -47,11 +47,11 @@ test('guardrailConflict catches commit, push and reset-hard requirements', () =>
 });
 
 test('buildCampaignDef refuses a leaf whose acceptance contradicts guardrail rule (1)', async () => {
-  await assert.rejects(buildFor('run bd show after timeout'), (error) =>
-    /leaf T: acceptance contradicts guardrail rule \(1\)/.test(error.message) && /bd show/.test(error.message));
+  await assert.rejects(buildFor('run br show after timeout'), (error) =>
+    /leaf T: acceptance contradicts guardrail rule \(1\)/.test(error.message) && /br show/.test(error.message));
 });
 
-test('buildCampaignDef accepts a leaf that only forbids bd calls', async () => {
-  const { leafIds } = await buildFor('no bd calls from worker');
+test('buildCampaignDef accepts a leaf that only forbids br calls', async () => {
+  const { leafIds } = await buildFor('no br calls from worker');
   assert.deepEqual(leafIds, ['T']);
 });

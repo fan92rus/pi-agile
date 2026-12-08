@@ -50,7 +50,7 @@ function test(command, cwd) {
 // Internal merge commits must not be at the mercy of repository-local git hooks
 // (pi-agile-xa0.5, run mx9xvdm9-2b6f45): core.hooksPath pointed at .beads/hooks, whose beads
 // pre-commit printed an export line and exited nonzero, so the merge died with a MERGE FAIL
-// whose message was only that raw hook output. The explicit bd phases own export and close,
+// whose message was only that raw hook output. The explicit br phases own export and close,
 // so when a repo-local hook fails we name it and record its exit code, then land the commit
 // with --no-verify instead of aborting. Only `pre-commit` is probed: it is the hook named in
 // the incident, it takes no arguments, and it is the only --no-verify-suppressible hook whose
@@ -62,7 +62,7 @@ const PROBED_HOOKS = ['pre-commit'];
 // set GIT_INDEX_FILE, so a hook whose failure depends on the staged tree can probe green and still
 // kill the real commit (pi-agile-eax.7, run mxbgw675-41bb45). Recognising the line in the failed
 // commit output is the only reliable signal in that case.
-// bd prints "Exported N issues and M memories to ..." when memories are configured, so the
+// br prints "Exported N issues and M memories to ..." when memories are configured, so the
 // export line from the auu.5 merge (run mxdjkfgq-1d759e) did not match the old issues-only
 // pattern and the raw hook output became an opaque MERGE FAIL. Accept the optional memories tail.
 const BEADS_EXPORT_OUTPUT = /Exported \d+ issues(?: and \d+ memories)? to .*\.beads[\\/]issues\.jsonl/i;
@@ -153,7 +153,7 @@ try {
   // anonymous ERR_MODULE_NOT_FOUND lines).
   const baseDependencies = dependencyTreeEntries(repo);
   const trackedRaw = run(['diff', '--name-only', baseSha, '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
-  // bd re-exports .beads/issues.jsonl on every invocation, including the plan phase's reads. That
+  // br re-exports .beads/issues.jsonl on every invocation, including the plan phase's reads. That
   // is pipeline side effect, not leaf work: restore it so it never blocks a commit or a rebase
   // (measured 2026-12-01: a leaf died at gates on "forbidden changed file: .beads/issues.jsonl").
   const tracked = trackedRaw.filter((file) => !file.replaceAll('\\', '/').startsWith('.beads/'));
@@ -219,7 +219,7 @@ try {
   const baseBranch = run(['branch', '--show-current'], repo);
   if (!baseBranch) throw new Error('base repo is in detached HEAD state');
   run(['checkout', baseBranch], repo);
-  // bd close/export can leave .beads staged or unstaged even under the lock.
+  // br close/export can leave .beads staged or unstaged even under the lock.
   // Commit it before merging so git merge never refuses to overwrite it.
   const otherBeadsDirt = runAllow(
     ['status', '--porcelain', '--', '.beads/', ':(exclude).beads/issues.jsonl'], repo,
@@ -228,7 +228,7 @@ try {
   const exportDirt = runAllow(['status', '--porcelain', '--', '.beads/issues.jsonl'], repo).stdout.trim();
   if (exportDirt) {
     run(['add', '--', '.beads/issues.jsonl'], repo);
-    commitInternal(['-m', 'chore(bd): export issues before merge'], repo, 'bd export commit');
+    commitInternal(['-m', 'chore(br): export issues before merge'], repo, 'br sync --flush-only commit');
   }
   // Operator WIP is not leaf work: stash it away for the merge window and restore it right after.
   // Measured 2026-12-02 (run mx69lx4x): a few uncommitted operator edits failed the whole campaign

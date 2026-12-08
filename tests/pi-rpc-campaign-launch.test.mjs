@@ -147,7 +147,7 @@ function fixtureReply({ model: id, messages, tools }) {
     // that follow-up without issuing another tool call.
     assert.ok(last.role === "tool" || /Taskflow .*status=/.test(content.replaceAll("\n", " ")), content);
     reply = "Acknowledged.";
-  } else if (id === "work" && (last.role === "tool" || content.startsWith("Task: Implement exactly one bd leaf"))) {
+  } else if (id === "work" && (last.role === "tool" || content.startsWith("Task: Implement exactly one br leaf"))) {
     if (last.role !== "tool") return call("write", { path: fixture.repo.file, content: fixture.repo.after });
     reply = { summary: "Updated fixture feature", filesChanged: [fixture.repo.file], decisions: [] };
   } else if (id === "work" && content.startsWith("Task: You are a trusted planner")) {
@@ -377,8 +377,8 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
   const finalState = terminal.message.details.state;
   assert.equal(finalState.status, "completed", terminal.message.content[0].text);
   assert.equal(finalState.phases["campaign-report"].status, "done");
-  assert.deepEqual(report.tasks.map(({ taskId, status, merged, bdClosed }) => ({ taskId, status, merged, bdClosed })), [
-    { taskId: fixture.leaf.id, status: "merged", merged: true, bdClosed: true },
+  assert.deepEqual(report.tasks.map(({ taskId, status, merged, brClosed }) => ({ taskId, status, merged, brClosed })), [
+    { taskId: fixture.leaf.id, status: "merged", merged: true, brClosed: true },
   ]);
   assert.equal(await fs.readFile(path.join(cwd, fixture.repo.file), "utf8"), fixture.repo.after);
   assert.equal(await fs.readFile(closedFile, "utf8"), git("rev-parse", "HEAD"));

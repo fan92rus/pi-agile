@@ -2,7 +2,7 @@
 //
 // The catch-22 this pins: a long-lived Pi process loaded its pi-agile modules at startup, so a
 // release.ps1 -Sync afterwards only refreshed disk - the frozen def was still built from the old
-// module graph (pi-agile-y0x/mx9bdiyn: campaign-integration missing the TF_MVP_RUN_ID pair dev
+// module graph (pi-agile-y0x/mx9briyn: campaign-integration missing the TF_MVP_RUN_ID pair dev
 // commit ac27e6a already carried). The opposite mode - a fresh headless launcher - runs new code
 // but stamps its own soon-dead session into PI_SUBAGENT_ORCHESTRATOR_TARGET, so planner supervisor
 // questions target a dead session. Both defects fail HERE, before host.launch.
@@ -17,7 +17,7 @@ import { DEV_ROOT_ENV, assertLaunchCodeFresh, runLaunch } from "../extensions/pi
 import { ORCHESTRATOR_TARGET_ENV } from "../extensions/pi-agile/taskflow-launch.ts";
 import { packageRoot } from "../extensions/pi-agile/taskflow-install.ts";
 
-// A detached launch resolves the Pi CLI entry before spawning (bd pi-agile-tn2). Inside `node --test`
+// A detached launch resolves the Pi CLI entry before spawning (br pi-agile-tn2). Inside `node --test`
 // argv[1] is this test file, so pin the entry: the contract under test is the launch gate, not the lookup.
 process.env.PI_TASKFLOW_PI_ENTRY ||= "/test/pi-coding-agent/dist/cli.js";
 
@@ -148,7 +148,7 @@ test("the default HEAD probe reads real git repositories and refuses on drift", 
   const install = path.join(root, "install");
   assert.equal(spawnSync("git", ["clone", "-q", dev, install], { encoding: "utf8", timeout: 30_000 }).status, 0);
   assertLaunchCodeFresh({ devRoot: dev, loadedRoot: install });
-  // A new dev commit makes the loaded copy stale: the exact mx9bdiyn condition.
+  // A new dev commit makes the loaded copy stale: the exact mx9briyn condition.
   gitIn(dev, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "next");
   assert.throws(
     () => assertLaunchCodeFresh({ devRoot: dev, loadedRoot: install }),
@@ -241,7 +241,7 @@ test("a target set on an empty environment is removed again after the launch", a
       })));
 });
 
-test("a malformed target fails the launch before any bd read or host spawn", async () => {
+test("a malformed target fails the launch before any br read or host spawn", async () => {
   await withoutDevRoot(() =>
     withEnv(ORCHESTRATOR_TARGET_ENV, undefined, () =>
       withEnv(INTERCOM_ENV, "launcher-own-session", async () => {

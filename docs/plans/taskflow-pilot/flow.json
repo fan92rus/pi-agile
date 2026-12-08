@@ -1,6 +1,6 @@
 {
   "name": "agile-leaf-pilot",
-  "description": "One bd-free agile leaf through a declarative DAG: script gates, parallel reviews, deterministic score gates, script merge, early report",
+  "description": "One br-free agile leaf through a declarative DAG: script gates, parallel reviews, deterministic score gates, script merge, early report",
   "budget": { "maxUSD": 0.5, "maxTokens": 1200000 },
   "concurrency": 2,
   "strictInterpolation": true,
@@ -79,7 +79,7 @@
       },
       "when": "{steps.seed-check.output} != \"SEED OK\"",
       "dependsOn": ["seed-check"],
-      "task": "You are the task worker for one pi-agile leaf. Read ONLY docs/plans/taskflow-pilot/PLAN.md Appendix A, workflows/agile-loop.js and tests/agile-loop.test.mjs in the current cwd. Do not call bd, do not commit, do not edit files outside those two files. Implement or refine this contract: a BD_WRITE_BAN constant naming `bd close`, `bd reopen`, `bd create` and `bd update`; five total references including ledgerRepair; a real post-loop `bd reopen` with an incident list in the return (bdIncidents, bdReopenIncidents or bdCloseIncidents); behavior tests, not just source-string assertions. Record any decisions needed to continue in the summary field of your JSON report. If the current tree already satisfies the contract, do not reimplement it; only fix the listed blockers. Finish in at most 8 turns. Tests are run by deterministic script phases. Report EXACTLY JSON {\"files\":[...],\"tests\":\"<n/a>\",\"summary\":\"<short>\"} and nothing else.\nReview blockers: seed-check said {steps.seed-check.output}."
+      "task": "You are the task worker for one pi-agile leaf. Read ONLY docs/plans/taskflow-pilot/PLAN.md Appendix A, workflows/agile-loop.js and tests/agile-loop.test.mjs in the current cwd. Do not call br, do not commit, do not edit files outside those two files. Implement or refine this contract: a BR_WRITE_BAN constant naming `br close`, `br reopen`, `br create` and `br update`; five total references including ledgerRepair; a real post-loop `br reopen` with an incident list in the return (brIncidents, brReopenIncidents or brCloseIncidents); behavior tests, not just source-string assertions. Record any decisions needed to continue in the summary field of your JSON report. If the current tree already satisfies the contract, do not reimplement it; only fix the listed blockers. Finish in at most 8 turns. Tests are run by deterministic script phases. Report EXACTLY JSON {\"files\":[...],\"tests\":\"<n/a>\",\"summary\":\"<short>\"} and nothing else.\nReview blockers: seed-check said {steps.seed-check.output}."
     },
     {
       "id": "work-echo",
@@ -92,7 +92,7 @@
     {
       "id": "contract-check",
       "type": "script",
-      "run": ["node", "-e", "const fs=require('fs');const e=fs.readFileSync('workflows/agile-loop.js','utf8');const t=fs.readFileSync('tests/agile-loop.test.mjs','utf8');const n=(e.match(/BD_WRITE_BAN/g)||[]).length;const r=/bd reopen \" \\+ /.test(e);const inc=/bdReopenIncidents|bdCloseIncidents|bdIncidents/.test(e);const c=/bd create/.test(e);const u=/bd update/.test(e);const b=/BD_WRITE_BAN|BD WRITES BAN/.test(t)&&/bdReopenIncidents|bdCloseIncidents|bdIncidents|post-loop-bd-reopen/.test(t);console.log(n>=5&&r&&inc&&c&&u&&b?'CONTRACT PASS':'CONTRACT FAIL n='+n+' reopenCmd='+r+' incidents='+inc+' create='+c+' update='+u+' tests='+b);"],
+      "run": ["node", "-e", "const fs=require('fs');const e=fs.readFileSync('workflows/agile-loop.js','utf8');const t=fs.readFileSync('tests/agile-loop.test.mjs','utf8');const n=(e.match(/BR_WRITE_BAN/g)||[]).length;const r=/br reopen \" \\+ /.test(e);const inc=/brReopenIncidents|brCloseIncidents|brIncidents/.test(e);const c=/br create/.test(e);const u=/br update/.test(e);const b=/BR_WRITE_BAN|BR WRITES BAN/.test(t)&&/brReopenIncidents|brCloseIncidents|brIncidents|post-loop-br-reopen/.test(t);console.log(n>=5&&r&&inc&&c&&u&&b?'CONTRACT PASS':'CONTRACT FAIL n='+n+' reopenCmd='+r+' incidents='+inc+' create='+c+' update='+u+' tests='+b);"],
       "cwd": "D:/tmp/tf-pilot-repo",
       "timeout": 30000,
       "dependsOn": ["seed"]
@@ -193,7 +193,7 @@
       "retry": { "max": 1 },
       "cache": { "scope": "cross-run", "ttl": "30m", "fingerprint": ["file:D:/tmp/tf-pilot-repo/.taskflow-review-fingerprint.txt"] },
       "dependsOn": ["base", "diff-stat", "diff-full", "verify", "review-fingerprint"],
-      "task": "Fresh adversarial review from a clean context; you did not write this code. Work in the current cwd and read ONLY: docs/plans/taskflow-pilot/PLAN.md (Appendix A), workflows/agile-loop.js, tests/agile-loop.test.mjs with your read/grep tools. Do NOT call ctx_read and ignore any shared worker notes; review only the listed files and do not scan unrelated files. Criteria stay first; volatile diff evidence goes last. Base SHA: {steps.base.output}. Try to refute every acceptance item with file:line evidence. You have NO shell tool; do not call bd. VERDICT pass only if both acceptance items are implemented; the green suite is verified by a separate deterministic script phase. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"evidence\":[\"file:line\"],\"tests\":\"verified-by-script-phase\"}. Do not edit files."
+      "task": "Fresh adversarial review from a clean context; you did not write this code. Work in the current cwd and read ONLY: docs/plans/taskflow-pilot/PLAN.md (Appendix A), workflows/agile-loop.js, tests/agile-loop.test.mjs with your read/grep tools. Do NOT call ctx_read and ignore any shared worker notes; review only the listed files and do not scan unrelated files. Criteria stay first; volatile diff evidence goes last. Base SHA: {steps.base.output}. Try to refute every acceptance item with file:line evidence. You have NO shell tool; do not call br. VERDICT pass only if both acceptance items are implemented; the green suite is verified by a separate deterministic script phase. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"evidence\":[\"file:line\"],\"tests\":\"verified-by-script-phase\"}. Do not edit files."
     },
     {
       "id": "review-guardrails",
@@ -218,7 +218,7 @@
       "retry": { "max": 1 },
       "cache": { "scope": "cross-run", "ttl": "30m", "fingerprint": ["file:D:/tmp/tf-pilot-repo/.taskflow-review-fingerprint.txt"] },
       "dependsOn": ["base", "diff-stat", "diff-full", "verify", "review-fingerprint"],
-      "task": "Fresh guardrail review in parallel with the correctness reviewer; you did not write this code. Work in the current cwd and read ONLY workflows/agile-loop.js and tests/agile-loop.test.mjs with your read/grep tools. Do NOT call ctx_read and ignore any shared worker notes; review only the listed files and do not scan unrelated files. Criteria stay first; volatile diff evidence goes last. Check ONLY: (1) work/rework/repair/report-repair briefs contain an explicit ban on bd close/create/update; (2) a post-loop reconciliation reopens a falsely closed failed leaf and records an incident; (3) tests cover both; (4) no bd executable call was added. Base SHA: {steps.base.output}. You have NO shell tool; do not call bd. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"evidence\":[\"file:line\"],\"tests\":\"verified-by-script-phase\"}. Do not edit files."
+      "task": "Fresh guardrail review in parallel with the correctness reviewer; you did not write this code. Work in the current cwd and read ONLY workflows/agile-loop.js and tests/agile-loop.test.mjs with your read/grep tools. Do NOT call ctx_read and ignore any shared worker notes; review only the listed files and do not scan unrelated files. Criteria stay first; volatile diff evidence goes last. Check ONLY: (1) work/rework/repair/report-repair briefs contain an explicit ban on br close/create/update; (2) a post-loop reconciliation reopens a falsely closed failed leaf and records an incident; (3) tests cover both; (4) no br executable call was added. Base SHA: {steps.base.output}. You have NO shell tool; do not call br. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"evidence\":[\"file:line\"],\"tests\":\"verified-by-script-phase\"}. Do not edit files."
     },
     {
       "id": "recheck",
@@ -243,7 +243,7 @@
       "id": "report",
       "type": "script",
       "run": ["node", "-e", "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const fs=require('fs'),dir='D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/reports',sha=(s.match(/base: ([0-9a-f]+)/)||[])[1]||Date.now();fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(dir+'/report-'+sha+'.md',s)})"],
-      "input": "# Pilot results (draft; driver appends gate outcome and metrics)\n\nbase: {steps.base.output}\n\nbaseline tests:\n{steps.baseline-test.output}\n\npost-work tests:\n{steps.verify.output}\n\ndiff stat:\n{steps.diff-stat.output}\n\ncorrectness review:\n{steps.review-correctness.output}\n\nguardrails review:\n{steps.review-guardrails.output}\n\nGate outcomes, final git state, token/time figures: appended by driver after the run. No bd command was executed by the pilot.\n",
+      "input": "# Pilot results (draft; driver appends gate outcome and metrics)\n\nbase: {steps.base.output}\n\nbaseline tests:\n{steps.baseline-test.output}\n\npost-work tests:\n{steps.verify.output}\n\ndiff stat:\n{steps.diff-stat.output}\n\ncorrectness review:\n{steps.review-correctness.output}\n\nguardrails review:\n{steps.review-guardrails.output}\n\nGate outcomes, final git state, token/time figures: appended by driver after the run. No br command was executed by the pilot.\n",
       "cwd": "D:/tmp/tf-pilot-repo",
       "timeout": 60000,
       "idempotent": false,
@@ -288,7 +288,7 @@
     {
       "id": "commit",
       "type": "script",
-      "run": "git add workflows/agile-loop.js tests/agile-loop.test.mjs && git commit -m \"pilot: protect failed leaves from child bd-close\"",
+      "run": "git add workflows/agile-loop.js tests/agile-loop.test.mjs && git commit -m \"pilot: protect failed leaves from child br-close\"",
       "cwd": "D:/tmp/tf-pilot-repo",
       "timeout": 60000,
       "idempotent": false,

@@ -4,18 +4,18 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { codeFields } from './inline-leaf.mjs';
-import { BdBoundaryError, normalizeAfterBdWrite, runBd } from './lib/bd-boundary.mjs';
+import { BrBoundaryError, normalizeAfterBrWrite, runBr } from './lib/br-boundary.mjs';
 import { parseOwnerBlocked } from './lib/owner-blocked.mjs';
 import { parseResumeCheckpoint } from './lib/resume-plan.mjs';
 
 export function checkFilesHint(filesValue, hintValue) {
   if (hintValue === undefined) return { added: [], removed: [], skipped: true, message: 'PREFLIGHT: drift check skipped (TF_MVP_FILES_HINT not set)' };
   const normalize = (entry) => String(entry).trim().replaceAll('\\', '/');
-  const bdFiles = (Array.isArray(filesValue) ? filesValue : String(filesValue || '').split(/[;,\n]/)).map(normalize).filter(Boolean);
+  const brFiles = (Array.isArray(filesValue) ? filesValue : String(filesValue || '').split(/[;,\n]/)).map(normalize).filter(Boolean);
   const hints = String(hintValue).split(',').map(normalize).filter(Boolean);
   const inHint = (file) => hints.some((hint) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`));
-  const added = bdFiles.filter((file) => !inHint(file));
-  const removed = hints.filter((hint) => !bdFiles.some((file) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`)));
+  const added = brFiles.filter((file) => !inHint(file));
+  const removed = hints.filter((hint) => !brFiles.some((file) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`)));
   return { added, removed, skipped: false };
 }
 
@@ -442,14 +442,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 function main() {
 if (![repo, worktree, branch, taskId, acceptance, criteria].every(Boolean)) fail('Missing required TF_MVP_* environment variable');
 const run = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
-// The orchestrator's bd create/update auto-stage .beads/** and the dolt-server rewrites it late
+// The orchestrator's br create/update auto-stage .beads/** and the dolt-server rewrites it late
 // (pi-agile-2wq, pi-agile-czm): normalize that through the one boundary BEFORE the clean check.
 // The check itself stays a full `git status --porcelain` — a blanket allowlist that excludes
 // .beads would hide real changes outside it, so exclusion is never an option.
 try {
-  normalizeAfterBdWrite(repo);
+  normalizeAfterBrWrite(repo);
 } catch (error) {
-  fail(`bd boundary: ${error.message}`);
+  fail(`br boundary: ${error.message}`);
 }
 const clean = run(repo, ['status', '--porcelain']);
 if (clean.error) fail(`git status timed out or failed: ${clean.error.message}`);
@@ -457,26 +457,26 @@ if (clean.status !== 0) fail(`git status failed with exit ${clean.status}: ${(cl
 if (clean.stdout.trim()) fail('Base repo must be clean');
 for (const [label, file] of [['taskId', taskId], ['acceptanceFile', acceptance], ['criteriaFile', criteria]]) {
   if (label === 'taskId') {
-    // Every bd invocation goes through the boundary (pi-agile-y0x.2): validation, the success
+    // Every br invocation goes through the boundary (pi-agile-y0x.2): validation, the success
     // line and write normalization live there; a read only needs the parsed stdout.
     let stdout;
     try {
-      stdout = runBd(['show', file, '--json'], { repo, normalize: false }).stdout;
+      stdout = runBr(['show', file, '--json'], { repo, normalize: false }).stdout;
     } catch (error) {
-      if (error instanceof BdBoundaryError && error.code === 'BD_EXIT') fail(`Task does not exist: ${file}`);
-      fail(`bd show failed: ${error.message}`);
+      if (error instanceof BrBoundaryError && error.code === 'BR_EXIT') fail(`Task does not exist: ${file}`);
+      fail(`br show failed: ${error.message}`);
     }
     let task;
-    try { task = JSON.parse(stdout); } catch { fail('Could not parse bd task JSON'); }
-    // bd show --json returns the issue with a description and NO Files field (the old
+    try { task = JSON.parse(stdout); } catch { fail('Could not parse br task JSON'); }
+    // br show --json returns the issue with a description and NO Files field (the old
     // task.Files lookup was dead code): parse the Files:/Файлы: field through the SAME parser
     // the campaign launch uses (pi-agile-7c6.1), so drift compares like with like.
     const shown = Array.isArray(task) ? task[0] : task;
     const filesValue = codeFields(String(shown?.description ?? '')).filesHint;
     const drift = checkFilesHint(filesValue, process.env.TF_MVP_FILES_HINT);
     if (drift.skipped) console.log(drift.message);
-    if (drift.added.length) fail(`filesHint drift: bd added ${drift.added.join(', ')}; regenerate the campaign`);
-    if (drift.removed.length) console.warn(`filesHint drift: bd removed ${drift.removed.join(', ')}; continuing with narrower scope`);
+    if (drift.added.length) fail(`filesHint drift: br added ${drift.added.join(', ')}; regenerate the campaign`);
+    if (drift.removed.length) console.warn(`filesHint drift: br removed ${drift.removed.join(', ')}; continuing with narrower scope`);
   } else if (!fs.existsSync(file)) fail(`${label} does not exist: ${file}`);
 }
 const sha = run(repo, ['rev-parse', 'HEAD']);

@@ -13,7 +13,7 @@
 //   4 copies      dev repo == live Pi install == skill copy == managed .pi/taskflows/tf
 //   5 package     everything the plugin imports is inside `npm pack` (ships after install)
 //   6 live        a real RPC campaign launched from the LIVE install, not from a staging copy
-//   7 integrity   package.json version == CHANGELOG, no duplicated sections, bd export committed
+//   7 integrity   package.json version == CHANGELOG, no duplicated sections, br sync --flush-only committed
 //
 // --sync changes files outside the repo (the Pi install and the skill copy). It is opt-in.
 // Exit code: 0 all green, 1 at least one layer failed, 2 the gate itself could not run.
@@ -246,7 +246,7 @@ if (RELEASE && pkg.value.version !== RELEASE) {
   integrity.problems.push(`--release ${RELEASE}: package.json still says ${pkg.value.version}; bump it and add a "## ${RELEASE}" changelog section first`);
 }
 const beadsDirty = state.ok ? state.dirty.filter((d) => d.includes(".beads/")) : [];
-if (beadsDirty.length) integrity.problems.push(`bd export not committed: ${beadsDirty.join(", ")}`);
+if (beadsDirty.length) integrity.problems.push(`br sync --flush-only not committed: ${beadsDirty.join(", ")}`);
 if (!(pkg.value.pi?.extensions?.length === 1) || !(pkg.value.pi?.skills?.length === 1)) integrity.problems.push("package.json: pi.extensions and pi.skills must list exactly one entry each");
 // The vendored Taskflow tarballs are a committed build artifact: if the fork moved on and nobody
 // re-ran `npm run vendor`, the release would ship old Taskflow code (pi-agile-1e6). A repo that
@@ -262,6 +262,6 @@ if (!fs.existsSync(path.join(repo, "vendor"))) {
   } else vendorInfo = "vendor/ matches a fresh build of the fork";
 }
 integrity.ok = integrity.problems.length === 0;
-R.layer(`7 integrity: version ${version}, changelog, bd export`, integrity, cl.ok ? [`newest changelog section ${cl.versions[0]}, ${cl.versions.length} sections`].concat(vendorInfo ? [vendorInfo] : []) : (vendorInfo ? [vendorInfo] : []));
+R.layer(`7 integrity: version ${version}, changelog, br sync --flush-only`, integrity, cl.ok ? [`newest changelog section ${cl.versions[0]}, ${cl.versions.length} sections`].concat(vendorInfo ? [vendorInfo] : []) : (vendorInfo ? [vendorInfo] : []));
 
 process.exit(R.summary().length ? 1 : 0);

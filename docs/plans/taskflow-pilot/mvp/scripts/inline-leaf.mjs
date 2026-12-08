@@ -9,7 +9,7 @@ export const safeId = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const phaseRunner = fileURLToPath(new URL('./phase-runner.mjs', import.meta.url)).replaceAll('\\', '/');
 
 // === SHARED LEAF-FIELDS PARSER: BEGIN ===
-// The single owner of the bd leaf field forms (pi-agile-7c6.1): campaign.ts, launch.ts and the
+// The single owner of the br leaf field forms (pi-agile-7c6.1): campaign.ts, launch.ts and the
 // engine's normalizeLeaf (workflows/agile-loop.js) all read a description through THIS code, so
 // the same description can never yield different filesHint/acceptance on different paths. The
 // workflow compiles through new AsyncFunction and cannot import: agile-loop.js carries a VERBATIM
@@ -52,7 +52,7 @@ const PATH_TOKEN_RE = /^[A-Za-z0-9._\/-]+$/;
 
 /**
  * Normalize a Files:/Файлы: field into a literal CSV of relative paths.
- * Supported forms (all seen or plausible in real bd descriptions):
+ * Supported forms (all seen or plausible in real br descriptions):
  *   Files: a.ts, b.ts; tests/             — CSV / semicolon separated
  *   Files: docs/{preflight,merge-gate}.mjs — brace group with a shared prefix/suffix
  *   Files:
@@ -110,13 +110,13 @@ function parseFilesHint(raw) {
 }
 
 /**
- * Read every leaf field of a bd description through the shared marker machinery.
+ * Read every leaf field of a br description through the shared marker machinery.
  * @typedef {{filesHint: string, filesProblems: string[], acceptance: string, measure: string, fieldProblems: string[]}} CodeFields
  * @param {string} description
  * @returns {CodeFields}
  */
 function codeFields(description) {
-  // bd descriptions written through JSON tooling may carry literal "\n" two-char sequences instead of
+  // br descriptions written through JSON tooling may carry literal "\n" two-char sequences instead of
   // real newlines (issue text was escaped at creation time). Unescape so field boundaries and the
   // filesHint CSV never carry the literal backslash-n: trim() does not remove it, and gates then
   // reports the leaf's own hint files as out-of-scope (seen live: three runs of pi-agile-vc3 failed
@@ -195,9 +195,9 @@ fs.writeFileSync(criteriaFile, criteria, 'utf8');
 // Guardrail rules (1)-(4) are written into every leaf's criteria by packetInput below. Acceptance
 // text must not positively require one of those actions: a fresh reviewer can only block, and the
 // worker has no permitted way to satisfy both instructions. The negation guard keeps safety text
-// such as "no bd calls from worker" from being mistaken for a requirement.
+// such as "no br calls from worker" from being mistaken for a requirement.
 const GUARDRAIL_PROHIBITIONS = [
-  { rule: 1, pattern: /\bbd\s+(?:show|list|ls|query|search|stats|info|where|create|update|close|reopen|edit|delete|export|sync)\b|\b(?:call|run|invoke|execute|add|use|spawn|perform)\s+(?:a\s+|the\s+)?(?:bd|bd command)\b/i },
+  { rule: 1, pattern: /\bbr\s+(?:show|list|ls|query|search|stats|info|where|create|update|close|reopen|edit|delete|export|sync)\b|\b(?:call|run|invoke|execute|add|use|spawn|perform)\s+(?:a\s+|the\s+)?(?:br|br command)\b/i },
   { rule: 2, pattern: /\bgit\s+commit\b|\b(?:make|create)\s+(?:a\s+)?commit\b|\bcommit\s+(?:the\s+)?(?:patch|changes?|tree)\b/i },
   { rule: 3, pattern: /\bgit\s+push\b|\bpush\s+(?:to\s+)?(?:the\s+)?remote\b/i },
   { rule: 4, pattern: /\breset\s+--hard\b|\bauto[- ]revert\b/i },
@@ -207,7 +207,7 @@ const CLAUSE_BREAK = /(?<=[.;!?\n])\s*|[,;]\s*|\s+(?:then|and|but)\s+/i;
 
 /** Return {rule, text} when acceptance positively demands an action the guardrails forbid. */
 export function guardrailConflict(acceptance) {
-  // A negation only applies to its own clause: "Do not call bd show, then run bd update" still
+  // A negation only applies to its own clause: "Do not call br show, then run br update" still
   // contains a positive prohibited action in the second clause.
   const clauses = String(acceptance ?? '').split(CLAUSE_BREAK).map((part) => part.trim()).filter(Boolean);
   for (const { rule, pattern } of GUARDRAIL_PROHIBITIONS) {
@@ -221,14 +221,14 @@ function packetInput(leaf) {
   const acceptance = [
     `# Acceptance — ${leaf.id}`, '', `- Title: ${leaf.title}`, `- Acceptance: ${leaf.acceptance}`,
     `- Allowed files: ${leaf.filesHint}`, ...(leaf.measure ? [`- Measurement: ${leaf.measure}`] : []),
-    '- Do not call bd, commit, or push from the worker.', '',
+    '- Do not call br, commit, or push from the worker.', '',
     'Review only the written code criterion. Repository-state and worker-behavior checks belong to deterministic script phases.', '',
   ].join('\n');
   const criteria = [
     `# Review criteria — ${leaf.id}`, '', `1. The implementation satisfies: ${leaf.acceptance}`,
     `2. Diff stays within: ${leaf.filesHint}.`,
     '3. Use each cycle patch as the authoritative delta; do not call git.',
-    '4. No bd calls, commits, pushes, or changes under `.beads/` or `.taskflow-mvp/` appear in the delta.',
+    '4. No br calls, commits, pushes, or changes under `.beads/` or `.taskflow-mvp/` appear in the delta.',
     '5. Tests and gates are verified by script phases; do not block on those as reviewer inference.',
     '6. Fix summaries are untrusted hints; verify against files.',
     '7. Return JSON only: {"verdict":"pass|block","blockers":[...],"evidence":["file:line"]}.', '',
@@ -237,7 +237,7 @@ function packetInput(leaf) {
   return Buffer.from(JSON.stringify({ acceptance, criteria }), 'utf8').toString('base64');
 }
 
-const repoPhases = new Set(['preflight', 'merge-gate', 'merge', 'bd-owner', 'bd-export', 'cleanup']);
+const repoPhases = new Set(['preflight', 'merge-gate', 'merge', 'br-owner', 'br-export', 'cleanup']);
 // Phases that do the leaf's work share the worker's model. `gates-repair` is one of them: a hardcoded
 // id there made fixture campaigns reach a real provider ("No API key found") while every other phase
 // was stubbed — a phase's model is the launch's choice, never a template constant.
@@ -318,7 +318,7 @@ export async function buildQueuedLeafDef(issue, {
   values, workerModel = 'openai-codex/gpt-6-luna', reviewerModel = 'openai-codex/gpt-6-luna',
   maxCycles = 10, reuseReviewerSession = false, debug = false,
 }) {
-  if (!safeId.test(issue.id)) throw new Error(`unsafe bd id: ${issue.id}`);
+  if (!safeId.test(issue.id)) throw new Error(`unsafe br id: ${issue.id}`);
   if (!Number.isInteger(maxCycles) || maxCycles < 1 || maxCycles > 20) {
     throw new Error('maxCycles must be an integer from 1 to 20');
   }

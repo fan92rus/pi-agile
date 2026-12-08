@@ -68,7 +68,7 @@ export function getTaskflowHost(pi: ExtensionAPI, cwd: string, wake?: { isIdle: 
 
 /** Attach a just-launched detached run to the live UI, retrying one transient host failure.
  *  Freshness is contractual: a campaign must never be returned as silently detached when
- *  the caller asked for attachment (bd pi-agile-93f.1). */
+ *  the caller asked for attachment (br pi-agile-93f.1). */
 export async function attachLaunchedRun(host: TaskflowHost, runId: string, ui: TaskflowUi | undefined): Promise<void> {
   if (!ui) throw new Error(`Cannot attach campaign ${runId}: no live UI is available`);
   if (typeof host.attach !== "function") {
@@ -98,7 +98,7 @@ export async function launchTaskflow(
   const target = resolveOrchestratorTarget(opts.orchestratorTarget ?? process.env[ORCHESTRATOR_TARGET_ENV]);
   // A detached run cannot infer the Pi CLI from its own argv, and on Windows it cannot spawn the npm
   // shim either; publishing the entry here keeps leaves from dying with "Unable to resolve the Pi CLI
-  // JavaScript entry" (bd pi-agile-tn2).
+  // JavaScript entry" (br pi-agile-tn2).
   if (request.ownership === "detached") {
     const entry = ensurePiEntryForDetached();
     // Only an unresolved entry is a launch problem; an entry the operator already set needs nothing.
@@ -145,7 +145,7 @@ export interface TaskflowLaunchInput {
   timeoutMs?: number;
 }
 
-/** Default cap for session-owned waits: host.wait() alone can block the tool call forever (bd pi-agile-eax.1). */
+/** Default cap for session-owned waits: host.wait() alone can block the tool call forever (br pi-agile-eax.1). */
 export const DEFAULT_WAIT_TIMEOUT_MS = 14400000;
 
 function resolveWaitTimeoutMs(requested: number | undefined): number {

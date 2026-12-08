@@ -13,7 +13,7 @@ function fixture(name, initialTasks = ['D-1'], slotCount = 1) {
   const slotArtifactDir = path.join(stateDir, 'slots');
   const decisionDir = path.join(stateDir, 'decisions');
   for (const folder of [slotArtifactDir, decisionDir]) fs.mkdirSync(folder, { recursive: true });
-  const shim = path.join(dir, 'bd.mjs');
+  const shim = path.join(dir, 'br.mjs');
   fs.writeFileSync(shim, [
     'const issues = {',
     '  "D-1": { id: "D-1", status: "open", title: "One", description: "Files: a.mjs Acceptance: works", dependencies: [{ id: "E-1", type: "parent-child" }] },',
@@ -27,7 +27,7 @@ function fixture(name, initialTasks = ['D-1'], slotCount = 1) {
     '',
   ].join('\n'));
   const config = {
-    name, repo: dir, flowProjectRoot: dir, bdBin: `node ${shim.replaceAll('\\', '/')}`,
+    name, repo: dir, flowProjectRoot: dir, brBin: `node ${shim.replaceAll('\\', '/')}`,
     initialTasks, slotArtifactDir, decisionDir,
     slots: Array.from({ length: slotCount }, (_, index) => `slot-${index}`),
     queuePath: path.join(stateDir, `queue-${name}.json`), queueParent: 'E-1',
@@ -113,7 +113,7 @@ test('dynamic report drains completed queue items and succeeds', () => {
       slot: 0, phaseId: 'leaf-slot-0', taskId: 'D-1', ready: true,
     }));
     fs.writeFileSync(path.join(fx.dir, '.pi', 'taskflows', 'results', 'D-1.json'), JSON.stringify({
-      status: 'merged', merged: true, bdClosed: true, blockers: [], needsAttention: null,
+      status: 'merged', merged: true, brClosed: true, blockers: [], needsAttention: null,
     }));
     const report = fx.run('dynamic-report.mjs');
     assert.equal(report.status, 0, report.stderr);
@@ -170,7 +170,7 @@ test('dynamic report fails for applied id lost from queue without merged result'
       slot: 0, phaseId: 'leaf-slot-0', taskId: 'D-1', ready: true,
     }));
     fs.writeFileSync(path.join(resultsDir, 'D-1.json'), JSON.stringify({
-      status: 'merged', merged: true, bdClosed: true, blockers: [], needsAttention: null,
+      status: 'merged', merged: true, brClosed: true, blockers: [], needsAttention: null,
     }));
     fs.writeFileSync(config.epicPlanApplyPath, JSON.stringify({ applied: ['D-2'] }));
     const report = fx.run('dynamic-report.mjs');
@@ -233,7 +233,7 @@ test('dynamic report fails when a valid task is mixed with a skipped queue id', 
       slot: 0, phaseId: 'leaf-slot-0', taskId: 'D-1', ready: true,
     }));
     fs.writeFileSync(path.join(fx.dir, '.pi', 'taskflows', 'results', 'D-1.json'), JSON.stringify({
-      status: 'merged', merged: true, bdClosed: true, blockers: [], needsAttention: null,
+      status: 'merged', merged: true, brClosed: true, blockers: [], needsAttention: null,
     }));
     const report = fx.run('dynamic-report.mjs');
     assert.notEqual(report.status, 0);

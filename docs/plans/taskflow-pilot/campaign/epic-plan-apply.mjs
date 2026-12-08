@@ -71,17 +71,17 @@ queue.active = Array.isArray(queue.active) ? queue.active.map(String) : [];
 queue.completed = Array.isArray(queue.completed) ? queue.completed.map(String) : [];
 queue.skipped = Array.isArray(queue.skipped) ? queue.skipped : [];
 const seen = new Set([...queue.pending, ...queue.active, ...queue.completed]);
-const [bin, ...prefix] = (String(config.bdBin || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
-const bd = (args) => spawnSync(bin, [...prefix, ...args], {
+const [bin, ...prefix] = (String(config.brBin || 'br').match(/"[^"]*"|'[^']*'|\S+/g) || ['br']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
+const br = (args) => spawnSync(bin, [...prefix, ...args], {
   cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,
 });
 const applied = [];
 const skipped = [];
 for (const id of ids) {
-  const shown = bd(['show', id, '--json']);
-  if (shown.error || shown.status !== 0) fail(`bd show ${id} failed: ${shown.stderr || shown.error?.message || 'unknown error'}`);
+  const shown = br(['show', id, '--json']);
+  if (shown.error || shown.status !== 0) fail(`br show ${id} failed: ${shown.stderr || shown.error?.message || 'unknown error'}`);
   let row;
-  try { row = JSON.parse(shown.stdout); } catch { fail(`invalid bd show JSON for ${id}`); }
+  try { row = JSON.parse(shown.stdout); } catch { fail(`invalid br show JSON for ${id}`); }
   row = Array.isArray(row) ? row[0] : row;
   const description = String(row?.description || '');
   const eligible = row?.id === id && row.status !== 'closed'
@@ -95,8 +95,8 @@ for (const id of ids) {
     continue;
   }
   if (seen.has(id)) { skipped.push(id); continue; }
-  const labeled = bd(['label', 'add', id, 'tf-queued']);
-  if (labeled.error || labeled.status !== 0) fail(`bd label add ${id} failed: ${labeled.stderr || labeled.error?.message || 'unknown error'}`);
+  const labeled = br(['label', 'add', id, 'tf-queued']);
+  if (labeled.error || labeled.status !== 0) fail(`br label add ${id} failed: ${labeled.stderr || labeled.error?.message || 'unknown error'}`);
   queue.pending.push(id);
   seen.add(id);
   applied.push(id);

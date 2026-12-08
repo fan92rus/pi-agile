@@ -66,7 +66,7 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
     // blockers must be a real array: a string or number in a corrupt artifact used to be able
     // to turn a failed leaf into ok (pi-agile-7c6.4).
     const blockersEmpty = result.blockers === undefined || (Array.isArray(result.blockers) && result.blockers.length === 0);
-    const ok = result.status === 'merged' && result.merged === true && result.bdClosed === true
+    const ok = result.status === 'merged' && result.merged === true && result.brClosed === true
       && !result.needsAttention && blockersEmpty;
     if (!ok) failed = true;
     const phaseId = usageMap[taskId] || `leaf-${taskId}`;
@@ -96,7 +96,7 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
       }),
       commit: result.commit || null,
       merged: result.merged === true,
-      bdClosed: result.bdClosed === true,
+      brClosed: result.brClosed === true,
       needsAttention: result.needsAttention || null,
       blockers: Array.isArray(result.blockers) ? result.blockers : [],
       planning: result.planning || null,

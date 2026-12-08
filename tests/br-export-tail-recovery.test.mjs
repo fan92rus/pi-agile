@@ -11,7 +11,7 @@ const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
 const run = (script, cwd, env) => spawnSync(process.execPath, [path.join(scripts, script)], { cwd, env, encoding: 'utf8' });
 
 test('post-commit dirt records JSON failure, reports failed result, and cleanup removes leaf worktree', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-export-tail-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-export-tail-'));
   const repo = path.join(dir, 'repo');
   const wt = path.join(dir, 'wt');
   try {
@@ -26,10 +26,10 @@ test('post-commit dirt records JSON failure, reports failed result, and cleanup 
     const hook = path.join(repo, '.git', 'hooks', 'post-commit');
     fs.writeFileSync(hook, '#!/bin/sh\necho dirty >> tracked.txt\n');
     fs.chmodSync(hook, 0o755);
-    const bd = path.join(dir, 'bd.mjs');
-    fs.writeFileSync(bd, `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(path.join(repo, '.beads', 'issues.jsonl'))}, 'exported\\n');\n`);
-    const env = { ...process.env, TF_MVP_REPO: repo, TF_MVP_BD_BIN: `"${process.execPath}" "${bd}"`, TF_MVP_TASK_ID: 'tail-test', TF_MVP_RUN_ID: 'run-a', TF_MVP_WORKTREE_CWD: wt, TF_MVP_BRANCH: 'leaf-tail' };
-    const exported = run('bd-export.mjs', repo, env);
+    const br = path.join(dir, 'br.mjs');
+    fs.writeFileSync(br, `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(path.join(repo, '.beads', 'issues.jsonl'))}, 'exported\\n');\n`);
+    const env = { ...process.env, TF_MVP_REPO: repo, TF_MVP_BR_BIN: `"${process.execPath}" "${br}"`, TF_MVP_TASK_ID: 'tail-test', TF_MVP_RUN_ID: 'run-a', TF_MVP_WORKTREE_CWD: wt, TF_MVP_BRANCH: 'leaf-tail' };
+    const exported = run('br-export.mjs', repo, env);
     assert.equal(exported.status, 0, exported.stderr);
     const commit = git(repo, 'rev-parse', 'HEAD').stdout.trim();
     assert.notEqual(commit, base, 'bead export commit landed');
@@ -50,12 +50,12 @@ test('post-commit dirt records JSON failure, reports failed result, and cleanup 
 });
 
 test('a later run cannot erase an earlier run tail failure', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-export-runs-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-export-runs-'));
   const repo = path.join(dir, 'repo');
   const wt = path.join(dir, 'wt');
   const writeMergeArtifacts = (commit) => {
     fs.mkdirSync(path.join(wt, '.taskflow-mvp'), { recursive: true });
-    fs.writeFileSync(path.join(wt, '.taskflow-mvp', 'bd-owner.json'), JSON.stringify({ closed: true, id: 'tail-test', commit }));
+    fs.writeFileSync(path.join(wt, '.taskflow-mvp', 'br-owner.json'), JSON.stringify({ closed: true, id: 'tail-test', commit }));
     fs.writeFileSync(path.join(wt, '.taskflow-mvp', 'merge-commit.txt'), `${commit}\n`);
   };
   try {
@@ -72,9 +72,9 @@ test('a later run cannot erase an earlier run tail failure', () => {
     fs.writeFileSync(path.join(repo, 'side.txt'), 'side\n');
     git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'side');
     assert.equal(git(repo, 'checkout', '-q', '-').status, 0);
-    const bd = path.join(dir, 'bd.mjs');
-    fs.writeFileSync(bd, `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(path.join(repo, '.beads', 'issues.jsonl'))}, 'exported\\n');\n`);
-    const envA = { ...process.env, TF_MVP_REPO: repo, TF_MVP_BD_BIN: `"${process.execPath}" "${bd}"`, TF_MVP_TASK_ID: 'tail-test', TF_MVP_RUN_ID: 'run-a', TF_MVP_WORKTREE_CWD: wt, TF_MVP_BRANCH: 'leaf-retry' };
+    const br = path.join(dir, 'br.mjs');
+    fs.writeFileSync(br, `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(path.join(repo, '.beads', 'issues.jsonl'))}, 'exported\\n');\n`);
+    const envA = { ...process.env, TF_MVP_REPO: repo, TF_MVP_BR_BIN: `"${process.execPath}" "${br}"`, TF_MVP_TASK_ID: 'tail-test', TF_MVP_RUN_ID: 'run-a', TF_MVP_WORKTREE_CWD: wt, TF_MVP_BRANCH: 'leaf-retry' };
     const envB = { ...envA, TF_MVP_RUN_ID: 'run-b' };
     const failureA = path.join(repo, '.pi', 'taskflows', 'tail-failures', 'tail-test.run-a.json');
     const failureB = path.join(repo, '.pi', 'taskflows', 'tail-failures', 'tail-test.run-b.json');
@@ -83,7 +83,7 @@ test('a later run cannot erase an earlier run tail failure', () => {
     const hook = path.join(repo, '.git', 'hooks', 'post-commit');
     fs.writeFileSync(hook, '#!/bin/sh\necho dirty >> tracked.txt\n');
     fs.chmodSync(hook, 0o755);
-    const exportA = run('bd-export.mjs', repo, envA);
+    const exportA = run('br-export.mjs', repo, envA);
     assert.equal(exportA.status, 0, exportA.stderr);
     const commitA = JSON.parse(fs.readFileSync(failureA, 'utf8')).commit;
     fs.rmSync(hook);
@@ -94,13 +94,13 @@ test('a later run cannot erase an earlier run tail failure', () => {
 
     const noId = { ...envA };
     delete noId.TF_MVP_TASK_ID;
-    const rejected = run('bd-export.mjs', repo, noId);
+    const rejected = run('br-export.mjs', repo, noId);
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /TF_MVP_TASK_ID is required/);
     assert.equal(fs.existsSync(failureA), true, 'an early rejection preserves run A failure');
 
     // Run B succeeds for the same task while A has not reported yet.
-    const exportB = run('bd-export.mjs', repo, envB);
+    const exportB = run('br-export.mjs', repo, envB);
     assert.equal(exportB.status, 0, exportB.stderr);
     assert.equal(fs.existsSync(failureB), false);
     assert.equal(fs.existsSync(failureA), true, 'run B must not erase run A failure');

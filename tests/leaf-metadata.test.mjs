@@ -1,7 +1,7 @@
-// Two pipeline artefacts live in a leaf worktree: `.beads/issues.jsonl` (bd re-exports it on every
+// Two pipeline artefacts live in a leaf worktree: `.beads/issues.jsonl` (br re-exports it on every
 // invocation, including the plan phase's plain reads) and `.taskflow-mvp/` (the leaf's own
 // bookkeeping). Measured 2026-12-01: a leaf died with "forbidden changed file:
-// .beads/issues.jsonl" purely because the planner read bd — the gate could not tell pipeline side
+// .beads/issues.jsonl" purely because the planner read br — the gate could not tell pipeline side
 // effect from leaf work. gates now ignores `.beads/` and still refuses `.taskflow-mvp/`.
 
 import test from 'node:test';
@@ -41,14 +41,14 @@ const runGates = (repo, hints) => spawnSync(process.execPath, [gates, 'quick'], 
   env: { ...process.env, TF_MVP_WORKTREE_CWD: repo, TF_MVP_FILES_HINT: hints, TF_MVP_TEST_COMMAND: 'node ok.mjs' },
 });
 
-test('gates ignores a bd export rewrite, because every bd read rewrites it', () => {
+test('gates ignores a br sync --flush-only rewrite, because every br read rewrites it', () => {
   const f = fixture();
   try {
-    // Same file, new content: exactly what `bd show` leaves behind.
+    // Same file, new content: exactly what `br show` leaves behind.
     fs.writeFileSync(path.join(f.repo, '.beads', 'issues.jsonl'), '{"id":"a"}\n{"id":"b"}\n');
     const result = runGates(f.repo, 'ok.mjs');
     const text = result.stdout + result.stderr;
-    assert.equal(result.status, 0, `a bd side effect must not fail the gate:\n${text}`);
+    assert.equal(result.status, 0, `a br side effect must not fail the gate:\n${text}`);
     assert.match(text, /GATES OK/);
   } finally {
     fs.rmSync(f.dir, { recursive: true, force: true });

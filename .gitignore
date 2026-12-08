@@ -21,7 +21,7 @@ Thumbs.db
 .agile/
 .auto/
 
-# Beads / Dolt files (added by bd init)
+# Beads / Dolt files (added by br init)
 .dolt/
 *.db
 .beads-credential-key

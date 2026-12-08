@@ -4,7 +4,7 @@ import { isAbsolute, resolve } from "node:path";
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
 import { taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
 
-// A detached launch resolves the Pi CLI entry before spawning (bd pi-agile-tn2). Inside `node --test`
+// A detached launch resolves the Pi CLI entry before spawning (br pi-agile-tn2). Inside `node --test`
 // argv[1] is this test file, so pin the entry: the launch contract under test is the campaign, not
 // the lookup itself (tests/pi-entry.test.mjs covers that with injected probes).
 process.env.PI_TASKFLOW_PI_ENTRY ||= "/test/pi-coding-agent/dist/cli.js";
@@ -54,7 +54,7 @@ test("plan keeps the dry-run snapshot and paths without touching the host", asyn
   assert.equal(plan.action, "plan");
   assert.equal(plan.cwd, opts.cwd);
   assert.ok(isAbsolute(plan.workflow));
-  assert.deepEqual(plan.args.bdTasks.map((leaf) => leaf.id), ["B", "A"]);
+  assert.deepEqual(plan.args.brTasks.map((leaf) => leaf.id), ["B", "A"]);
   assert.ok(Array.isArray(plan.warnings));
   assert.equal(Object.hasOwn(plan, "call"), false);
   assert.deepEqual(launches, []);
@@ -90,7 +90,7 @@ test("start launches a detached in-memory campaign and its runId is usable by th
     assert.equal(phase.defTrusted, true);
     assert.ok(phase.def.phases.length);
   }
-  assert.equal(a.def.args.bdBin.default, "br", "bdBin defaults to plain br without an override");
+  assert.equal(a.def.args.brBin.default, "br", "brBin defaults to plain br without an override");
   assert.deepEqual(b.dependsOn, ["leaf-A"]);
   assert.deepEqual(result.leafIds, ["A", "B"]);
   assert.equal(result.runId, state.runId);
@@ -112,13 +112,13 @@ test("start accepts the same model for work and review", async () => {
   assert.ok(launches[0].define.phases.length > 0);
 });
 
-test("start forwards bdBin to every leaf def for repos without their own beads database", async () => {
+test("start forwards brBin to every leaf def for repos without their own beads database", async () => {
   const { launches, opts } = fixture();
-  const bdBin = "C:/tools/bd.exe --db D:/x/.beads/x.db";
-  await runLaunch({ ...base, action: "start", bdBin }, opts);
+  const brBin = "C:/tools/br.exe --db D:/x/.beads/x.db";
+  await runLaunch({ ...base, action: "start", brBin }, opts);
   const [a, b] = launches[0].define.phases;
-  assert.equal(a.def.args.bdBin.default, bdBin);
-  assert.equal(b.def.args.bdBin.default, bdBin);
+  assert.equal(a.def.args.brBin.default, brBin);
+  assert.equal(b.def.args.brBin.default, brBin);
 });
 
 test("runLaunch skips dead detached campaigns but rejects live and non-detached duplicates", async () => {
@@ -164,7 +164,7 @@ test("host without listRuns/list is rejected by the duplicate-run guard", async 
 
 test("start with no leaves returns an actionable error before looking up the host", async () => {
   const { opts, roots } = fixture({ empty: true });
-  await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /epic E has no eligible open bd leaves/);
+  await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /epic E has no eligible open br leaves/);
   assert.deepEqual(roots, []);
 });
 

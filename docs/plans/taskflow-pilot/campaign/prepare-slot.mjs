@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Select the next queued bd leaf and return its inline flow def. */
+/** Select the next queued br leaf and return its inline flow def. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -37,8 +37,8 @@ let queue;
 try { queue = JSON.parse(fs.readFileSync(config.queuePath, 'utf8')); }
 catch (error) { fail(`cannot read queue ${config.queuePath}: ${error.message}`); }
 if (!queue || typeof queue !== 'object' || Array.isArray(queue)) fail(`queue ${config.queuePath} is not a JSON object`);
-const [bin, ...prefix] = (String(config.bdBin || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
-const bd = (args) => spawnSync(bin, [...prefix, ...args], {
+const [bin, ...prefix] = (String(config.brBin || 'br').match(/"[^"]*"|'[^']*'|\S+/g) || ['br']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
+const br = (args) => spawnSync(bin, [...prefix, ...args], {
   cwd: config.repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000,
 });
 
@@ -57,9 +57,9 @@ if (fs.existsSync(decisionDir)) {
       ['label', 'add', taskId, 'tf-queued'],
       ['update', taskId, '--append-notes', `Lead decision: ${String(decision.instructions || decision.decision || 'approved')}`],
     ]) {
-      const applied = bd(args);
+      const applied = br(args);
       if (applied.error || applied.status !== 0) {
-        fail(`lead decision bd ${args.join(' ')} failed: ${applied.stderr || applied.error?.message || 'unknown error'}`);
+        fail(`lead decision br ${args.join(' ')} failed: ${applied.stderr || applied.error?.message || 'unknown error'}`);
       }
     }
     if (!queue.pending.includes(taskId) && !queue.active.includes(taskId) && !queue.completed.includes(taskId)) {
@@ -84,16 +84,16 @@ const skip = (id, reason) => {
 let issue = null;
 while (queue.pending.length) {
   const candidate = String(queue.pending[0]);
-  const shown = bd(['show', candidate, '--json']);
+  const shown = br(['show', candidate, '--json']);
   if (shown.error || shown.status !== 0) {
     queue.pending.shift();
-    skip(candidate, shown.stderr || shown.error?.message || 'bd show failed');
+    skip(candidate, shown.stderr || shown.error?.message || 'br show failed');
     continue;
   }
   let parsed;
   try { parsed = JSON.parse(shown.stdout); } catch {
     queue.pending.shift();
-    skip(candidate, 'invalid bd show JSON');
+    skip(candidate, 'invalid br show JSON');
     continue;
   }
   const row = Array.isArray(parsed) ? parsed[0] : parsed;
@@ -117,7 +117,7 @@ if (!issue) {
 }
 
 const taskId = String(issue.id);
-if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(taskId)) fail(`unsafe bd id: ${taskId}`);
+if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(taskId)) fail(`unsafe br id: ${taskId}`);
 const packetDir = path.join(config.repo, '.pi', 'taskflows', 'task-packets', taskId);
 const acceptanceFile = path.join(packetDir, 'acceptance.md');
 const criteriaFile = path.join(packetDir, 'criteria.md');
@@ -134,7 +134,7 @@ try {
     values: {
       repo: slash(config.repo), worktreeCwd: slash(worktreeCwd), branch,
       acceptanceFile: slash(acceptanceFile), criteriaFile: slash(criteriaFile),
-      bdBin: config.bdBin || 'bd', mergeLock: slash(config.mergeLock || ''), testCommand: config.testCommand || 'npm test',
+      brBin: config.brBin || 'br', mergeLock: slash(config.mergeLock || ''), testCommand: config.testCommand || 'npm test',
       flowProjectRoot: slash(config.flowProjectRoot || config.repo),
       sessionId, reviewerCorrectnessSessionId, reviewerGuardrailsSessionId,
       plannerModel: config.plannerModel || 'openai-codex/gpt-6-luna',

@@ -35,9 +35,9 @@ function history(cwd, cycle, blockers) {
 test('two reworded findings about the same conflict stop the loop and name the first cycle', (t) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'cycle-semantic-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  history(cwd, 1, ['guardrail rule forbids the bd show probe in acceptance']);
-  history(cwd, 2, ['acceptance still requires bd show and the guardrail forbids it']);
-  const result = run(cwd, 3, ['requirements conflict: bd show acceptance contradicts the guardrail rule']);
+  history(cwd, 1, ['guardrail rule forbids the br show probe in acceptance']);
+  history(cwd, 2, ['acceptance still requires br show and the guardrail forbids it']);
+  const result = run(cwd, 3, ['requirements conflict: br show acceptance contradicts the guardrail rule']);
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.equal(output.done, true);

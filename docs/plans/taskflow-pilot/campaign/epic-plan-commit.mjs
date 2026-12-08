@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Commit the bd export written by the epic planner before leaf preflight runs. */
+/** Commit the br sync --flush-only written by the epic planner before leaf preflight runs. */
 
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -17,7 +17,7 @@ if (!config.queuePath) fail('config.queuePath is required for serialization');
 fs.mkdirSync(path.dirname(config.queuePath), { recursive: true });
 const releaseQueueLock = acquireQueueLock(config.queuePath);
 process.once('exit', releaseQueueLock);
-const bdParts = (String(config.bdBin || 'bd').match(/"[^"]*"|'[^']*'|\S+/g) || ['bd']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
+const brParts = (String(config.brBin || 'br').match(/"[^"]*"|'[^']*'|\S+/g) || ['br']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 
 function run(command, args, extra = {}) {
   return spawnSync(command, args, { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000, ...extra });
@@ -27,7 +27,7 @@ const status = run('git', ['status', '--porcelain']);
 if (status.error || status.status !== 0) fail(`git status failed: ${status.stderr || status.error?.message || 'unknown error'}`);
 const unrelated = status.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
   .filter((line) => line.slice(3) !== '.beads/issues.jsonl' && !line.slice(3).startsWith('.beads/'));
-// Operator work-in-progress is intentionally preserved; only the bd export is staged below.
+// Operator work-in-progress is intentionally preserved; only the br sync --flush-only is staged below.
 
 const issuesPath = path.join(repo, '.beads', 'issues.jsonl');
 const originalIssuesExists = fs.existsSync(issuesPath);
@@ -47,8 +47,8 @@ function failAndRestore(message) {
   restorePhaseState();
   fail(message);
 }
-const exported = run(bdParts[0], [...bdParts.slice(1), 'export', '-o', '.beads/issues.jsonl']);
-if (exported.error || exported.status !== 0) failAndRestore(`bd export failed: ${exported.stderr || exported.error?.message || 'unknown error'}`);
+const exported = run(brParts[0], [...brParts.slice(1), 'sync', '--flush-only']);
+if (exported.error || exported.status !== 0) failAndRestore(`br sync --flush-only failed: ${exported.stderr || exported.error?.message || 'unknown error'}`);
 const added = run('git', ['add', '--', '.beads/issues.jsonl']);
 if (added.error || added.status !== 0) failAndRestore(`git add failed: ${added.stderr || added.error?.message || 'unknown error'}`);
 const changed = run('git', ['diff', '--cached', '--quiet', '--', '.beads/issues.jsonl']);
@@ -57,7 +57,7 @@ let committed = false;
 if (changed.status === 1) {
   const beforeCommit = run('git', ['rev-parse', 'HEAD']);
   if (beforeCommit.error || beforeCommit.status !== 0) failAndRestore(`git HEAD lookup failed: ${beforeCommit.stderr || beforeCommit.error?.message || 'unknown error'}`);
-  const commitArgs = ['commit', '-m', 'chore(bd): commit epic planner output', '--', '.beads/issues.jsonl'];
+  const commitArgs = ['commit', '-m', 'chore(br): commit epic planner output', '--', '.beads/issues.jsonl'];
   const trace2Path = path.join(os.tmpdir(), `epic-plan-commit-trace-${process.pid}-${Date.now()}.jsonl`);
   let committedResult = run('git', commitArgs, { env: { ...process.env, GIT_TRACE: '1', GIT_TRACE2_EVENT: trace2Path } });
   if (committedResult.error || committedResult.status !== 0) {

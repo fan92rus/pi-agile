@@ -8,12 +8,12 @@ import { spawnSync } from 'node:child_process';
 const root = path.resolve('docs/plans/taskflow-pilot/mvp/scripts');
 
 function shim(dir, calls, ready = [{ id: 'leaf-1', status: 'open', title: 'Leaf', description: 'Files: a.mjs Acceptance: works' }]) {
-  const file = path.join(dir, 'bd.mjs');
+  const file = path.join(dir, 'br.mjs');
   fs.writeFileSync(file, [
     'import fs from "node:fs";',
     `const calls = ${JSON.stringify(calls)};`,
     'const args = process.argv.slice(2);',
-    'fs.appendFileSync(process.env.BD_CALLS_FILE || "calls.log", JSON.stringify(args) + "\\n");',
+    'fs.appendFileSync(process.env.BR_CALLS_FILE || "calls.log", JSON.stringify(args) + "\\n");',
     `const ready = ${JSON.stringify(ready)};`,
     'const created = {id:"child-1"};',
     'process.stdout.write(JSON.stringify(args[0] === "ready" ? ready : created));',
@@ -50,8 +50,8 @@ test('generated leaf passes planner wiring without mutating the current task', (
   }
   assert.match(plan.task, /ROUND DIGEST/);
   assert.match(plan.task, /queue/);
-  assert.match(plan.task, /bd create/);
-  assert.match(plan.task, /bd dep add/);
+  assert.match(plan.task, /br create/);
+  assert.match(plan.task, /br dep add/);
   assert.ok(!flow.phases.some((phase) => phase.id === 'plan-apply'));
   const diff = flow.phases.find((phase) => phase.id === 'diff');
   assert.ok(diff.dependsOn.includes('plan'));
@@ -67,16 +67,16 @@ test('plan-backlog writes a read-only context artifact', () => {
     const worktree = path.join(dir, 'worktree');
     fs.mkdirSync(path.join(worktree, '.taskflow-mvp'), { recursive: true });
     const callsFile = path.join(dir, 'calls.log');
-    const bdBin = shim(dir, callsFile);
+    const brBin = shim(dir, callsFile);
     const result = spawnSync(process.execPath, [path.join(root, 'plan-backlog.mjs')], {
       encoding: 'utf8',
       env: {
         ...process.env,
-        TF_MVP_BD_BIN: bdBin,
+        TF_MVP_BR_BIN: brBin,
         TF_MVP_REPO: dir,
         TF_MVP_WORKTREE_CWD: worktree,
         TF_MVP_TASK_ID: 'parent-1',
-        BD_CALLS_FILE: callsFile,
+        BR_CALLS_FILE: callsFile,
       },
     });
     assert.equal(result.status, 0, result.stderr);
@@ -100,16 +100,16 @@ test('plan-backlog keeps the full description so acceptance criteria past 1200 c
     const criterion = 'Acceptance: the criterion past character 1200 stays verbatim.';
     const description = `Files: a.mjs\n${'filler '.repeat(300)}\n${criterion}`;
     assert.ok(description.indexOf(criterion) > 1200, 'test fixture: the criterion must sit past the old 1200-char cut');
-    const bdBin = shim(dir, callsFile, [{ id: 'leaf-long', status: 'open', title: 'Long leaf', description }]);
+    const brBin = shim(dir, callsFile, [{ id: 'leaf-long', status: 'open', title: 'Long leaf', description }]);
     const result = spawnSync(process.execPath, [path.join(root, 'plan-backlog.mjs')], {
       encoding: 'utf8',
       env: {
         ...process.env,
-        TF_MVP_BD_BIN: bdBin,
+        TF_MVP_BR_BIN: brBin,
         TF_MVP_REPO: dir,
         TF_MVP_WORKTREE_CWD: worktree,
         TF_MVP_TASK_ID: 'parent-1',
-        BD_CALLS_FILE: callsFile,
+        BR_CALLS_FILE: callsFile,
       },
     });
     assert.equal(result.status, 0, result.stderr);

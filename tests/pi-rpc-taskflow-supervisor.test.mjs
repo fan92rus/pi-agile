@@ -17,7 +17,7 @@ import { withLock } from "../docs/plans/taskflow-pilot/mvp/scripts/merge-lock.mj
  * detached-view renderer and taskflow-core store. A detached runner child
  * escalates with a `contact_supervisor`/`need_decision` ask, the RPC parent
  * observes it through the real host wait broker, replies, and the child
- * continues to a normal completed state. No LLM turn or bd command is run.
+ * continues to a normal completed state. No LLM turn or br command is run.
  */
 const fixturePath = fileURLToPath(new URL("./fixtures/pi-rpc-taskflow-supervisor.json", import.meta.url));
 const fixture = JSON.parse(await fs.readFile(fixturePath, "utf8"));

@@ -21,7 +21,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const scriptPath = join(here, `${phase}.mjs`);
 // Make the imported script see the same argv layout as a direct `node <script>` call.
 process.argv.splice(1, 2, scriptPath);
-const BASE_REPO_PHASES = new Set(['preflight', 'merge-gate', 'merge', 'bd-owner', 'bd-export', 'cleanup']);
+const BASE_REPO_PHASES = new Set(['preflight', 'merge-gate', 'merge', 'br-owner', 'br-export', 'cleanup']);
 const runPhase = () => import(pathToFileURL(scriptPath).href);
 if (BASE_REPO_PHASES.has(phase) && process.env.TF_MVP_MERGE_LOCK) {
   await withLock(process.env.TF_MVP_MERGE_LOCK, runPhase);

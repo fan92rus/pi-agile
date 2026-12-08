@@ -4,7 +4,7 @@ not ok 187 - mergeBranch conflict fixture: exit 2 reports conflicts and leaves i
 not ok 188 - mergeBranch clean fixture: deterministic CLI squashes after full test command
     testCommand failed (1): 'true' is not recognized as an internal or external command,
     mergeBranch (file:///D:/tmp/tf-pilot-repo/workflows/merge-branch.mjs:209:75)
-not ok 190 - mergeBranch bd spawn error is best-effort after committed merge
+not ok 190 - mergeBranch br spawn error is best-effort after committed merge
     testCommand failed (1): 'true' is not recognized as an internal or external command,
     mergeBranch (file:///D:/tmp/tf-pilot-repo/workflows/merge-branch.mjs:209:75)
 not ok 191 - K2: mergeBranch deletes the merged campaign branch after git cherry; a foreign feat/* branch is never touched

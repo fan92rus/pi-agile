@@ -1,4 +1,4 @@
-// The Pi CLI entry lookup (bd pi-agile-tn2) and the live model registry check (bd pi-agile-djc).
+// The Pi CLI entry lookup (br pi-agile-tn2) and the live model registry check (br pi-agile-djc).
 //
 // Both modules exist because a campaign used to discover these conditions too late: leaves died with
 // "Unable to resolve the Pi CLI JavaScript entry on Windows" and reviews died with "Model ... not

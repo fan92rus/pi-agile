@@ -1,16 +1,16 @@
-// The tail's only bd WRITE goes through the one boundary (pi-agile-y0x.4): bd close is validated,
+// The tail's only br WRITE goes through the one boundary (pi-agile-y0x.4): br close is validated,
 // its success line names action and target, and post-write normalization commits .beads/** when
 // that is the sole dirt and recovers the dolt-server late write (the pi-agile-2wq / pi-agile-czm
-// dirty-.beads class). No raw bd spawn remains here.
+// dirty-.beads class). No raw br spawn remains here.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
-import { BdBoundaryError, runBd } from './lib/bd-boundary.mjs';
+import { BrBoundaryError, runBr } from './lib/br-boundary.mjs';
 try {
   const id = process.env.TF_MVP_TASK_ID;
   // The merge phase writes this file into the same worktree immediately before this phase.
-  // Dropping the fallback made every bd-close fail with 'TF_MVP_COMMIT is not set' (mx8nmkxl).
+  // Dropping the fallback made every br-close fail with 'TF_MVP_COMMIT is not set' (mx8nmkxl).
   const commitFile = join(process.env.TF_MVP_WORKTREE_CWD || process.cwd(), '.taskflow-mvp', 'merge-commit.txt');
   const commit = process.env.TF_MVP_COMMIT || (existsSync(commitFile) ? readFileSync(commitFile, 'utf8').trim() : '');
   if (!id) throw new Error('TF_MVP_TASK_ID is required');
@@ -25,15 +25,15 @@ try {
     throw new Error('merge commit is not a valid merged commit; refusing to close issue');
   }
   try {
-    runBd(['close', id, '--transition-comment', `taskflow MVP: ${commit}`], { repo });
+    runBr(['close', id, '--transition-comment', `taskflow MVP: ${commit}`], { repo });
   } catch (error) {
-    // Idempotent retry: bd exits non-zero with an 'already closed' message for THIS id. The
-    // boundary reports the failed spawn as BdBoundaryError(BD_EXIT) whose message embeds bd's
+    // Idempotent retry: br exits non-zero with an 'already closed' message for THIS id. The
+    // boundary reports the failed spawn as BrBoundaryError(BR_EXIT) whose message embeds br's
     // raw output; strip its prefix and apply the same id-matching guard the raw spawn used: a
     // stale message about a DIFFERENT issue must not be mistaken for success (adversarial
     // review 2026-12-04). The already-closed path wrote nothing, so there is no write to
-    // normalize; leftover .beads dirt belongs to the next boundary call (preflight/bd-export).
-    if (!(error instanceof BdBoundaryError) || error.code !== 'BD_EXIT') throw error;
+    // normalize; leftover .beads dirt belongs to the next boundary call (preflight/br-export).
+    if (!(error instanceof BrBoundaryError) || error.code !== 'BR_EXIT') throw error;
     const output = error.message.replace(/^br close exited \d+:\s*/, '');
     const idPattern = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (!new RegExp(`(?:issue\\s+${idPattern}|\\b${idPattern}\\b)[^\\n]*\\b(?:already\\s+closed|closed)\\b`, 'i').test(output)
@@ -41,6 +41,6 @@ try {
   }
   const dir = join(process.env.TF_MVP_WORKTREE_CWD || process.cwd(), '.taskflow-mvp');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'bd-owner.json'), `${JSON.stringify({ closed: true, id, commit }, null, 2)}\n`, 'utf8');
-  console.log('BD CLOSE OK');
-} catch (e) { console.error(`BD CLOSE FAIL: ${e.message}`); process.exit(1); }
+  writeFileSync(join(dir, 'br-owner.json'), `${JSON.stringify({ closed: true, id, commit }, null, 2)}\n`, 'utf8');
+  console.log('BR CLOSE OK');
+} catch (e) { console.error(`BR CLOSE FAIL: ${e.message}`); process.exit(1); }

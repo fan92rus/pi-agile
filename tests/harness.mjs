@@ -66,10 +66,10 @@ export function workOut(over = {}) {
 export const reviewOk = (approved = true, extra = {}) =>
   Object.assign({ approved, rework_reasons: approved ? "" : "not good enough", notes: "r" }, extra);
 export const mergeOut = (over = {}) =>
-  // bd_closed: true = a competent merger closed the leaf it just merged (bd-epic mode);
+  // br_closed: true = a competent merger closed the leaf it just merged (br-epic mode);
   // tests override it to false to simulate a failed best-effort close.
   // branch_deleted: true = the merger deleted the campaign's merged branch (K2); false keeps it in keptBranches.
-  Object.assign({ merged: true, checks_ok: true, journal_written: true, bd_closed: true, branch_deleted: true, note: "" }, over);
+  Object.assign({ merged: true, checks_ok: true, journal_written: true, br_closed: true, branch_deleted: true, note: "" }, over);
 export const dropOut = (over = {}) =>
   Object.assign({ dropped: true, journal_written: true, note: "dropped" }, over);
 export const arbOut = (decision, note = "") => ({ decision, note });
@@ -160,9 +160,9 @@ export const K = {
   arbiter: /-arbiter(~retry\d+)?$/,
   drop: /-drop$/,
   reportRepair: /-report-repair$/,
-  boundary: /-boundary(~retry\d+)?$/, // federation bd-epic mode: one sprint-boundary child (snapshot refresh only; K1: deletes nothing)
+  boundary: /-boundary(~retry\d+)?$/, // federation br-epic mode: one sprint-boundary child (snapshot refresh only; K1: deletes nothing)
   cleanup: /^final-cleanup(~retry\d+)?$/, // K1 guard: must NEVER launch - unmerged work is kept for the lead (return.keptBranches)
-  finalClose: /^final-bd-close(~retry\d+)?$/, // bd-epic post-loop bd-close of the last sprint's merges (any stopReason)
+  finalClose: /^final-br-close(~retry\d+)?$/, // br-epic post-loop br-close of the last sprint's merges (any stopReason)
   reportSchema: /^report-schema(~retry\d+)?$/, // campaign-start writer of <journalDir>/report-schema.json (R1)
   mainStatus: /^main-baseline(~retry\d+)?$|-maincheck(~retry\d+)?$/, // ISSUE-5: main-copy porcelain probes (campaign baseline + pre-merge check)
   analytics: /^campaign-analytics(~retry\d+)?$/, // campaign-end metrics archiver (analyze-campaign.mjs; best-effort)

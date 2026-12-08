@@ -30,7 +30,7 @@ function result(status) {
     status,
     commit: status === 'merged' ? 'abc123' : null,
     merged: status === 'merged',
-    bdClosed: status === 'merged',
+    brClosed: status === 'merged',
     needsAttention: status === 'merged' ? null : 'attention',
     blockers: status === 'merged' ? [] : ['blocker'],
   };
@@ -49,7 +49,7 @@ test('campaign report prints a merged summary and writes the campaign artifact',
     assert.equal(printed.status, 'merged');
     assert.equal(printed.tasks[0].taskId, 'T-OK');
     assert.equal(printed.tasks[0].merged, true);
-    assert.equal(printed.tasks[0].bdClosed, true);
+    assert.equal(printed.tasks[0].brClosed, true);
     assert.equal(printed.tasks[0].needsAttention, null);
     assert.deepEqual(printed.tasks[0].blockers, []);
 

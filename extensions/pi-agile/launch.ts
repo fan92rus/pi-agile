@@ -1,7 +1,7 @@
 /**
  * launch.ts — agile_run: legacy dry-run snapshot and in-memory Taskflow launch.
  *
- * 1. read-only bd check: the epic exists, has open leaves, closed leaves have no open deps;
+ * 1. read-only br check: the epic exists, has open leaves, closed leaves have no open deps;
  * 2. snapshot of the open leaves in the shape the engine reads (workflows/agile-loop.js normalizeLeaf);
  * 3. defaults + validation of the launch arguments;
  * 4. output: the engine workflow path, its args and a copyable subagent call line.
@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { readEpic, runBd, type BdIssue, type BdRunner } from "./bd.ts";
+import { readEpic, runBr, type BrIssue, type BrRunner } from "./br.ts";
 import { buildCampaignDef } from "./campaign.ts";
 import { codeFields } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 import { attachLaunchedRun, isLiveCampaignRun, ORCHESTRATOR_TARGET_ENV, launchTaskflow, resolveOrchestratorTarget, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
@@ -58,7 +58,7 @@ function sameRoot(a: string, b: string): boolean {
  * Code-freshness gate (pi-agile-1vm.1): refuses the launch when the running Pi process loaded its
  * pi-agile modules at startup and they no longer match the dev checkout. `release.ps1 -Sync` refreshes
  * disk without refreshing a live process's module graph, so the frozen def can be built from code older
- * than the committed source (pi-agile-y0x/mx9bdiyn: campaign-integration frozen without the TF_MVP_RUN_ID
+ * than the committed source (pi-agile-y0x/mx9briyn: campaign-integration frozen without the TF_MVP_RUN_ID
  * pair that dev commit ac27e6a already carried). When the roots differ, the diagnostic names BOTH sides -
  * dev root/HEAD and loaded root/HEAD - and the launch stops; an unverifiable HEAD also refuses, because a
  * silent fallback to an installed module older than dev is exactly the failure this gate exists to kill.
@@ -100,8 +100,8 @@ export interface LaunchInput {
   workModels?: string[];
   reviewModels?: string[];
   bundleScript?: string;
-  /** bd command line forwarded to leaf phases (e.g. "bd --db <path>" when the campaign repo has no .beads database). */
-  bdBin?: string;
+  /** br command line forwarded to leaf phases (e.g. "br --db <path>" when the campaign repo has no .beads database). */
+  brBin?: string;
   /** Keep reviewer/worker session transcripts for post-mortem analysis of this campaign. */
   debug?: boolean;
   /** Maximum campaign runtime in milliseconds; default LAUNCH_TIMEOUT_MS (4 h), env PI_AGILE_LAUNCH_TIMEOUT_MS may override. */
@@ -113,7 +113,7 @@ export interface LaunchInput {
   orchestratorTarget?: string;
 }
 
-/** Leaf in the engine's bdTasks shape (normalizeLeaf fields). */
+/** Leaf in the engine's brTasks shape (normalizeLeaf fields). */
 export interface EngineLeaf {
   id: string;
   title: string;
@@ -137,13 +137,13 @@ export interface LaunchPlan {
 
 export interface LaunchOptions {
   cwd: string;
-  run?: BdRunner;
+  run?: BrRunner;
   modelProbe?: ModelListProbe;
   /** Overrides how the code-freshness gate resolves a root's git HEAD (tests inject deterministic stubs). */
   headOf?: (root: string) => string | undefined;
 }
 
-// No caps anywhere: the leaf text is trusted bd data and workers read it verbatim
+// No caps anywhere: the leaf text is trusted br data and workers read it verbatim
 // (прецедент pi-agile-ocd: a 300-char cap silently dropped multi-part acceptance items and cut
 // rationales mid-sentence). files_hint is the literal CSV from the shared parser and is NEVER cut
 // either: a mid-path truncation points gates at a file that does not exist (pi-agile-7c6.1 item 5).
@@ -163,13 +163,13 @@ function modelList(value: unknown, name: string): string[] {
 }
 
 /**
- * Maps a bd leaf to the engine snapshot. Deps on closed leaves are dropped: already satisfied.
+ * Maps a br leaf to the engine snapshot. Deps on closed leaves are dropped: already satisfied.
  * The field forms are read by the SAME parser the campaign uses (inline-leaf.mjs codeFields):
  * identical filesHint/acceptance for the same description on every path. Near-miss markers, two
  * different field lines and unparseable Files tokens fail the launch HERE, naming the leaf -
  * gates compare hints literally, and a late failure costs a full leaf run (pi-agile-7c6.1).
  */
-function toEngineLeaf(issue: BdIssue, closedIds: Set<string>): EngineLeaf {
+function toEngineLeaf(issue: BrIssue, closedIds: Set<string>): EngineLeaf {
   const desc = issue.description;
   const parsed = codeFields(desc);
   if (parsed.fieldProblems?.length) throw new Error(`leaf ${issue.id}: ${parsed.fieldProblems.join("; ")}`);
@@ -196,12 +196,12 @@ function toEngineLeaf(issue: BdIssue, closedIds: Set<string>): EngineLeaf {
 
 /**
  * Plans an agile_run launch. Throws an Error with a readable message on any invalid input
- * or bd inconsistency. Only read-only bd commands are issued (via opts.run, default `bd`).
+ * or br inconsistency. Only read-only br commands are issued (via opts.run, default `br`).
  */
 export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promise<LaunchPlan> {
   const epicId = String(input.epic ?? "").trim();
   const testCommand = String(input.testCommand ?? "").trim();
-  if (!epicId) throw new Error("epic is required (bd epic id)");
+  if (!epicId) throw new Error("epic is required (br epic id)");
   if (!testCommand) throw new Error("testCommand is required (the host gate: no gate -> no launch)");
   if (/(^|\s)[A-Za-z_][A-Za-z0-9_]*=\S*\s/.test(testCommand) && !/^"/.test(testCommand)) {
     throw new Error(
@@ -222,15 +222,15 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   const workModels = modelList(input.workModels, "workModels");
   const reviewModels = modelList(input.reviewModels, "reviewModels");
   // Reviewer independence comes from a fresh session and prompt, not from a different model id
-  // (bd pi-agile-y8f.1). The same cheap model may author and review as long as the phases differ.
+  // (br pi-agile-y8f.1). The same cheap model may author and review as long as the phases differ.
   const bundleScript = typeof input.bundleScript === "string" ? input.bundleScript.trim() : "";
   // A campaign running longer than the launch timeout is killed unconditionally; operators with >4h
-  // campaigns raise it here (or via PI_AGILE_LAUNCH_TIMEOUT_MS) instead of editing source (bd pi-agile-eax.1).
+  // campaigns raise it here (or via PI_AGILE_LAUNCH_TIMEOUT_MS) instead of editing source (br pi-agile-eax.1).
   const launchTimeoutEnv = process.env.PI_AGILE_LAUNCH_TIMEOUT_MS?.trim();
   const launchTimeoutMs = positiveInt(input.launchTimeoutMs ?? (launchTimeoutEnv || undefined), LAUNCH_TIMEOUT_MS, "launchTimeoutMs");
   const cwd = input.cwd && String(input.cwd).trim() ? String(input.cwd).trim() : opts.cwd;
 
-  const { epic, leaves, nonLeaves } = await readEpic(opts.run ?? runBd, epicId, cwd);
+  const { epic, leaves, nonLeaves } = await readEpic(opts.run ?? runBr, epicId, cwd);
   if (leaves.length === 0) throw new Error(`epic ${epicId} has no leaves (no children without children)`);
 
   const closedIds = new Set(leaves.filter((l) => l.status === "closed").map((l) => l.id));
@@ -238,7 +238,7 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   for (const leaf of leaves) {
     if (leaf.status !== "closed") continue;
     const openDep = leaf.dependencies.find((d) => d.dependency_type === "blocks" && openIds.has(d.id));
-    if (openDep) throw new Error(`bd inconsistency: closed leaf ${leaf.id} depends on open leaf ${openDep.id}`);
+    if (openDep) throw new Error(`br inconsistency: closed leaf ${leaf.id} depends on open leaf ${openDep.id}`);
   }
   const open = leaves.filter((l) => l.status !== "closed");
   if (open.length === 0) throw new Error(`epic ${epicId} has no open leaves (nothing to launch)`);
@@ -247,14 +247,14 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   if (nonLeaves.length) {
     warnings.push(`epic ${epicId}: children with their own children are NOT campaign leaves (closed placeholders do this): ${nonLeaves.join(", ")}. If one of them is real work, clean up its children and relaunch.`);
   }
-  const bdTasks = open.map((l) => toEngineLeaf(l, closedIds));
+  const brTasks = open.map((l) => toEngineLeaf(l, closedIds));
   const args: Record<string, unknown> = {
-    description: `Close bd epic ${epicId} (${epic.title}): every open leaf merged and closed in bd`,
+    description: `Close br epic ${epicId} (${epic.title}): every open leaf merged and closed in br`,
     testCommand,
-    taskSource: "bd-epic",
-    bdEpic: epicId,
-    bdTasks,
-    doneWhen: "bd-epic-closed",
+    taskSource: "br-epic",
+    brEpic: epicId,
+    brTasks,
+    doneWhen: "br-epic-closed",
     mergeApproval,
     sprintTasks,
     maxSprints,
@@ -267,7 +267,7 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   if (!bundleScript) {
     warnings.push("bundleScript not set: the campaign runs without the STEP 0 context bundle (children discover context themselves)");
   }
-  for (const t of bdTasks) {
+  for (const t of brTasks) {
     if (!t.files_hint) warnings.push(`leaf ${t.id}: no "Files:/Файлы:" line - files_hint left empty (paths in the prose are not used)`);
   }
 
@@ -292,21 +292,21 @@ export async function runLaunch(
   }
 
   const epic = input.epic?.trim();
-  if (!epic) throw new Error("epic is required (bd epic id)");
+  if (!epic) throw new Error("epic is required (br epic id)");
   const launchTimeoutEnv = process.env.PI_AGILE_LAUNCH_TIMEOUT_MS?.trim();
   const launchTimeoutMs = positiveInt(input.launchTimeoutMs ?? (launchTimeoutEnv || undefined), LAUNCH_TIMEOUT_MS, "launchTimeoutMs");
   const cwd = path.resolve(opts.cwd, input.cwd?.trim() || ".");
   const workModels = modelList(input.workModels, "workModels");
   const [reviewerModel] = modelList(input.reviewModels, "reviewModels");
-  // Same-model overlap is allowed; see the plan-phase comment above (bd pi-agile-y8f.1).
-  // Gate BEFORE any launch work: a stale module graph must fail here, not after bd reads and a
+  // Same-model overlap is allowed; see the plan-phase comment above (br pi-agile-y8f.1).
+  // Gate BEFORE any launch work: a stale module graph must fail here, not after br reads and a
   // frozen def the host would run (pi-agile-1vm.1 acceptance 1).
   assertLaunchCodeFresh({ headOf: opts.headOf });
-  // Resolved eagerly so a malformed target fails before bd reads; launchTaskflow applies it as a
+  // Resolved eagerly so a malformed target fails before br reads; launchTaskflow applies it as a
   // scoped override around host.launch (the runner snapshots process.env when it spawns).
   const orchestratorTarget = resolveOrchestratorTarget(input.orchestratorTarget ?? process.env[ORCHESTRATOR_TARGET_ENV]);
   // A model that no longer resolves must stop the launch, not every leaf's review phase hours later
-  // (bd pi-agile-djc). Fallback lists degrade in order; only a fully unusable list blocks.
+  // (br pi-agile-djc). Fallback lists degrade in order; only a fully unusable list blocks.
   const probe = opts.modelProbe ?? cliModelProbe();
   if (workModels.length) {
     const check = checkModels(workModels, probe);
@@ -327,7 +327,7 @@ export async function runLaunch(
   try {
     const { def, leafIds, notes } = await buildCampaignDef({
       epic, repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel, concurrency: input.maxParallel,
-      ...(input.bdBin?.trim() ? { bdBin: input.bdBin.trim() } : {}),
+      ...(input.brBin?.trim() ? { brBin: input.brBin.trim() } : {}),
       debug,
     }, { run: opts.run });
     const host = await opts.getHost(cwd);

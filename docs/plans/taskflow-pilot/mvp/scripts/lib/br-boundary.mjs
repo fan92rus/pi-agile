@@ -1,31 +1,31 @@
-// The one boundary for every bd mutation the pi-agile scripts make.
+// The one boundary for every br mutation the pi-agile scripts make.
 //
-// Three 2026-12-04 failures are one design gap (pi-agile-y0x epic): bd state lives OUTSIDE the
-// campaign's own flow — the orchestrator's bd create/update auto-stage .beads/issues.jsonl and
+// Three 2026-12-04 failures are one design gap (pi-agile-y0x epic): br state lives OUTSIDE the
+// campaign's own flow — the orchestrator's br create/update auto-stage .beads/issues.jsonl and
 // preflight's clean check then kills the leaf (pi-agile-2wq); the dolt-server rewrites the same
-// file AFTER a manual commit, so the next run dies again (pi-agile-czm); and bd prints 'Updated'
+// file AFTER a manual commit, so the next run dies again (pi-agile-czm); and br prints 'Updated'
 // while erasing a description when the text meant to fill it was empty (pi-agile-1yg). Each
 // script used to patch its own copy of that problem. Now one module owns it:
 //
-//   - validate: an empty --description or a missing/empty --body-file is refused unless the
+//   - validate: an empty --description or a missing/empty --description-file is refused unless the
 //     caller passes --allow-empty-description explicitly. The flag is consumed here and is
-//     never forwarded to bd (bd would reject an unknown flag).
-//   - normalize: after a bd write, wait for `git status` to stabilize, commit ONLY .beads/**
+//     never forwarded to br (br would reject an unknown flag).
+//   - normalize: after a br write, wait for `git status` to stabilize, commit ONLY .beads/**
 //     when that is the sole dirt, re-check, and retry up to 3 rounds for the dolt-server late
 //     write. Unrelated dirt fails naming those paths — a blanket `:(exclude).beads` allowlist in
 //     the clean check would hide real changes, so exclusion is never an option.
 //
-// Reads (bd show/list/...) skip normalization; every other action is treated as a write.
+// Reads (br show/list/...) skip normalization; every other action is treated as a write.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 /** Every failure that crosses the boundary carries a stable code for callers to branch on. */
-export class BdBoundaryError extends Error {
+export class BrBoundaryError extends Error {
   constructor(message, code, extra = {}) {
     super(message);
-    this.name = 'BdBoundaryError';
+    this.name = 'BrBoundaryError';
     this.code = code;
     Object.assign(this, extra);
   }
@@ -40,9 +40,9 @@ const DEFAULT_READ_TIMEOUT_MS = 30_000;
 const DEFAULT_WRITE_TIMEOUT_MS = 120_000;
 // Read actions retain timeoutMs = 30_000; all actions pass the effective timeout as timeout: timeoutMs.
 
-/** Parse TF_MVP_BD_BIN the way every phase script always has: whitespace split, quotes stripped. */
-export function parseBdCommand(env = process.env) {
-  const raw = env.TF_MVP_BR_BIN || env.TF_MVP_BD_BIN || 'br';
+/** Parse TF_MVP_BR_BIN the way every phase script always has: whitespace split, quotes stripped. */
+export function parseBrCommand(env = process.env) {
+  const raw = env.TF_MVP_BR_BIN || 'br';
   return (raw.match(/"[^"]*"|'[^']*'|\S+/g) || ['br']).map((part) => part.replace(/^(['"])(.*)\1$/, '$2'));
 }
 
@@ -59,12 +59,12 @@ const sleepSync = (ms) => {
  */
 export function statusPaths(repo, options = {}) {
   const r = spawnSync('git', ['status', '--porcelain=v1', '-z'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: options.timeoutMs ?? 30_000 });
-  if (r.error) throw new BdBoundaryError(`git status failed to start: ${r.error.message}`, 'GIT_FAILED');
-  if (r.status !== 0) throw new BdBoundaryError(`git status exited ${r.status}: ${(r.stderr || r.stdout || '').trim()}`, 'GIT_FAILED');
+  if (r.error) throw new BrBoundaryError(`git status failed to start: ${r.error.message}`, 'GIT_FAILED');
+  if (r.status !== 0) throw new BrBoundaryError(`git status exited ${r.status}: ${(r.stderr || r.stdout || '').trim()}`, 'GIT_FAILED');
   return r.stdout.split('\0').filter(Boolean).map((record) => record.slice(3));
 }
 
-/** Partition dirt into bd-owned (.beads/**) and everything else. */
+/** Partition dirt into br-owned (.beads/**) and everything else. */
 export function splitBeadsDirt(paths) {
   const beads = [];
   const other = [];
@@ -78,18 +78,18 @@ export function splitBeadsDirt(paths) {
 /**
  * Refuse the pi-agile-1yg shape of accident: a mutation whose description/body text is empty
  * because an upstream step produced nothing. Only an explicit --allow-empty-description
- * (already consumed by runBd) or the allowEmptyDescription option gets past.
+ * (already consumed by runBr) or the allowEmptyDescription option gets past.
  */
-export function validateBdMutationArgs(args, { repo = process.cwd(), action = 'invocation', allowEmptyDescription = false } = {}) {
+export function validateBrMutationArgs(args, { repo = process.cwd(), action = 'invocation', allowEmptyDescription = false } = {}) {
   if (allowEmptyDescription) return;
   const refuse = (message) => {
-    throw new BdBoundaryError(`bd ${action} refused: ${message} (pass ${ALLOW_EMPTY_FLAG} explicitly to allow it)`, 'REFUSED_EMPTY');
+    throw new BrBoundaryError(`br ${action} refused: ${message} (pass ${ALLOW_EMPTY_FLAG} explicitly to allow it)`, 'REFUSED_EMPTY');
   };
   const checkBodyFile = (value) => {
-    if (value === undefined || String(value).trim() === '') refuse('--body-file path is empty');
+    if (value === undefined || String(value).trim() === '') refuse('--description-file path is empty');
     const file = path.resolve(repo, String(value));
-    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) refuse(`--body-file ${value} does not exist`);
-    if (fs.statSync(file).size === 0 || fs.readFileSync(file, 'utf8').trim() === '') refuse(`--body-file ${value} is empty`);
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) refuse(`--description-file ${value} does not exist`);
+    if (fs.statSync(file).size === 0 || fs.readFileSync(file, 'utf8').trim() === '') refuse(`--description-file ${value} is empty`);
   };
   for (let i = 0; i < args.length; i += 1) {
     const arg = String(args[i]);
@@ -98,17 +98,17 @@ export function validateBdMutationArgs(args, { repo = process.cwd(), action = 'i
       if (value === undefined || String(value).trim() === '') refuse('--description is empty');
     } else if (arg.startsWith('--description=')) {
       if (arg.slice('--description='.length).trim() === '') refuse('--description is empty');
-    } else if (arg === '--body-file') {
+    } else if (arg === '--description-file') {
       checkBodyFile(args[i + 1]);
-    } else if (arg.startsWith('--body-file=')) {
-      checkBodyFile(arg.slice('--body-file='.length));
+    } else if (arg.startsWith('--description-file=')) {
+      checkBodyFile(arg.slice('--description-file='.length));
     }
   }
 }
 
 /**
  * Poll `git status` until the set of dirty paths stops changing (dolt-server may rewrite
- * .beads/** after the bd process exits), bounded by maxWaitMs. Returns the last observed set.
+ * .beads/** after the br process exits), bounded by maxWaitMs. Returns the last observed set.
  */
 export function waitForQuiescence(repo, options = {}) {
   const { intervalMs = 250, stableRounds = 3, maxWaitMs = 5_000, sleep = sleepSync } = options;
@@ -133,12 +133,12 @@ export function waitForQuiescence(repo, options = {}) {
 function commitBeads(repo, message) {
   const git = (args) => {
     const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
-    if (r.error) throw new BdBoundaryError(`git ${args[0]} failed to start: ${r.error.message}`, 'GIT_FAILED');
-    if (r.status !== 0) throw new BdBoundaryError(`git ${args[0]} exited ${r.status}: ${(r.stderr || r.stdout || '').trim()}`, 'GIT_FAILED');
+    if (r.error) throw new BrBoundaryError(`git ${args[0]} failed to start: ${r.error.message}`, 'GIT_FAILED');
+    if (r.status !== 0) throw new BrBoundaryError(`git ${args[0]} exited ${r.status}: ${(r.stderr || r.stdout || '').trim()}`, 'GIT_FAILED');
     return r.stdout.trim();
   };
   // Stage everything under .beads (modified, deleted, new) and commit. Unrelated dirt can never
-  // ride along: normalizeAfterBdWrite only reaches this point when .beads is the SOLE dirt, so
+  // ride along: normalizeAfterBrWrite only reaches this point when .beads is the SOLE dirt, so
   // the index cannot hold anything else.
   git(['add', '-A', '--', '.beads']);
   git(['commit', '-m', message]);
@@ -152,20 +152,20 @@ function commitBeads(repo, message) {
  * with the paths on error.paths); dirt that survives every round fails with code UNSTABLE.
  * Returns { commits, attempts } — commits are the new commit shas, in order.
  */
-export function normalizeAfterBdWrite(repo, options = {}) {
+export function normalizeAfterBrWrite(repo, options = {}) {
   const {
     maxAttempts = 3,
     intervalMs = 250,
     stableRounds = 3,
     maxWaitMs = 5_000,
-    message = 'chore(bd): commit bd state',
+    message = 'chore(br): commit br state',
     sleep = sleepSync,
   } = options;
   const quiescence = { intervalMs, stableRounds, maxWaitMs, sleep };
   const commits = [];
   const assertNoUnrelatedDirt = (paths) => {
     const { other } = splitBeadsDirt(paths);
-    if (other.length) throw new BdBoundaryError(`unrelated repository dirt around bd write: ${other.join(', ')}`, 'UNRELATED_DIRT', { paths: other });
+    if (other.length) throw new BrBoundaryError(`unrelated repository dirt around br write: ${other.join(', ')}`, 'UNRELATED_DIRT', { paths: other });
   };
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const paths = waitForQuiescence(repo, quiescence);
@@ -176,21 +176,21 @@ export function normalizeAfterBdWrite(repo, options = {}) {
   const final = waitForQuiescence(repo, quiescence);
   assertNoUnrelatedDirt(final);
   if (final.length) {
-    throw new BdBoundaryError(`bd state kept changing after ${maxAttempts} commits; the dolt-server late write did not settle: ${final.join(', ')}`, 'UNSTABLE', { paths: final });
+    throw new BrBoundaryError(`br state kept changing after ${maxAttempts} commits; the dolt-server late write did not settle: ${final.join(', ')}`, 'UNSTABLE', { paths: final });
   }
   return { commits, attempts: maxAttempts + 1 };
 }
 
 /**
- * Run one bd invocation through the boundary: validate the mutation arguments, spawn bd, log
+ * Run one br invocation through the boundary: validate the mutation arguments, spawn br, log
  * the action and target on success, then normalize the repository when the action writes.
  *
  * options: { repo, env, timeoutMs, allowEmptyDescription, normalize, log }
  *   normalize: undefined = auto (write actions normalize, reads do not); false = never;
- *   true = always; object = normalizeAfterBdWrite options (implies normalize).
+ *   true = always; object = normalizeAfterBrWrite options (implies normalize).
  * Returns the spawn result (plus a `normalization` property when it normalized).
  */
-export function runBd(args, options = {}) {
+export function runBr(args, options = {}) {
   const {
     repo = process.cwd(),
     env = process.env,
@@ -199,7 +199,7 @@ export function runBd(args, options = {}) {
     normalize,
     log = (line) => console.log(line),
   } = options;
-  if (!Array.isArray(args) || args.length === 0) throw new BdBoundaryError('bd invocation has no action', 'USAGE');
+  if (!Array.isArray(args) || args.length === 0) throw new BrBoundaryError('br invocation has no action', 'USAGE');
   const filtered = [];
   let allowEmpty = allowEmptyDescription;
   for (const arg of args) {
@@ -207,13 +207,13 @@ export function runBd(args, options = {}) {
     filtered.push(arg);
   }
   const action = filtered.find((arg) => !String(arg).startsWith('-'));
-  if (!action) throw new BdBoundaryError('bd invocation has no action', 'USAGE');
-  validateBdMutationArgs(filtered, { repo, action, allowEmptyDescription: allowEmpty });
+  if (!action) throw new BrBoundaryError('br invocation has no action', 'USAGE');
+  validateBrMutationArgs(filtered, { repo, action, allowEmptyDescription: allowEmpty });
   const actionIndex = filtered.findIndex((arg) => !String(arg).startsWith('-'));
   const next = filtered[actionIndex + 1];
   const target = TARGET_ACTIONS.has(action) && next !== undefined && !String(next).startsWith('-') ? next : undefined;
   const effectiveTimeoutMs = timeoutMs ?? (READ_ACTIONS.has(action) ? DEFAULT_READ_TIMEOUT_MS : DEFAULT_WRITE_TIMEOUT_MS);
-  const brCmd = parseBdCommand(env);
+  const brCmd = parseBrCommand(env);
   const result = spawnSync(brCmd[0], [...brCmd.slice(1), ...filtered], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: effectiveTimeoutMs });
   if (result.error) {
     if (result.error.code === 'ETIMEDOUT' && action === 'close' && target) {
@@ -229,23 +229,23 @@ export function runBd(args, options = {}) {
         observedState = `unavailable: ${error.message}`;
       }
       if (!verifiedClosed) {
-        throw new BdBoundaryError(`bd ${action} timed out after ${effectiveTimeoutMs}ms; observed state: ${observedState}; original error: ${result.error.message}`, 'BD_TIMEOUT');
+        throw new BrBoundaryError(`br ${action} timed out after ${effectiveTimeoutMs}ms; observed state: ${observedState}; original error: ${result.error.message}`, 'BR_TIMEOUT');
       }
-      log(`BD OK (verified after timeout): close ${target}`);
+      log(`BR OK (verified after timeout): close ${target}`);
       const shouldNormalize = normalize === undefined ? !READ_ACTIONS.has(action) : Boolean(normalize);
       if (!shouldNormalize) return { ...result, timeoutVerified: true };
       const normalizeOptions = normalize !== null && typeof normalize === 'object' ? normalize : {};
-      return { ...result, timeoutVerified: true, normalization: normalizeAfterBdWrite(repo, normalizeOptions) };
+      return { ...result, timeoutVerified: true, normalization: normalizeAfterBrWrite(repo, normalizeOptions) };
     }
-    if (result.error.code === 'ETIMEDOUT') throw new BdBoundaryError(`bd ${action} timed out after ${effectiveTimeoutMs}ms: ${result.error.message}`, 'BD_TIMEOUT');
-    throw new BdBoundaryError(`bd ${action} failed to start: ${result.error.message}`, 'SPAWN_FAILED');
+    if (result.error.code === 'ETIMEDOUT') throw new BrBoundaryError(`br ${action} timed out after ${effectiveTimeoutMs}ms: ${result.error.message}`, 'BR_TIMEOUT');
+    throw new BrBoundaryError(`br ${action} failed to start: ${result.error.message}`, 'SPAWN_FAILED');
   }
   if (result.status !== 0) {
-    throw new BdBoundaryError(`br ${action} exited ${result.status}: ${(result.stderr || result.stdout || '').trim()}`, 'BD_EXIT');
+    throw new BrBoundaryError(`br ${action} exited ${result.status}: ${(result.stderr || result.stdout || '').trim()}`, 'BR_EXIT');
   }
-  log(`BD OK: ${action}${target ? ` ${target}` : ''}`);
+  log(`BR OK: ${action}${target ? ` ${target}` : ''}`);
   const shouldNormalize = normalize === undefined ? !READ_ACTIONS.has(action) : Boolean(normalize);
   if (!shouldNormalize) return result;
   const normalizeOptions = normalize !== null && typeof normalize === 'object' ? normalize : {};
-  return { ...result, normalization: normalizeAfterBdWrite(repo, normalizeOptions) };
+  return { ...result, normalization: normalizeAfterBrWrite(repo, normalizeOptions) };
 }
