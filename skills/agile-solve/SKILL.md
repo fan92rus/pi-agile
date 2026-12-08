@@ -1,13 +1,15 @@
 ---
 name: agile-solve
 description: >-
-  Run a campaign of br code leaves on Taskflow via agile_run action=start.
-  Use for multi-task campaigns in one repository, not a single ceremony.
+  Run a br leaf campaign via agile_run action=start, or a two-cycle
+  plan/work review flow for one br issue via the agile-focus taskflow.
 when_to_use: >-
   Several br code leaves with a shared test gate, isolated worktrees,
-  independent reviews, automatic merges and br close.
+  independent reviews, automatic merges and br close. For one issue that
+  needs plan-review and work-review without campaign infrastructure, use
+  agile-focus instead.
 when_not_to_use: >-
-  A single gate-driven ceremony (ledger-solve), a single point fix, or a
+  A single gate-driven ceremony (ledger-solve), a trivial point fix, or a
   campaign requiring dynamic slot planning or per-task engine choice.
 ---
 
@@ -50,6 +52,49 @@ when_not_to_use: >-
    закрой эпик в br и зафиксируй br-экспорт по правилам репозитория.
    `release.ps1 -Sync` — только при работе над самим pi-agile: это синхронизация
    live install и живого skill, а не универсальный шаг кампании.
+
+## Двухцикловый focus-запуск одной задачи
+
+Для одной br-задачи, когда не нужны worktree, sprint-очередь, merge-gate и
+автоматическое закрытие issue, используй `agile-focus` вместо `agile_run`.
+Это два последовательных цикла: `plan-author → plan-review` и
+`work-author → work-review`. У author-фаз включён `session.key`; при
+`onBlock: "retry"` taskflow переоткрывает ту же сохранённую сессию, поэтому
+фикс продолжает прежний reasoning. У review-фаз `session` нет — каждый
+проверяющий запуск свежий. Блокеры передаются через `ctx_write` / `ctx_read`,
+а не через пересказ в родительском контексте.
+
+Источник флоу — `docs/plans/taskflow-pilot/agile-focus.json`; на machine он
+сохранён как `/tf:agile-focus`. Если JSON меняли, заново сохрани флоу из файла:
+
+```text
+taskflow({ action: "save", name: "agile-focus",
+  defineFile: "<repo>/docs/plans/taskflow-pilot/agile-focus.json",
+  scope: "user" })
+```
+
+Запуск из текущей live-сессии:
+
+```text
+taskflow({
+  action: "run", name: "agile-focus", cwd: "<repo с кодом>",
+  args: {
+    issue: "<br-issue-id>",
+    issueCwd: "<repo где читается br>",
+    gateCommand: "<полный гейт репозитория>",
+    scope: "<опциональный жёсткий список файлов>"
+  }
+})
+```
+
+`cwd` — репозиторий, где находятся файлы; `issueCwd` — репозиторий, где `br show`
+находит issue (например, для `relampa-*` это ReLampa). Перед work-review флоу
+выполняет детерминированный `git diff --check`. Пределы: `retry.max: 3` на
+каждый цикл, `budget.maxUSD: 5`, явные `timeout` на фазы. Флоу **не делает**
+commit, push и br close: после `VERDICT: PASS` оркестратор сам смотрит diff,
+прогоняет гейт при необходимости, делает точечный коммит и закрывает issue.
+Внутри флоу можно править installed hot paths, но для pi-agile после интеграции
+всё равно нужен `release.ps1 -Sync`.
 
 ## Prelaunch plan review (обязательный prolog)
 

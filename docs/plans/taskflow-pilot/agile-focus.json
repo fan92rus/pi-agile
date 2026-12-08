@@ -1,0 +1,104 @@
+{
+  "name": "agile-focus",
+  "version": 1,
+  "description": "Two sequential review cycles for one br issue: plan with a retained planner session, implement with a retained worker session, fresh adversarial reviewers on every pass.",
+  "concurrency": 1,
+  "agentScope": "user",
+  "strictInterpolation": true,
+  "budget": { "maxUSD": 5.0, "maxTokens": 2000000 },
+  "args": {
+    "issue": { "description": "Issue id, for example relampa-pi-agile-engine-bd-to-br-mc1gg" },
+    "issueCwd": { "default": ".", "description": "Repository/cwd where the br issue can be read" },
+    "gateCommand": { "default": "npm run test:unit", "description": "Full repository gate the worker and reviewer must run" },
+    "scope": { "default": "", "description": "Optional hard file allowlist; empty means derive the scope from the issue" }
+  },
+  "phases": [
+    {
+      "id": "plan-author",
+      "type": "agent",
+      "agent": "worker",
+      "model": "openai-codex/gpt-6-luna",
+      "timeout": 3600000,
+      "idempotent": false,
+      "cache": { "scope": "off" },
+      "session": { "key": "plan" },
+      "shareContext": true,
+      "task": "You are the retained PLANNER session for issue {args.issue}. Read it with `br show {args.issue}` from {args.issueCwd}. Read the target repository as needed. First call: produce a concrete plan containing (1) exact files to touch, (2) ordered implementation steps, (3) machine-checkable acceptance checks, (4) the exact commands you will run, including the full gate `{args.gateCommand}`. If `{args.scope}` is non-empty, treat it as a hard file allowlist; otherwise derive the scope from the issue. Do not edit code, commit, push or close the issue. Re-entry after review: call `ctx_read('plan-blockers')` and fix ONLY those blockers; keep the rest of the plan unchanged. Always end with the full current plan so downstream phases can consume it."
+    },
+    {
+      "id": "plan-review",
+      "type": "gate",
+      "agent": "reviewer",
+      "model": "openai-codex/gpt-6-luna",
+      "timeout": 1800000,
+      "dependsOn": ["plan-author"],
+      "shareContext": true,
+      "onBlock": "retry",
+      "retry": { "max": 3 },
+      "output": "json",
+      "expect": {
+        "type": "object",
+        "properties": {
+          "verdict": { "type": "string", "enum": ["pass", "block"] },
+          "blockers": { "type": "array", "items": { "type": "string" } },
+          "minors": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["verdict", "blockers"]
+      },
+      "task": "Fresh adversarial review. Read issue {args.issue} with br show from {args.issueCwd}. Review this plan: {steps.plan-author.output}. Reject vague criteria, missing call sites, wrong file scope, installed hot-path work that cannot test itself, and any acceptance item without a runnable command or concrete path evidence. On BLOCK, FIRST call `ctx_write('plan-blockers', JSON.stringify(blockers))` with the precise blockers, then output JSON only: {\"verdict\":\"block\",\"blockers\":[...],\"minors\":[...]}. On PASS output JSON only: {\"verdict\":\"pass\",\"blockers\":[],\"minors\":[...]}. End with VERDICT: PASS or VERDICT: BLOCK."
+    },
+    {
+      "id": "work-author",
+      "type": "agent",
+      "agent": "worker",
+      "model": "openai-codex/gpt-6-luna",
+      "timeout": 7200000,
+      "idempotent": false,
+      "cache": { "scope": "off" },
+      "dependsOn": ["plan-author", "plan-review"],
+      "session": { "key": "work" },
+      "shareContext": true,
+      "task": "You are the retained WORK session. Implement the accepted plan: {steps.plan-author.output}. Review result: {steps.plan-review.json}. If `{args.scope}` is non-empty, touch only those files; otherwise follow the issue scope. Re-entry after review: call `ctx_read('work-blockers')` and fix ONLY those blockers; do not re-litigate the accepted plan. Use edit/ctx_edit for existing files. Run targeted tests and the full gate `{args.gateCommand}` with explicit timeouts; for long runs write to an absolute log path such as `cmd > D:/tmp/<name>.log 2>&1; echo exit=$?; tail -N D:/tmp/<name>.log`. Do not commit, push, or close the issue. End with exact changed files, commands, pass/fail numbers, and evidence per acceptance item."
+    },
+    {
+      "id": "work-gates",
+      "type": "script",
+      "run": "git diff --check && echo DIFF_OK",
+      "timeout": 60000,
+      "dependsOn": ["work-author"]
+    },
+    {
+      "id": "work-review",
+      "type": "gate",
+      "agent": "reviewer",
+      "model": "openai-codex/gpt-6-luna",
+      "timeout": 3600000,
+      "dependsOn": ["work-author", "work-gates"],
+      "shareContext": true,
+      "onBlock": "retry",
+      "retry": { "max": 3 },
+      "output": "json",
+      "expect": {
+        "type": "object",
+        "properties": {
+          "verdict": { "type": "string", "enum": ["pass", "block"] },
+          "blockers": { "type": "array", "items": { "type": "string" } },
+          "minors": { "type": "array", "items": { "type": "string" } },
+          "checks": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["verdict", "blockers"]
+      },
+      "task": "Fresh adversarial review. Read issue {args.issue} with br show from {args.issueCwd}. Inspect the working-tree diff, the worker report below, and the deterministic gate output below. Independently run targeted tests and the full gate `{args.gateCommand}`; try to refute the result, check every acceptance item, and look for surviving old commands/identifiers or out-of-scope edits. On BLOCK, FIRST call `ctx_write('work-blockers', JSON.stringify(blockers))` with precise fix instructions, then output JSON only: {\"verdict\":\"block\",\"blockers\":[...],\"minors\":[...],\"checks\":[...]}. On PASS output JSON only: {\"verdict\":\"pass\",\"blockers\":[],\"minors\":[...],\"checks\":[...]}. End with VERDICT: PASS or VERDICT: BLOCK.\n\nWORKER REPORT:\n{steps.work-author.output}\n\nDIFF GATE:\n{steps.work-gates.output}"
+    },
+    {
+      "id": "final",
+      "type": "agent",
+      "agent": "doc-writer",
+      "model": "openai-codex/gpt-6-luna",
+      "timeout": 600000,
+      "dependsOn": ["plan-review", "work-review"],
+      "final": true,
+      "task": "Summarize the accepted focus run for {args.issue}: the approved plan, the implemented diff, the exact verification commands and numbers, review verdicts, blockers/minors, and the remaining integration steps. State explicitly that no commit, push or issue close was performed by the flow.\n\nPLAN REVIEW:\n{steps.plan-review.output}\n\nWORK REVIEW:\n{steps.work-review.output}"
+    }
+  ]
+}
