@@ -3,6 +3,8 @@
 // A2: marker-bounded info/exclude entries, clean status, operator/sibling preservation, removal.
 // A3: cleanup retention pointer on failure and unlink-before-release on success; both failure hooks.
 // A4: the seven nested bindings, cwd split, verbatim gate commands and no in-flow commit/push/br.
+// Group 10: run-scoped prepare exclusions — two retained runs clean independently; legacyBlocks
+// is an explicit named option with per-block evidence, never the default.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,7 +18,7 @@ import { verifyTaskflow } from 'taskflow-core/verify';
 
 import { buildAgileFocusWorktreeDef } from '../docs/plans/taskflow-pilot/agile-focus-worktree.ts';
 import { buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
-import { blockerExclusionPattern, PREPARE_MARKER, prepareWorkspace } from '../docs/plans/taskflow-pilot/mvp/scripts/preflight.mjs';
+import { blockerExclusionPattern, PREPARE_MARKER, prepareWorkspace, removePrepareExclusions } from '../docs/plans/taskflow-pilot/mvp/scripts/preflight.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const slash = (value) => value.replaceAll('\\', '/');
@@ -196,6 +198,76 @@ test('blocked focus keeps worktree, blockers and a durable pointer', () => {
     assert.equal(markerLines(excluded), 0, 'keep cleanup removes its marker block before the pointer');
     assert.ok(!excluded.includes('/.taskflow-mvp/'));
     assert.equal(git(['status', '--porcelain'], sibling), '', 'sibling status is unchanged after keep cleanup');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Group 10 A1/A3/A4: two retained runs of one task keep independent blocks; keep-mode cleanup of
+// one run via the real phase-runner entry leaves the other run's block, the operator lines and a
+// clean status, with the retained-worktree pointer naming the cleaned run.
+test('two retained runs of one task clean independently', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afw-two-runs-'));
+  try {
+    const repo = makeRepo(dir);
+    const worktree = path.join(dir, 'leaf');
+    const blockerDir = path.join(worktree, '.pi', 'agile-focus-blockers', 'leaf-5');
+    const prepare = (runId) => prepareWorkspace({ repo, worktree, branch: 'tf-focus/leaf-5', taskId: 'leaf-5', runId, blockerDir });
+    assert.equal(prepare('run-5a').mode, 'created');
+    assert.equal(prepare('run-5b').mode, 'reused');
+    const file = excludeFile(repo, worktree);
+    assert.equal(markerLines(fs.readFileSync(file, 'utf8')), 2, 'each retained run holds its own block');
+
+    const cleanupResult = spawnSync(process.execPath, [phaseRunner, 'cleanup',
+      `TF_MVP_REPO=${repo}`, `TF_MVP_WORKTREE_CWD=${worktree}`, 'TF_MVP_BRANCH=tf-focus/leaf-5',
+      'TF_MVP_TASK_ID=leaf-5', 'TF_MVP_RUN_ID=run-5a', 'TF_MVP_KEEP_WORKTREE=1'],
+    { cwd: repo, encoding: 'utf8' });
+    const text = cleanupResult.stdout + cleanupResult.stderr;
+    assert.equal(cleanupResult.status, 0, text);
+    assert.ok(!text.includes('unlinked the worktree node_modules link'), 'keep mode never releases');
+
+    const excluded = fs.readFileSync(file, 'utf8');
+    assert.match(excluded, /^# operator line$/m, 'operator lines survive');
+    assert.match(excluded, new RegExp(`^# >>> ${PREPARE_MARKER} taskId=leaf-5 runId=run-5b$`, 'm'), 'the other run block survives');
+    assert.ok(!excluded.includes('runId=run-5a'), 'the cleaned run block is removed');
+    assert.equal(git(['status', '--porcelain'], worktree), '', 'the retained worktree stays clean');
+    assert.equal(fs.existsSync(worktree), true, 'the retained worktree still exists');
+    const pointer = JSON.parse(fs.readFileSync(path.join(repo, '.pi', 'taskflows', 'results', 'leaf-5.retained-worktree.json'), 'utf8'));
+    assert.equal(pointer.taskId, 'leaf-5');
+    assert.equal(pointer.runId, 'run-5a', 'the pointer names the cleaned run');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Group 10 A1 spec scenario "Legacy removal is an explicit named option": the default removes only
+// the exact pair; the named option removes older same-task blocks too and logs each as evidence.
+test('legacyBlocks removes older same-task blocks with evidence; the default is exact', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afw-legacy-'));
+  try {
+    const repo = makeRepo(dir);
+    const worktree = path.join(dir, 'leaf');
+    for (const runId of ['run-6a', 'run-6b', 'run-6c']) {
+      prepareWorkspace({ repo, worktree, branch: 'tf-focus/leaf-6', taskId: 'leaf-6', runId });
+    }
+    const file = excludeFile(repo, worktree);
+    assert.equal(markerLines(fs.readFileSync(file, 'utf8')), 3, 'three retained runs hold three blocks');
+
+    const defaultLogs = [];
+    const exact = removePrepareExclusions({ repo, worktree, taskId: 'leaf-6', runId: 'run-6b', log: (message) => defaultLogs.push(message) });
+    assert.equal(exact.removed, 1, 'the default removes only the exact block');
+    const afterDefault = fs.readFileSync(file, 'utf8');
+    assert.ok(!afterDefault.includes('runId=run-6b'), 'the exact block is gone');
+    assert.ok(afterDefault.includes('runId=run-6a') && afterDefault.includes('runId=run-6c'), 'older same-task blocks survive the default');
+
+    const legacyLogs = [];
+    const legacy = removePrepareExclusions({ repo, worktree, taskId: 'leaf-6', runId: 'run-6a', legacyBlocks: true, log: (message) => legacyLogs.push(message) });
+    assert.equal(legacy.removed, 2, 'the named option removes the older same-task blocks too');
+    assert.ok(legacyLogs.some((line) => line.includes('taskId=leaf-6') && line.includes('runId=run-6a')), 'the exact block is logged as evidence');
+    assert.ok(legacyLogs.some((line) => line.includes('taskId=leaf-6') && line.includes('runId=run-6c')), 'an older block is logged as evidence');
+    const afterLegacy = fs.readFileSync(file, 'utf8');
+    assert.equal(markerLines(afterLegacy), 0, 'every block of the task is gone under the named option');
+    assert.match(afterLegacy, /^# operator line$/m, 'operator lines survive');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

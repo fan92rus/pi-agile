@@ -543,8 +543,14 @@ export function writePrepareExclusions({ repo, worktree, blockerDir, taskId = 'l
   return { file, added: true, patterns };
 }
 
-/** Remove only prepare marker blocks for this task; operator lines and other tasks stay untouched. */
-export function removePrepareExclusions({ repo, worktree, taskId = 'leaf', runId = 'unknown-run', git = spawnGit, log = () => {} }) {
+/**
+ * Remove prepare marker blocks from the shared info/exclude; operator lines and other tasks stay
+ * untouched. Default: only the exact taskId/runId pair (both keys escaped), so cleaning one
+ * retained run never deletes another run's block. The named option `legacyBlocks` widens removal
+ * to every block of the same task — the documented non-detached fallback, where prepare wrote
+ * 'unknown-run' while cleanup reads 'legacy' — and logs each removed block as evidence.
+ */
+export function removePrepareExclusions({ repo, worktree, taskId = 'leaf', runId = 'unknown-run', legacyBlocks = false, git = spawnGit, log = () => {} }) {
   assertPrepareKey('taskId', taskId);
   assertPrepareKey('runId', runId);
   const file = resolvePrepareExcludeFile({ repo, worktree, git });
@@ -552,7 +558,9 @@ export function removePrepareExclusions({ repo, worktree, taskId = 'leaf', runId
   const text = fs.readFileSync(file, 'utf8');
   const lines = text.split(/\r?\n/);
   const kept = [];
-  const begin = new RegExp(`^# >>> ${PREPARE_MARKER} taskId=${escapePrepareKey(taskId)} runId=(\\S+)$`);
+  const begin = legacyBlocks
+    ? new RegExp(`^# >>> ${PREPARE_MARKER} taskId=${escapePrepareKey(taskId)} runId=(\\S+)$`)
+    : new RegExp(`^# >>> ${PREPARE_MARKER} taskId=${escapePrepareKey(taskId)} runId=${escapePrepareKey(runId)}$`);
   let removed = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const match = begin.exec(lines[index]);
@@ -560,9 +568,12 @@ export function removePrepareExclusions({ repo, worktree, taskId = 'leaf', runId
       kept.push(lines[index]);
       continue;
     }
-    const end = `# <<< ${PREPARE_MARKER} taskId=${taskId} runId=${match[1]}`;
+    // Exact mode has no capture group: the matched run id is the literal one passed in.
+    const blockRunId = match[1] ?? runId;
+    const end = `# <<< ${PREPARE_MARKER} taskId=${taskId} runId=${blockRunId}`;
     const close = lines.indexOf(end, index + 1);
-    if (close === -1) throw new Error(`unclosed ${PREPARE_MARKER} exclusion block for ${taskId}/${match[1]} in ${file}`);
+    if (close === -1) throw new Error(`unclosed ${PREPARE_MARKER} exclusion block for ${taskId}/${blockRunId} in ${file}`);
+    log(`CLEANUP: removed prepare exclusion block taskId=${taskId} runId=${blockRunId} from ${file}`);
     index = close;
     removed += 1;
   }

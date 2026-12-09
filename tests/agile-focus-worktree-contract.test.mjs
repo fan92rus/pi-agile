@@ -234,16 +234,20 @@ test("focus-only strict validation and verify are clean except for the saved-flo
   assert.deepEqual({ ok: verified.ok, issues: verified.issues }, { ok: true, issues: [] });
 });
 
-test("focus-only failure hook keeps the 60 s retention contract and marks the run id temporary", () => {
+test("focus-only failure hook keeps the 60 s retention contract and binds no hardcoded run id", () => {
   assert.deepEqual(focusDef.hooks, def.hooks, "failure hook copied verbatim from the nine-phase def");
-  const hook = focusDef.hooks.onFail[0];
-  assert.equal(hook.type, "command");
-  assert.equal(hook.timeoutMs, 60000);
-  assert.deepEqual(hook.run.slice(0, 3), ["node", phaseRunner, "cleanup"]);
-  assert.ok(hook.run.includes("TF_MVP_KEEP_WORKTREE=1"));
-  assert.ok(hook.run.includes("TF_MVP_RUN_ID=unknown-run"));
+  for (const candidate of [focusDef.hooks.onFail[0], def.hooks.onFail[0]]) {
+    assert.equal(candidate.type, "command");
+    assert.equal(candidate.timeoutMs, 60000, "the retention hook keeps the 60 s cap");
+    assert.deepEqual(candidate.run.slice(0, 3), ["node", phaseRunner, "cleanup"]);
+    assert.ok(candidate.run.includes("TF_MVP_KEEP_WORKTREE=1"), "the direct failure path retains the worktree");
+    assert.ok(!candidate.run.includes("TF_MVP_RUN_ID=unknown-run"), "no hardcoded run id in either failure hook");
+    assert.ok(!candidate.run.some((part) => part.startsWith("TF_MVP_RUN_ID=")), "either failure hook binds no run id");
+  }
   const source = readFileSync(new URL("../docs/plans/taskflow-pilot/agile-focus-worktree.ts", import.meta.url), "utf8");
-  assert.ok(source.includes("TEMPORARY until run-id binding lands with group 3 / P3 `.4`"), "temporary run id is marked in source");
+  assert.ok(!source.includes("TEMPORARY until run-id binding"), "the temporary run-id note is gone");
+  assert.ok(source.includes("TASKFLOW_DETACHED_CONTROL_RUN_ID"), "the phase-runner run-id derivation is documented in source");
+  assert.ok(source.includes("legacy fallback"), "the documented non-detached fallback survives in source");
 });
 
 test("design.md pinned node -e export writes JSON equal to the direct focus-only builder call", () => {

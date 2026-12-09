@@ -27,7 +27,7 @@ The system MUST expose a focus-only worktree definition with exactly `worktree-p
 #### Scenario: Focus-only failure retains diagnostics
 
 - **WHEN** the focus-only run fails
-- **THEN** its failure hook runs cleanup within 60 seconds with `TF_MVP_KEEP_WORKTREE=1` and a temporary `TF_MVP_RUN_ID=unknown-run`
+- **THEN** its failure hook runs cleanup within 60 seconds with `TF_MVP_KEEP_WORKTREE=1` and binds no hardcoded run id; the run id comes from the phase-runner derivation of `TASKFLOW_DETACHED_CONTROL_RUN_ID`, and non-detached calls keep the documented fallback
 - **AND** no merge, issue close or push is attempted
 
 ### Requirement: Base focus flow stays unchanged
@@ -111,7 +111,7 @@ The system MUST exclude blocker mirrors and Taskflow bookkeeping from the worktr
 #### Scenario: Workspace released
 
 - **WHEN** success cleanup releases the worktree, or `TF_MVP_KEEP_WORKTREE=1` failure cleanup retains it
-- **THEN** only the prepare-added exclusion entries are removed before the durable pointer is written, operator entries are preserved, the retained worktree is not removed by failure cleanup, and no exclusion leaks into other worktrees
+- **THEN** only this run's prepare-added exclusion block is removed before the durable pointer is written, operator entries and other runs' blocks are preserved, the retained worktree is not removed by failure cleanup, and no exclusion leaks into other worktrees
 
 ### Requirement: Agent-owned conflict decision
 
@@ -162,7 +162,7 @@ The system MUST derive `TF_MVP_RUN_ID` from `TASKFLOW_DETACHED_CONTROL_RUN_ID` i
 
 #### Scenario: Explicit binding wins
 
-- **WHEN** the def or the caller passes `TF_MVP_RUN_ID` explicitly, including the failure hook's `TF_MVP_RUN_ID=unknown-run`
+- **WHEN** the def or the caller passes `TF_MVP_RUN_ID` explicitly
 - **THEN** the derivation is skipped and the explicit value is used unchanged
 
 #### Scenario: Non-detached call keeps the fallback
@@ -287,3 +287,22 @@ The system MUST default the `git worktree add` timeout to 120000 ms, MUST keep e
 
 - **WHEN** `TF_MVP_WORKTREE_TIMEOUT_MS` is not a positive integer
 - **THEN** the prepare fails with an error naming the variable
+
+### Requirement: Prepare exclusions are removed run-scoped
+
+The system MUST remove only the exact `taskId`/`runId` marker block from the shared `info/exclude` by default. Removal of older blocks of the same task MUST be an explicit named option that logs each removed block as evidence, never the default.
+
+#### Scenario: Two retained runs clean independently
+
+- **WHEN** two retained runs of one task each hold a marker block and keep-mode cleanup runs for one of them
+- **THEN** only that run's block is removed, the other run's block and operator lines remain, and `git status --porcelain` in the worktree stays clean
+
+#### Scenario: Legacy removal is an explicit named option
+
+- **WHEN** a caller passes the named legacy option
+- **THEN** older blocks of the same task are removed too and each removed block is logged as evidence; without the option the default removes only the exact block
+
+#### Scenario: Non-detached fallback preserved
+
+- **WHEN** cleanup runs without any bound run id in a non-detached call
+- **THEN** the documented unknown-run/legacy fallback behavior is preserved and no new error is introduced

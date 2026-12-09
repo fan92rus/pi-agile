@@ -66,7 +66,12 @@ try {
 
   // Prepare wrote marker-bounded entries into the common info/exclude. Both the success path and
   // TF_MVP_KEEP_WORKTREE=1 remove ONLY those blocks first; operator lines and other tasks stay.
-  removePrepareExclusions({ repo, worktree, taskId, runId, log: (message) => console.log(message) });
+  // Run-scoped removal (agile-focus-worktree 10.2): with TF_MVP_RUN_ID bound (explicit or the
+  // phase-runner derivation from TASKFLOW_DETACHED_CONTROL_RUN_ID) only the exact taskId/runId
+  // block goes. Unset — the documented non-detached fallback, where prepare wrote 'unknown-run'
+  // while this script reads 'legacy' — keeps today's behavior via the named legacyBlocks option.
+  const runIdBound = Boolean(process.env.TF_MVP_RUN_ID);
+  removePrepareExclusions({ repo, worktree, taskId, runId, legacyBlocks: !runIdBound, log: (message) => console.log(message) });
 
   if (process.env.TF_MVP_KEEP_WORKTREE === '1') {
     // Failure containment (agile-focus-worktree 2.3): the retention pointer belongs to cleanup,

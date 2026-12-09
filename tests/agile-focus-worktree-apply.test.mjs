@@ -82,7 +82,7 @@ test('phase-runner derives TF_MVP_RUN_ID from the detached control run id; expli
   const detached = makeFocusFixture(t);
   assert.equal(pointerOf(detached, [], { ...baseEnv, TASKFLOW_DETACHED_CONTROL_RUN_ID: 'probe-run-1' }), 'probe-run-1');
 
-  // An explicit TF_MVP_RUN_ID always wins (the failure hook binds unknown-run this way).
+  // An explicit TF_MVP_RUN_ID always wins (a def binding or caller pair beats the derivation).
   const explicit = makeFocusFixture(t);
   assert.equal(pointerOf(explicit, ['TF_MVP_RUN_ID=explicit-run'], { ...baseEnv, TASKFLOW_DETACHED_CONTROL_RUN_ID: 'probe-run-1' }), 'explicit-run');
 

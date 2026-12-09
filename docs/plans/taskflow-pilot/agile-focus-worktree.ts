@@ -144,7 +144,10 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
       ? { ...phase, dependsOn: [] }
       : { ...phase, dependsOn: [phases[index - 1].id] }),
     // A terminal failure must keep the worktree, the blocker artifacts and a durable pointer.
-    // Same 60 s command-hook cap as the campaign's fatal-path cleanup (campaign.ts).
+    // Same 60 s command-hook cap as the campaign's fatal-path cleanup (campaign.ts). No run id is
+    // bound here: detached runs take TF_MVP_RUN_ID from the phase-runner derivation of
+    // TASKFLOW_DETACHED_CONTROL_RUN_ID (an explicit binding always wins); non-detached calls keep
+    // the scripts' documented legacy fallback (cleanup.mjs legacyBlocks).
     hooks: {
       onFail: [{
         type: "command",
@@ -155,7 +158,6 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
           `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
           `TF_MVP_BRANCH=${branch}`,
           `TF_MVP_TASK_ID={args.issue}`,
-          `TF_MVP_RUN_ID=unknown-run`,
           "TF_MVP_KEEP_WORKTREE=1",
         ],
       }],
@@ -230,8 +232,10 @@ export function buildWorktreeFocusDef(input: WorktreeFocusDefInput) {
     ].map((phase, index, phases) => index === 0
       ? { ...phase, dependsOn: [] }
       : { ...phase, dependsOn: [phases[index - 1].id] }),
-    // Same retention contract as the nine-phase def. TF_MVP_RUN_ID=unknown-run is
-    // TEMPORARY until run-id binding lands with group 3 / P3 `.4`.
+    // Same retention contract as the nine-phase def. No run id is bound here: detached runs take
+    // TF_MVP_RUN_ID from the phase-runner derivation of TASKFLOW_DETACHED_CONTROL_RUN_ID (an
+    // explicit binding always wins); non-detached calls keep the scripts' documented legacy
+    // fallback (cleanup.mjs legacyBlocks).
     hooks: {
       onFail: [{
         type: "command",
@@ -242,7 +246,6 @@ export function buildWorktreeFocusDef(input: WorktreeFocusDefInput) {
           `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
           `TF_MVP_BRANCH=${branch}`,
           `TF_MVP_TASK_ID={args.issue}`,
-          `TF_MVP_RUN_ID=unknown-run`,
           "TF_MVP_KEEP_WORKTREE=1",
         ],
       }],
