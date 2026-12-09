@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { contractShapeErrors, contractViolations } from "taskflow-core/contract";
 
 const flowPath = new URL("../docs/plans/taskflow-pilot/agile-focus.json", import.meta.url);
 const flow = JSON.parse(readFileSync(flowPath, "utf8"));
 const phase = (id) => flow.phases.find((p) => p.id === id);
+const resetScript = fileURLToPath(new URL("../docs/plans/taskflow-pilot/reset-blockers.mjs", import.meta.url));
 
 test("agile-focus review gates keep only verdict and blockers in the output contract", () => {
   for (const id of ["plan-review", "work-review"]) {
@@ -41,5 +46,38 @@ test("agile-focus reviewer prompts say informational fields are unvalidated", ()
     const task = phase(id).task;
     assert.match(task, /`minors` and `checks` are informational only and may be strings or objects/, `${id}: prompt documents unvalidated fields`);
     assert.match(task, /blockers.*MUST contain objects/, `${id}: prompt still requires structured blockers`);
+  }
+});
+
+test("agile-focus paths are explicit and independent of the run cwd", () => {
+  assert.ok(flow.args.blockerDir, "blockerDir is a required flow argument");
+  assert.deepEqual(phase("work-gates").run, ["git", "-C", "{args.issueCwd}", "diff", "--check"]);
+  const raw = JSON.stringify(flow);
+  assert.ok(!raw.includes("D:/tmp/agile-focus-blockers"), "no global blocker path remains");
+  for (const [id, file] of [["plan-author", "plan.json"], ["plan-review", "plan.json"], ["work-author", "work.json"], ["work-review", "work.json"]]) {
+    const task = phase(id).task;
+    assert.ok(task.includes(`{args.blockerDir}/${file}`), `${id}: blocker mirror uses blockerDir`);
+  }
+  assert.ok(phase("work-review").task.includes("git -C {args.issueCwd} diff"), "work reviewer inspects the target repo diff");
+});
+
+test("reset-blockers removes only an issue dir under .pi/agile-focus-blockers", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "agile-focus-reset-"));
+  try {
+    const dir = path.join(root, ".pi", "agile-focus-blockers", "issue-1");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "plan.json"), "stale");
+    const out = execFileSync(process.execPath, [resetScript, dir], { encoding: "utf8" });
+    assert.match(out, /BLOCKERS_RESET/);
+    assert.equal(existsSync(dir), false, "stale issue dir was removed");
+
+    const outside = path.join(root, "outside");
+    mkdirSync(outside, { recursive: true });
+    const sentinel = path.join(outside, "keep.txt");
+    writeFileSync(sentinel, "keep");
+    assert.throws(() => execFileSync(process.execPath, [resetScript, outside], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+    assert.equal(existsSync(sentinel), true, "unsafe path was refused without deleting anything");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

@@ -66,7 +66,14 @@ per-run blackboard: reviewer первым делом пишет ключ `plan-b
 `work-blockers`, author при повторном входе первым делом его читает. Файл-зеркало
 `D:/tmp/agile-focus-blockers/<issue>.plan.json` или `.work.json` пишется тем же
 reviewer через `write` и читается как fallback; он нужен для postmortem и на
-случай недоступности `ctx_*`. Файл вне репо, campaign diff остаётся чистым.
+случай недоступности `ctx_*`. Адрес файла — `{args.blockerDir}/plan.json` или
+`{args.blockerDir}/work.json`, где `blockerDir` — абсолютный каталог конкретной
+задачи внутри её репозитория, например
+`D:/Documents/Repositories/NewLampac/ReLampa/.pi/agile-focus-blockers/relampa-ixyk/`.
+Каталог `.pi/` игнорируется git, поэтому campaign diff остаётся чистым.
+Перед каждым новым запуском удаляй только каталог этой задачи **до** вызова
+`taskflow`: `onBlock: retry` внутри уже идущего рана должен сохранять свежие
+записки, поэтому очистку нельзя делать фазой флоу.
 Ран `mxeh0fbt-018d4d` сломался потому, что `ctx_*` не были в whitelist: теперь
 они явно перечислены в `tools` фаз, а `phase.tools` имеет приоритет над
 frontmatter агента.
@@ -87,14 +94,21 @@ taskflow({ action: "save", name: "agile-focus",
 
 ```text
 taskflow({
-  action: "run", name: "agile-focus", cwd: "<repo с кодом>",
+  action: "run", name: "agile-focus",
   args: {
     issue: "<br-issue-id>",
-    issueCwd: "<repo где читается br>",
-    gateCommand: "<полный гейт репозитория>",
+    issueCwd: "<абсолютный repo где читается br>",
+    blockerDir: "<абсолютный repo с кодом>/.pi/agile-focus-blockers/<br-issue-id>",
+    gateCommand: "<полный гейт с абсолютными путями>",
     planSeed: "<обязательные правки после прошлого review + owner-run pending>
   }
 })
+```
+
+Перед новым запуском очисти записки только этой задачи:
+
+```text
+node D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/reset-blockers.mjs "<blockerDir>"
 ```
 
 `scope` из `agile-focus` удалён: файлы выводятся из issue, call graph и требований полного
@@ -107,9 +121,12 @@ taskflow({
 полный `npm test`/`test:serial`, push), помечай как `owner-run/pending` с точной
 командой и владельцем; они не are блокерами work-цикла.
 
-`cwd` — репозиторий, где находятся файлы; `issueCwd` — репозиторий, где `br show`
-находит issue (например, для `relampa-*` это ReLampa). Перед work-review флоу
-выполняет детерминированный `git diff --check`. Пределы: `retry.max: 3` на
+Не опирайся на `cwd` рана: detached-ран может остаться привязанным к pi-agile.
+`issueCwd` — абсолютный путь, где `br show` находит issue (например, для
+`relampa-*` это ReLampa); `blockerDir` и `gateCommand` тоже передаются абсолютными
+путями. Перед work-review флоу выполняет детерминированный
+`git -C {args.issueCwd} diff --check`, а reviewer смотрит diff через
+`git -C {args.issueCwd} diff`. Пределы: `retry.max: 3` на
 каждый цикл, `budget.maxUSD: 5`, явные `timeout` на фазы. Флоу **не делает**
 commit, push и br close: после `VERDICT: PASS` оркестратор сам смотрит diff,
 прогоняет гейт при необходимости, делает точечный коммит и закрывает issue.
