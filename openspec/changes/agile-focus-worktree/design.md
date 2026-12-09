@@ -2,13 +2,13 @@
 
 ## Context
 
-`agile-focus.json` defines six phases and its final phase explicitly states that no commit, push or issue close was performed. It also hardcodes a `D:/tmp` log example in `work-author`, which stays untouched. `agile_run` builds an inline per-leaf def with `buildLeaf` (`extensions/pi-agile/campaign.ts:281`), owns the merge-lock path (`:241`), derives order from br `blocks` (`:39-58`, `:226-235`), keeps merge/br/tail phases for resume (`:291`) and adds integration plus report at `:340-360`. Existing `merge.mjs` is not reusable unchanged for focus leaves: it requires `TF_MVP_FILES_HINT` (`:163`), resolves only marker unions before aborting unresolved conflicts (`:265-300`), and rebases the worktree itself (`:254`). `br-owner.mjs` requires a real merge commit before closing (`:19-25`); `br-export.mjs` pushes whenever a remote exists (`:43`). `campaign/report.mjs:38-69` reads `repo/.pi/taskflows/results/<taskId>.<runId>.json` and requires `status: merged`, `merged: true` and `brClosed: true`; `mvp/scripts/report.mjs:74-95` writes that contract and `mvp/scripts/cleanup.mjs:22-47,67-77` exports it and releases the workspace safely. `preflight.mjs` exports `acquireWorkspace`, `checkDependencyTree`, `dependencyTreeEntries` and `releaseWorkspace` (`:399,87,99,456`) and creates the `node_modules` junction required for in-worktree gates (`:538-562`). Merge serialization lives in `phase-runner.mjs:24-27` through `withLock` from `merge-lock.mjs`. Saved-flow composition appears at `taskflow/packages/pi-taskflow/skills/taskflow/advanced.md:280-281` inside a `flow.repeat` example; the one-shot form is validated by `taskflow verify`. The `cwd: "worktree"` keyword is a throwaway worktree removed when its phase ends (`:310-331`). Model validation probes live at `extensions/pi-agile/launch.ts:308-315`. No Taskflow fork change is needed.
+`agile-focus.json` defines six phases, requires caller-supplied `taskText` as its only requirements source, and its final phase explicitly states that no commit, push or issue close was performed. Plan authorization comes from planner/reviewer PASS agreement on the OpenSpec change; no approval phase or spec-file fingerprint is part of the base flow. It also hardcodes a `D:/tmp` log example in `work-author`, which stays untouched. `agile_run` builds an inline per-leaf def with `buildLeaf` (`extensions/pi-agile/campaign.ts:281`), owns the merge-lock path (`:241`), derives order from br `blocks` (`:39-58`, `:226-235`), keeps merge/br/tail phases for resume (`:291`) and adds integration plus report at `:340-360`. Existing `merge.mjs` is not reusable unchanged for focus leaves: it requires `TF_MVP_FILES_HINT` (`:163`), resolves only marker unions before aborting unresolved conflicts (`:265-300`), and rebases the worktree itself (`:254`). `br-owner.mjs` requires a real merge commit before closing (`:19-25`); `br-export.mjs` pushes whenever a remote exists (`:43`). `campaign/report.mjs:38-69` reads `repo/.pi/taskflows/results/<taskId>.<runId>.json` and requires `status: merged`, `merged: true` and `brClosed: true`; `mvp/scripts/report.mjs:74-95` writes that contract and `mvp/scripts/cleanup.mjs:22-47,67-77` exports it and releases the workspace safely. `preflight.mjs` exports `acquireWorkspace`, `checkDependencyTree`, `dependencyTreeEntries` and `releaseWorkspace` (`:399,87,99,456`) and creates the `node_modules` junction required for in-worktree gates (`:538-562`). Merge serialization lives in `phase-runner.mjs:24-27` through `withLock` from `merge-lock.mjs`. Saved-flow composition appears at `taskflow/packages/pi-taskflow/skills/taskflow/advanced.md:280-281` inside a `flow.repeat` example; the one-shot form is validated by `taskflow verify`. The `cwd: "worktree"` keyword is a throwaway worktree removed when its phase ends (`:310-331`). Model validation probes live at `extensions/pi-agile/launch.ts:308-315`. No Taskflow fork change is needed.
 
 ## Goals / Non-Goals
 
 **Goals:**
 
-- Run one br issue through an isolated worktree with the unchanged `agile-focus` cycle.
+- Run one caller-supplied task text (typically read from a br issue by the caller) through an isolated worktree with the unchanged, text-only `agile-focus` cycle.
 - Let an agent decide every conflict while deterministic, locked phases apply the decision and close/push the result.
 - Keep the existing leaf result contract and dependency-safe worktree ownership.
 - Turn `agile_run` into an orchestrator over these runs without losing dependency order, merge serialization, campaign integration or the campaign verdict.
@@ -25,25 +25,29 @@
 
 ## Authoritative argument contract
 
+Outer args (from `docs/plans/taskflow-pilot/agile-focus-worktree.ts`, pinned by `tests/agile-focus-worktree-contract.test.mjs`):
+
 | Arg | Meaning |
 |---|---|
-| `issue` | br issue id passed verbatim to the focus sub-flow |
+| `issue` | br issue id for the outer merge/br/report bookkeeping only; NOT passed to the nested focus flow |
 | `repoCwd` | Absolute repository root where master and the merge lock live |
 | `worktreeCwd` | Absolute literal worktree path used as cwd only by `focus`, `merge-agent` and `focus-merge`; bound to the base flow's `issueCwd` |
 | `blockerDir` | Absolute blocker mirror path under the worktree, excluded via common git dir |
-| `gateCommand` | Launch-bound full gate command: in `focus` it executes with `worktreeCwd`; in `post-merge-gate` the same command executes with `repoCwd` (the base repo) on the verified merged master SHA |
-| `openspecSlug` | OpenSpec change slug bound verbatim to the nested base flow; an empty value lets the base planner derive it from `issue` |
-| `freezeScript` | Absolute path to the OpenSpec freeze helper, bound verbatim to the nested base flow |
+| `gateCommand` | Launch-bound full gate command: in `focus` it executes with `worktreeCwd`; in `post-merge-gate` the same command executes with `repoCwd` (the base repo) on the verified merged master commit |
+| `taskText` | Required caller-supplied requirement text; the nested base flow's only requirements source, bound verbatim |
+| `openspecSlug` | OpenSpec change slug bound verbatim to the nested base flow; an empty value lets the base planner derive it from `taskText` |
 | `flowSource` | Absolute path to the source `agile-focus.json` used by the nested base flow's save step |
-| `planSeed` | Optional planning seed; no hard file allowlist |
+| `planSeed` | Optional authoritative planning seed from prior review and owner decisions; no hard file allowlist |
 | `mergeModel` | Explicit model id checked against the live registry before worktree creation |
 | `push` | Boolean; default `false`, maps to `TF_MVP_PUSH=0`, `true` maps to `TF_MVP_PUSH=1` |
 
-The nested `flow { use: 'agile-focus' }` binds every argument declared by the current base flow: `issue`, `issueCwd` (from `worktreeCwd`), `blockerDir`, `gateCommand`, `planSeed`, `openspecSlug`, `freezeScript` and `flowSource`. The three OpenSpec-cycle arguments were added to the base flow after this change was first written; binding them is an amendment to this argument table, not a change to the owner decisions.
+The nested `flow { use: 'agile-focus' }` binds exactly the seven args declared by the current text-only base flow: `taskText`, `issueCwd` (from `worktreeCwd`), `blockerDir`, `gateCommand`, `openspecSlug`, `flowSource` and `planSeed`. The earlier issue-and-helper argument table is superseded: no issue id, helper path, approval stage or hash-based spec-identity step is passed to the nested flow. Planner/reviewer PASS agreement with `specFiles` is the plan authorization. Every SHA reference remaining in this change means a git commit identity for the locked merge and post-merge gate, never a spec-file fingerprint.
 
 Cwd mapping: `focus`, `merge-agent` and `focus-merge` run with `worktreeCwd`; `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup` run with `repoCwd` while receiving the worktree path through env. The outer phases do not share one cwd: the pre-merge gate reads the worktree, the post-merge gate and its `gateCommand` read the base repo at the verified master SHA, and the br/report phases operate on master. The base flow's inherited `D:/tmp` log example is a known, unchanged detail and is not covered by the no-new-hardcoded-path rule.
 
 ## Decisions
+
+Owner decision for this amendment, verbatim: "Owner decision: this is an OpenSpec amendment only. Base agile-focus stays text-only with six phases and adversarial plan-review; no human approval, no freeze. Do not start worktree groups 2-7. Builder and contract test are read-only reference unless a gate fails. Parent handles commit, push and br close."
 
 1. **Compose, do not copy.** The outer def uses `{"type":"flow","use":"agile-focus","with":{...}}`. This preserves the single source of truth for plan/work review and keeps the base flow untouched. Alternative considered: `expand` with `expandMode: "graft"` would show inner phases in the parent TUI but needs an inline copy and would drift. Rejected for MVP.
 2. **Persistent literal worktree owned by existing boundary.** A new `workspace-prepare.mjs` calls an additive `prepareWorkspace` export on `preflight.mjs` that wraps `acquireWorkspace`, the `node_modules` junction creation, `checkDependencyTree` and `base-sha.txt`. A linked worktree's `.git` is a file, so exclusions go through `git rev-parse --git-path info/exclude`. Cleanup reuses `releaseWorkspace`, which unlinks the junction before `git worktree remove` and checks `assertDependencyTreeIntact` so a Windows recursive delete cannot empty the base repo's `node_modules`. Each outer phase uses a literal absolute cwd chosen by the mapping under the argument table.
@@ -82,4 +86,4 @@ Cwd mapping: `focus`, `merge-agent` and `focus-merge` run with `worktreeCwd`; `p
 
 ## Open Questions
 
-None. Owner decisions captured in this change: base `agile-focus` unchanged, local merge by default with opt-in push, and agent-owned conflict resolution with optional intercom consultation.
+None. Owner decisions captured in this change: base `agile-focus` unchanged and text-only with six phases and adversarial plan-review; planner/reviewer agreement on the OpenSpec change is authoritative and no human approval phase exists; local merge by default with opt-in push; the merge agent owns conflict decisions with optional intercom consultation; no commit, push or br close inside the flow. This amendment changes only planning text; groups 2–7 are not started.

@@ -13,7 +13,7 @@ The system MUST dispatch every eligible open leaf of a br epic through one isola
 #### Scenario: Campaign start
 
 - **WHEN** `agile_run action=start` is called for an epic with open leaves
-- **THEN** each selected leaf is represented by a worktree-backed run that composes the saved `agile-focus` flow
+- **THEN** each selected leaf is represented by a worktree-backed run that composes the saved text-only `agile-focus` flow with exactly `taskText`, `issueCwd` (from `worktreeCwd`), `blockerDir`, `gateCommand`, `openspecSlug`, `flowSource` and `planSeed` bound from the caller-supplied task text
 
 #### Scenario: Campaign plan
 

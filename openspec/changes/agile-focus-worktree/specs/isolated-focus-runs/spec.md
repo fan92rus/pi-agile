@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Runs one br issue through the existing agile-focus reviews in a dedicated worktree, then applies an agent-decided merge into master under the existing merge lock, with explicit publication control and a durable leaf result.
+Runs one caller-supplied task text through the existing text-only agile-focus reviews in a dedicated worktree, then applies an agent-decided merge into master under the existing merge lock, with explicit publication control and a durable leaf result.
 
 ## ADDED Requirements
 
 ### Requirement: Base focus flow stays unchanged
 
-The system MUST keep the saved `agile-focus` definition and its six-phase contract unchanged; the isolated path composes it as a nested stage by reference rather than copying or editing its phases.
+The system MUST keep the saved `agile-focus` definition and its six-phase, text-only contract unchanged; the isolated path composes it as a nested stage by reference rather than copying or editing its phases.
 
 #### Scenario: Isolated path launches
 
@@ -18,7 +18,21 @@ The system MUST keep the saved `agile-focus` definition and its six-phase contra
 #### Scenario: Direct focus run remains available
 
 - **WHEN** a direct `agile-focus` run is started without the worktree option
-- **THEN** it behaves as before: no worktree, no commit, no push and no issue close, including its inherited log example
+- **THEN** it behaves as before: text-only input, no worktree, no commit, no push and no issue close, including its inherited log example
+
+### Requirement: Nested plan authorization stays text-only
+
+The system MUST treat the base flow's planner/reviewer PASS agreement on the OpenSpec change, including its informational `specFiles` list, as the only plan authorization for the nested focus stage. The isolated path MUST NOT add a human approval phase, pass an issue id as a requirements source to the nested flow, or require a hash-based spec-identity check.
+
+#### Scenario: Nested review passes
+
+- **WHEN** the nested adversarial plan-review returns PASS with empty blockers
+- **THEN** that agreement authorizes the nested worker and the isolated path adds no approval phase or hash gate
+
+#### Scenario: Issue body becomes text before launch
+
+- **WHEN** the caller reads a br issue and launches the isolated run
+- **THEN** the nested flow receives only the resulting `taskText` and never an issue id as a live argument
 
 ### Requirement: Worktree isolation
 
@@ -41,12 +55,13 @@ The system MUST create a dedicated git worktree through the existing workspace b
 
 ### Requirement: Focus stage is one composing unit
 
-The system MUST invoke the unchanged saved `agile-focus` flow as one nested stage with bound issue path, worktree path, blocker directory, gate command, plan seed and the OpenSpec-cycle arguments `openspecSlug`, `freezeScript` and `flowSource` declared by the current base flow.
+The system MUST invoke the unchanged saved `agile-focus` flow as one nested stage binding exactly the seven arguments declared by the current base flow: `taskText`, `issueCwd` (from `worktreeCwd`), `blockerDir`, `gateCommand`, `openspecSlug`, `flowSource` and `planSeed`.
 
 #### Scenario: Stage arguments bound
 
 - **WHEN** the outer flow starts its focus stage
-- **THEN** the inner focus run reads the issue and sees the diff from the worktree, not from the invoking session's cwd, with `openspecSlug`, `freezeScript` and `flowSource` bound to the same values as the outer run
+- **THEN** the inner focus run reads the caller-supplied `taskText` as its only requirements source and sees the diff from the worktree as `issueCwd`, not from the invoking session's cwd
+- **AND** `blockerDir`, `gateCommand`, `openspecSlug`, `flowSource` and `planSeed` are bound to the same values as the outer run, with no other nested contract argument
 
 #### Scenario: Gate execution location
 
