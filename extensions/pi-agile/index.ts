@@ -9,7 +9,7 @@ import { deliverLeafFailure, type WakeContext, type WakePi } from "./leaf-wake.t
 import { statusReport } from "./status.ts";
 import { installTaskflowAssets, packageRoot, readVersion } from "./taskflow-install.ts";
 import { formatRunStateDiagnostic } from "./run-state-diagnostic.ts";
-import { getTaskflowHost, taskflowLaunchTool } from "./taskflow-launch.ts";
+import { detachedViewKey, getTaskflowHost, restoreDetachedRuns, taskflowLaunchTool } from "./taskflow-launch.ts";
 
 function textResult(text: string) {
   return { content: [{ type: "text" as const, text }] };
@@ -19,6 +19,9 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   const root = packageRoot();
   const version = readVersion(root);
   const campaignCwds = new Map<string, string>();
+  // One detached view per (session, run): runs this session already attached (launch or restore)
+  // are skipped on session_start restore, so a Pi restart never stacks a second view on a run.
+  const attachedViews = new Set<string>();
   const runCwd = (cwd: string | undefined, runId: string | undefined, fallback: string) =>
     resolve(fallback, cwd?.trim() || (runId && campaignCwds.get(runId.trim())) || ".");
 
@@ -99,6 +102,14 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
         const cwd = resolve(ctx.cwd);
         const host = await getTaskflowHost(pi, cwd, wakeSurfaces());
         const runs = host.listRuns?.() ?? host.list?.() ?? [];
+        // Restore detached runs BEFORE the watcher block: a watcher-bind failure must not skip
+        // restore, and each run degrades independently inside restoreDetachedRuns (failed list).
+        const restored = await restoreDetachedRuns(host, runs, {
+          cwd, sessionId: ctx.sessionManager.getSessionId(), ui: ctx.ui, seen: attachedViews, options: { emitResult: false },
+        });
+        for (const failure of restored.failed) {
+          diagnose(`pi-agile: detached run ${failure.runId} was not restored to the UI after restart: ${failure.message}`);
+        }
         const active = runs.filter((run) => run.status === "running"
           && run.flowName.startsWith("agile-campaign-")
           && resolve(run.cwd) === cwd);
@@ -145,6 +156,8 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       const result = await runLaunch(params, { cwd: ctx.cwd, ui: ctx.ui, getHost: (cwd) => getTaskflowHost(pi, cwd, wakeSurfaces()) });
       if (result.action === "start") {
         campaignCwds.set(result.runId, result.cwd);
+        // attachLaunchedRun succeeded: the view exists, so restore must not stack a second one.
+        if (result.attached === true) attachedViews.add(detachedViewKey(ctx.sessionManager.getSessionId(), result.runId));
         await bindFailureWatcher(result.cwd);
       }
       return textResult(JSON.stringify(result, null, 2));
@@ -168,6 +181,11 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       const run = taskflowLaunchTool(pi, { cwd: runCwd(params.cwd, params.runId, ctx.cwd), ui: ctx.ui }, undefined, wakeSurfaces());
       const result = await run(params);
       if (!result.ok) throw new Error(result.error.message);
+      if ((params.action ?? "start") === "start" && params.ownership === "detached") {
+        // host.launch attaches the view itself when attachUi is set, so a detached start is
+        // already attached: record it so session_start restore does not stack a second view.
+        attachedViews.add(detachedViewKey(ctx.sessionManager.getSessionId(), result.result.runId));
+      }
       return textResult(JSON.stringify(result, null, 2));
     },
   });

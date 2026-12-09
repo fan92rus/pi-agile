@@ -123,9 +123,18 @@ export async function launchTaskflow(
   }
 }
 
-/** Detached campaign state can outlive its process; only such runs need a pid liveness check. */
-export function isLiveCampaignRun(run: { status: string; flowName: string; detached?: boolean; pid?: unknown }): boolean {
-  if (run.status !== "running" || !run.flowName.startsWith("agile-campaign-")) return false;
+/** Stable dedupe key: at most one detached view per (session, run). A run this session already
+ *  attached (launch or restore) must never get a second view after a Pi restart. */
+export function detachedViewKey(sessionId: string, runId: string): string {
+  return `${sessionId}\u0000${runId}`;
+}
+
+/** Liveness of a run by its own state: non-running is dead; a non-detached run is owned by the host
+ *  process and is live while running; a detached run is live only while its runner pid answers
+ *  signal 0 (EPERM = pid owned by another user = alive). Shared by the campaign duplicate guard
+ *  (via isLiveCampaignRun) and the session_start detached-run restore. */
+export function isLiveDetachedRun(run: { status: string; detached?: boolean; pid?: unknown }): boolean {
+  if (run.status !== "running") return false;
   if (!run.detached) return true;
   if (!Number.isInteger(run.pid) || (run.pid as number) < 1) return false;
   try {
@@ -134,6 +143,55 @@ export function isLiveCampaignRun(run: { status: string; flowName: string; detac
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/** Detached campaign state can outlive its process; only such runs need a pid liveness check. */
+export function isLiveCampaignRun(run: { status: string; flowName: string; detached?: boolean; pid?: unknown }): boolean {
+  return run.flowName.startsWith("agile-campaign-") && isLiveDetachedRun(run);
+}
+
+/** Candidate shape the restore selection reads: runId/cwd/status/detached/pid only. flowName is
+ *  deliberately absent - restore covers every live detached run in cwd, not just agile-campaign-*. */
+export interface DetachedRunCandidate {
+  runId: string;
+  status: string;
+  cwd: string;
+  detached?: boolean;
+  pid?: unknown;
+}
+
+export interface DetachedRunRestoreOutcome {
+  restored: string[];
+  failed: Array<{ runId: string; message: string }>;
+}
+
+/** Re-attach detached runs still running in opts.cwd after a Pi restart. Selection is flow-name-free
+ *  (any live detached run in cwd), skips runs this session already attached (detachedViewKey in
+ *  opts.seen, recorded after each success), and attaches with the caller's options - emitResult:false
+ *  keeps a restored view from replaying a terminal result the session already reported. Per-run
+ *  failures degrade into `failed`; one bad run never skips the rest. */
+export async function restoreDetachedRuns(
+  host: TaskflowHost,
+  runs: readonly DetachedRunCandidate[],
+  opts: { cwd: string; sessionId: string; ui: TaskflowUi; seen: Set<string>; options?: { emitResult?: boolean } },
+): Promise<DetachedRunRestoreOutcome> {
+  const restored: string[] = [];
+  const failed: Array<{ runId: string; message: string }> = [];
+  const cwd = resolve(opts.cwd);
+  for (const run of runs) {
+    if (run.status !== "running" || run.detached !== true || resolve(run.cwd) !== cwd) continue;
+    if (!isLiveDetachedRun(run)) continue;
+    const key = detachedViewKey(opts.sessionId, run.runId);
+    if (opts.seen.has(key)) continue;
+    try {
+      await host.attach(run.runId, opts.ui, opts.options ?? {});
+      opts.seen.add(key);
+      restored.push(run.runId);
+    } catch (error) {
+      failed.push({ runId: run.runId, message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return { restored, failed };
 }
 
 export interface TaskflowLaunchInput {
