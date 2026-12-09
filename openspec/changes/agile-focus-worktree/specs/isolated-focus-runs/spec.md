@@ -41,12 +41,12 @@ The system MUST create a dedicated git worktree through the existing workspace b
 
 ### Requirement: Focus stage is one composing unit
 
-The system MUST invoke the unchanged saved `agile-focus` flow as one nested stage with bound issue path, worktree path, blocker directory, gate command and plan seed.
+The system MUST invoke the unchanged saved `agile-focus` flow as one nested stage with bound issue path, worktree path, blocker directory, gate command, plan seed and the OpenSpec-cycle arguments `openspecSlug`, `freezeScript` and `flowSource` declared by the current base flow.
 
 #### Scenario: Stage arguments bound
 
 - **WHEN** the outer flow starts its focus stage
-- **THEN** the inner focus run reads the issue and sees the diff from the worktree, not from the invoking session's cwd
+- **THEN** the inner focus run reads the issue and sees the diff from the worktree, not from the invoking session's cwd, with `openspecSlug`, `freezeScript` and `flowSource` bound to the same values as the outer run
 
 #### Scenario: Gate execution location
 

@@ -2,7 +2,7 @@
 
 ## 1. Flow contract and composition
 
-- [ ] 1.1 Add an `agile-focus-worktree` def builder with phases `worktree-prepare`, `focus`, `merge-agent`, `focus-merge`, `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup`; add `tests/agile-focus-worktree-contract.test.mjs` and verify with `taskflow verify` that `flow { use }` binds every arg, `strictInterpolation` catches a missing ref, locked phase order resolves, no plan/work/review phase id was copied and the base flow is unchanged by reference.
+- [ ] 1.1 Add an `agile-focus-worktree` def builder with phases `worktree-prepare`, `focus`, `merge-agent`, `focus-merge`, `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup`; add `tests/agile-focus-worktree-contract.test.mjs` and verify with `taskflow verify` that `flow { use }` binds every arg declared by the current base flow (`issue`, `issueCwd` from `worktreeCwd`, `blockerDir`, `gateCommand`, `planSeed`, `openspecSlug`, `freezeScript`, `flowSource`), `strictInterpolation` catches a missing ref, locked phase order resolves, no plan/work/review phase id was copied and the base flow is unchanged by reference.
 - [ ] 1.2 Pin the authoritative arg table from `design.md` in that contract test, including `worktreeCwd` → base-flow `issueCwd` and the corrected cwd split (`focus`, `merge-agent` and `focus-merge` in `worktreeCwd`; `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup` in `repoCwd`); leave installed-copy byte equality to `release.ps1` layer 4 rather than adding a competing pin.
 
 ## 2. Worktree ownership and safety

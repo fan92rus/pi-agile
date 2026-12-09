@@ -32,9 +32,14 @@
 | `worktreeCwd` | Absolute literal worktree path used as cwd only by `focus`, `merge-agent` and `focus-merge`; bound to the base flow's `issueCwd` |
 | `blockerDir` | Absolute blocker mirror path under the worktree, excluded via common git dir |
 | `gateCommand` | Launch-bound full gate command: in `focus` it executes with `worktreeCwd`; in `post-merge-gate` the same command executes with `repoCwd` (the base repo) on the verified merged master SHA |
+| `openspecSlug` | OpenSpec change slug bound verbatim to the nested base flow; an empty value lets the base planner derive it from `issue` |
+| `freezeScript` | Absolute path to the OpenSpec freeze helper, bound verbatim to the nested base flow |
+| `flowSource` | Absolute path to the source `agile-focus.json` used by the nested base flow's save step |
 | `planSeed` | Optional planning seed; no hard file allowlist |
 | `mergeModel` | Explicit model id checked against the live registry before worktree creation |
 | `push` | Boolean; default `false`, maps to `TF_MVP_PUSH=0`, `true` maps to `TF_MVP_PUSH=1` |
+
+The nested `flow { use: 'agile-focus' }` binds every argument declared by the current base flow: `issue`, `issueCwd` (from `worktreeCwd`), `blockerDir`, `gateCommand`, `planSeed`, `openspecSlug`, `freezeScript` and `flowSource`. The three OpenSpec-cycle arguments were added to the base flow after this change was first written; binding them is an amendment to this argument table, not a change to the owner decisions.
 
 Cwd mapping: `focus`, `merge-agent` and `focus-merge` run with `worktreeCwd`; `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup` run with `repoCwd` while receiving the worktree path through env. The outer phases do not share one cwd: the pre-merge gate reads the worktree, the post-merge gate and its `gateCommand` read the base repo at the verified master SHA, and the br/report phases operate on master. The base flow's inherited `D:/tmp` log example is a known, unchanged detail and is not covered by the no-new-hardcoded-path rule.
 

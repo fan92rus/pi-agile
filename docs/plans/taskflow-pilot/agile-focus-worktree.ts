@@ -1,0 +1,135 @@
+// Outer def for one isolated br leaf: the unchanged `agile-focus` flow is composed
+// by reference, and every mutation of master happens in a deterministic script phase.
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export interface AgileFocusWorktreeDefInput {
+  issue: string;
+  repoCwd: string;
+  worktreeCwd: string;
+  blockerDir: string;
+  gateCommand: string;
+  planSeed: string;
+  openspecSlug: string;
+  freezeScript: string;
+  flowSource: string;
+  mergeModel: string;
+  push?: boolean;
+}
+
+const slash = (value: string) => value.replaceAll("\\", "/");
+const phaseRunner = slash(fileURLToPath(new URL("./mvp/scripts/phase-runner.mjs", import.meta.url)));
+
+/** Build the nine-phase `agile-focus-worktree` def from fully resolved input paths. */
+export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
+  const repoCwd = slash(path.resolve(input.repoCwd));
+  const worktreeCwd = slash(path.resolve(input.worktreeCwd));
+  const mergeLock = `${repoCwd}/.git/tf-agile-focus-worktree.lock`;
+  const branch = `tf-focus/${input.issue}`;
+
+  const script = (id: string, phaseName: string, cwd: string, env: string[]) => ({
+    id,
+    type: "script",
+    cwd,
+    run: ["node", phaseRunner, phaseName, ...env],
+  });
+
+  return {
+    name: "agile-focus-worktree",
+    version: 1,
+    description: "One br issue in an isolated worktree, then an agent-decided, locked merge into master.",
+    concurrency: 1,
+    strictInterpolation: true,
+    args: {
+      issue: { description: "br issue id passed verbatim to the focus sub-flow" },
+      repoCwd: { description: "Absolute repository root where master and the merge lock live" },
+      worktreeCwd: { description: "Absolute worktree path used by focus, merge-agent and focus-merge" },
+      blockerDir: { description: "Absolute blocker mirror path under the worktree" },
+      gateCommand: { description: "Full gate command, in the worktree for focus and on master after merge" },
+      openspecSlug: { type: "string", default: "", description: "OpenSpec change slug bound to the nested flow" },
+      freezeScript: { type: "string", required: true, description: "Absolute path to the OpenSpec freeze helper" },
+      flowSource: { type: "string", required: true, description: "Absolute path to the source agile-focus.json" },
+      planSeed: { default: "", description: "Authoritative planning seed from prior review and owner decisions" },
+      mergeModel: { description: "Explicit model id for the merge agent" },
+      push: { type: "boolean", default: false, description: "Opt-in publication; false maps to TF_MVP_PUSH=0" },
+    },
+    phases: [
+      script("worktree-prepare", "workspace-prepare", repoCwd, [
+        `TF_MVP_TASK_ID={args.issue}`,
+        `TF_MVP_REPO={args.repoCwd}`,
+        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        `TF_MVP_BRANCH=${branch}`,
+        `TF_MVP_BLOCKER_DIR={args.blockerDir}`,
+      ]),
+      {
+        id: "focus",
+        type: "flow",
+        use: "agile-focus",
+        with: {
+          issue: "{args.issue}",
+          issueCwd: "{args.worktreeCwd}",
+          blockerDir: "{args.blockerDir}",
+          gateCommand: "{args.gateCommand}",
+          planSeed: "{args.planSeed}",
+          openspecSlug: "{args.openspecSlug}",
+          freezeScript: "{args.freezeScript}",
+          flowSource: "{args.flowSource}",
+        },
+        cwd: worktreeCwd,
+        output: "json",
+        dependsOn: ["worktree-prepare"],
+      },
+      {
+        id: "merge-agent",
+        type: "agent",
+        agent: "worker",
+        model: input.mergeModel,
+        tools: ["bash", "read", "write", "edit", "intercom", "contact_supervisor"],
+        cwd: worktreeCwd,
+        timeout: 1800000,
+        output: "json",
+        dependsOn: ["focus"],
+        task: "You decide every textual and semantic conflict for issue {args.issue} inside {args.worktreeCwd}. Inspect the focus result at {steps.focus.output}, write each resolution with its evidence to .taskflow-mvp/focus-merge-decisions.json, and return a JSON verdict. Never mutate master, never call br directly, and never push. You may consult the launching session with intercom, but you must not wait for an answer or delegate the verdict: record your own decision with evidence even if no answer arrives. The gate command {args.gateCommand} runs later on the verified master commit, not by you.",
+      },
+      script("focus-merge", "focus-merge", worktreeCwd, [
+        `TF_MVP_TASK_ID={args.issue}`,
+        `TF_MVP_REPO={args.repoCwd}`,
+        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        `TF_MVP_MERGE_LOCK=${mergeLock}`,
+      ]),
+      script("post-merge-gate", "post-merge-gate", repoCwd, [
+        `TF_MVP_TASK_ID={args.issue}`,
+        `TF_MVP_REPO={args.repoCwd}`,
+        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        `TF_MVP_MERGE_LOCK=${mergeLock}`,
+        `TF_MVP_GATE_COMMAND={args.gateCommand}`,
+      ]),
+      script("br-owner", "br-owner", repoCwd, [
+        `TF_MVP_TASK_ID={args.issue}`,
+        `TF_MVP_REPO={args.repoCwd}`,
+        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        `TF_MVP_MERGE_LOCK=${mergeLock}`,
+      ]),
+      script("br-export", "br-export", repoCwd, [
+        `TF_MVP_TASK_ID={args.issue}`,
+        `TF_MVP_REPO={args.repoCwd}`,
+        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        `TF_MVP_MERGE_LOCK=${mergeLock}`,
+      ]),
+      script("report", "report", repoCwd, [
+        `TF_MVP_TASK_ID={args.issue}`,
+        `TF_MVP_REPO={args.repoCwd}`,
+        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+      ]),
+      script("cleanup", "cleanup", repoCwd, [
+        `TF_MVP_TASK_ID={args.issue}`,
+        `TF_MVP_REPO={args.repoCwd}`,
+        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        `TF_MVP_BRANCH=${branch}`,
+        `TF_MVP_MERGE_LOCK=${mergeLock}`,
+      ]),
+    ].map((phase, index, phases) => index === 0
+      ? { ...phase, dependsOn: [] }
+      : { ...phase, dependsOn: [phases[index - 1].id] }),
+  };
+}
