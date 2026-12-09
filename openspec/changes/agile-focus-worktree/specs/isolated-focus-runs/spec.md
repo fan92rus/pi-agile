@@ -47,6 +47,7 @@ The system MUST create a dedicated git worktree through the existing workspace b
 
 - **WHEN** the base repository has dependencies and the worktree is fresh
 - **THEN** the worktree receives the existing dependency link and dependency-tree check before its gate runs
+- **AND** the base commit is stamped in `.taskflow-mvp/base-sha.txt` and a second acquisition of the same worktree reuses it without duplicating the link or the prepare-added exclusions
 
 #### Scenario: Base tree during work
 
@@ -80,12 +81,13 @@ The system MUST exclude blocker mirrors and Taskflow bookkeeping from the worktr
 #### Scenario: Blocker artifacts written
 
 - **WHEN** a focus stage writes blockers or Taskflow metadata inside the worktree
-- **THEN** exclusion is written through the common git dir and the merge diff contains neither kind of artifact
+- **THEN** exclusion is written to the path resolved by `git rev-parse --git-path info/exclude` from that worktree, with marker-bounded entries that identify only this prepare invocation
+- **AND** `git status --porcelain` in the worktree shows no blocker mirror or `.taskflow-mvp/*` bookkeeping and a sibling worktree is unaffected
 
 #### Scenario: Workspace released
 
-- **WHEN** success cleanup releases the worktree
-- **THEN** prepare-added exclusion entries are removed and no exclusion leaks into other worktrees
+- **WHEN** success cleanup releases the worktree, or `TF_MVP_KEEP_WORKTREE=1` failure cleanup retains it
+- **THEN** only the prepare-added exclusion entries are removed before the durable pointer is written, operator entries are preserved, the retained worktree is not removed by failure cleanup, and no exclusion leaks into other worktrees
 
 ### Requirement: Agent-owned conflict decision
 
@@ -197,8 +199,8 @@ The system MUST NOT merge, close or push when the focus stage is blocked or fail
 
 #### Scenario: Focus blocked
 
-- **WHEN** a review gate in the focus stage blocks
-- **THEN** no merge is attempted, master is untouched, and a durable pointer plus the worktree and blocker artifacts are retained
+- **WHEN** a review gate in the focus stage blocks and failure cleanup runs with `TF_MVP_KEEP_WORKTREE=1`
+- **THEN** no merge is attempted, master is untouched, cleanup owns the durable pointer write, and the pointer, worktree and blocker artifacts are retained without releasing the workspace
 
 #### Scenario: Post-merge gate red
 

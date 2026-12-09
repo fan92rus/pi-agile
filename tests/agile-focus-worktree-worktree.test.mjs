@@ -1,0 +1,262 @@
+// agile-focus-worktree group 2: real-git proof for worktree ownership and safety.
+// A1: prepareWorkspace (junction, base SHA, idempotent acquisition) via a fresh linked worktree.
+// A2: marker-bounded info/exclude entries, clean status, operator/sibling preservation, removal.
+// A3: cleanup retention pointer on failure and unlink-before-release on success; both failure hooks.
+// A4: the seven nested bindings, cwd split, verbatim gate commands and no in-flow commit/push/br.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { validateTaskflow } from 'taskflow-core/schema';
+import { verifyTaskflow } from 'taskflow-core/verify';
+
+import { buildAgileFocusWorktreeDef } from '../docs/plans/taskflow-pilot/agile-focus-worktree.ts';
+import { buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
+import { blockerExclusionPattern, PREPARE_MARKER, prepareWorkspace } from '../docs/plans/taskflow-pilot/mvp/scripts/preflight.mjs';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const slash = (value) => value.replaceAll('\\', '/');
+const phaseRunner = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'phase-runner.mjs');
+const workspacePrepare = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'workspace-prepare.mjs');
+const cleanup = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'cleanup.mjs');
+const baseFlow = JSON.parse(fs.readFileSync(path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'agile-focus.json'), 'utf8'));
+
+const git = (args, cwd) => {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false });
+  assert.equal(result.status, 0, `git ${args.join(' ')} in ${cwd}: ${result.stderr || result.stdout}`);
+  return result.stdout.trim();
+};
+
+function makeRepo(dir) {
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(repo, { recursive: true });
+  git(['init', '-q'], repo);
+  git(['config', 'user.email', 'worker@example.com'], repo);
+  git(['config', 'user.name', 'Worker'], repo);
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n');
+  fs.writeFileSync(path.join(repo, 'README.md'), '# base\n');
+  fs.mkdirSync(path.join(repo, 'node_modules', 'dep'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'node_modules', 'dep', 'package.json'), '{"name":"dep","main":"index.js"}\n');
+  fs.writeFileSync(path.join(repo, 'node_modules', 'dep', 'index.js'), 'module.exports = 42;\n');
+  fs.mkdirSync(path.join(repo, '.git', 'info'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.git', 'info', 'exclude'), '# operator line\n');
+  git(['add', '.'], repo);
+  git(['commit', '-qm', 'base'], repo);
+  return repo;
+}
+
+function excludeFile(repo, worktree) {
+  const cwd = fs.existsSync(worktree) ? worktree : repo;
+  const resolved = git(['rev-parse', '--git-path', 'info/exclude'], cwd);
+  return path.isAbsolute(resolved) ? resolved : path.resolve(cwd, resolved);
+}
+
+function markerLines(text) {
+  return (text.match(new RegExp(`^# >>> ${PREPARE_MARKER} `, 'gm')) ?? []).length;
+}
+
+// A1/A2: fresh prepare resolves a dependency through the junction, stamps the exact base HEAD,
+// keeps bookkeeping out of git status and is idempotent for one task/run.
+test('prepareWorkspace creates one linked worktree, one junction and one exclusion block', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afw-prepare-'));
+  try {
+    const repo = makeRepo(dir);
+    const sibling = path.join(dir, 'sibling');
+    git(['worktree', 'add', '-q', '-b', 'tf-focus/sibling', sibling, 'HEAD'], repo);
+    const worktree = path.join(dir, 'leaf');
+    const blockerDir = path.join(repo, '.pi', 'agile-focus-blockers', 'leaf-1');
+    const input = { repo, worktree, branch: 'tf-focus/leaf-1', taskId: 'leaf-1', runId: 'run-1', blockerDir };
+
+    const first = prepareWorkspace(input);
+    assert.equal(first.mode, 'created');
+    const baseSha = git(['rev-parse', 'HEAD'], repo);
+    assert.equal(fs.readFileSync(path.join(worktree, '.taskflow-mvp', 'base-sha.txt'), 'utf8').trim(), baseSha);
+    assert.equal(first.baseSha, baseSha);
+
+    const probe = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(require("dep")))'], {
+      cwd: worktree, encoding: 'utf8',
+    });
+    assert.equal(probe.status, 0, probe.stderr);
+    assert.equal(probe.stdout, '42', 'a fresh worktree resolves a base dependency through the junction');
+
+    // Blocker mirrors and Taskflow metadata exist inside the worktree but are not part of its diff.
+    fs.mkdirSync(path.join(worktree, '.pi', 'agile-focus-blockers', 'leaf-1'), { recursive: true });
+    fs.writeFileSync(path.join(worktree, '.pi', 'agile-focus-blockers', 'leaf-1', 'plan.json'), '{"verdict":"pass"}\n');
+    fs.writeFileSync(path.join(worktree, '.taskflow-mvp', 'work.json'), '{"verdict":"pass"}\n');
+    fs.mkdirSync(blockerDir, { recursive: true });
+    fs.writeFileSync(path.join(blockerDir, 'plan.json'), '{"verdict":"pass"}\n');
+    assert.equal(git(['status', '--porcelain'], worktree), '', 'bookkeeping never appears in worktree status');
+    assert.equal(git(['status', '--porcelain'], sibling), '', 'a sibling worktree stays clean');
+
+    const file = excludeFile(repo, worktree);
+    const text = fs.readFileSync(file, 'utf8');
+    assert.match(text, /^# operator line$/m, 'operator lines are preserved');
+    assert.match(text, new RegExp(`^# >>> ${PREPARE_MARKER} taskId=leaf-1 runId=run-1$`, 'm'));
+    assert.match(text, /^\/\.taskflow-mvp\/$/m);
+    assert.equal(blockerExclusionPattern({ repo, worktree, blockerDir }), '/.pi/agile-focus-blockers/leaf-1/');
+    assert.match(text, /^\/\.pi\/agile-focus-blockers\/leaf-1\/$/m, 'worktree-relative blocker mirror path is pinned');
+    assert.equal(markerLines(text), 1);
+
+    const second = prepareWorkspace(input);
+    assert.equal(second.mode, 'reused');
+    assert.equal(second.baseSha, baseSha);
+    assert.equal(fs.readdirSync(worktree).filter((entry) => entry === 'node_modules').length, 1);
+    assert.equal(markerLines(fs.readFileSync(file, 'utf8')), 1, 'a repeated prepare does not duplicate its block');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A2/A3 success: the real phase-runner entry copies artifacts, removes only prepare markers,
+// unlinks the junction before releasing, and checks the base dependency tree afterwards.
+test('success cleanup unlinks before release and removes prepare exclusions', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afw-success-'));
+  try {
+    const repo = makeRepo(dir);
+    const sibling = path.join(dir, 'sibling');
+    git(['worktree', 'add', '-q', '-b', 'tf-focus/sibling', sibling, 'HEAD'], repo);
+    // The sibling has its own prepare block in the same common info/exclude; cleanup of this leaf
+    // must not touch it.
+    prepareWorkspace({ repo, worktree: sibling, branch: 'tf-focus/sibling', taskId: 'leaf-sibling', runId: 'run-sibling' });
+    const worktree = path.join(dir, 'leaf');
+    prepareWorkspace({ repo, worktree, branch: 'tf-focus/leaf-2', taskId: 'leaf-2', runId: 'run-2', blockerDir: path.join(repo, '.pi', 'agile-focus-blockers', 'leaf-2') });
+    const metadata = path.join(worktree, '.taskflow-mvp');
+    const resultText = '{"status":"merged","merged":true,"brClosed":true,"commit":"abc"}\n';
+    fs.writeFileSync(path.join(metadata, 'result.json'), resultText);
+    fs.writeFileSync(path.join(metadata, 'result.run-2.json'), resultText);
+    fs.writeFileSync(path.join(metadata, 'gates.log'), 'gates ok\n');
+    const file = excludeFile(repo, worktree);
+
+    const result = spawnSync(process.execPath, [phaseRunner, 'cleanup',
+      `TF_MVP_REPO=${repo}`, `TF_MVP_WORKTREE_CWD=${worktree}`, 'TF_MVP_BRANCH=tf-focus/leaf-2',
+      'TF_MVP_TASK_ID=leaf-2', 'TF_MVP_RUN_ID=run-2'], { cwd: repo, encoding: 'utf8' });
+    const text = result.stdout + result.stderr;
+    assert.equal(result.status, 0, text);
+    const unlinked = text.indexOf('unlinked the worktree node_modules link');
+    const intact = text.indexOf('base dependency tree intact after release');
+    assert.ok(unlinked >= 0 && intact > unlinked, `unlink must precede the intact-tree check: ${text}`);
+    assert.equal(fs.existsSync(worktree), false, 'success cleanup releases the worktree');
+    assert.equal(fs.existsSync(path.join(repo, 'node_modules', 'dep', 'index.js')), true);
+    assert.equal(fs.existsSync(path.join(repo, '.pi', 'taskflows', 'results', 'leaf-2.run-2.json')), true);
+    const excluded = fs.readFileSync(file, 'utf8');
+    assert.match(excluded, /^# operator line$/m);
+    assert.equal(markerLines(excluded), 1, 'only the sibling preparation block survives');
+    assert.ok(!excluded.includes('taskId=leaf-2'), 'this leaf marker is removed');
+    assert.ok(!excluded.includes('/.pi/agile-focus-blockers/leaf-2/'), 'this leaf blocker pattern is removed');
+    assert.match(excluded, new RegExp(`^# >>> ${PREPARE_MARKER} taskId=leaf-sibling runId=run-sibling$`, 'm'));
+    assert.equal(git(['status', '--porcelain'], sibling), '', 'sibling status is unchanged');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A2/A3 keep mode: the phase entry writes blockers, failure cleanup keeps them plus a parseable
+// pointer, and removes its marker block before that pointer is written.
+test('blocked focus keeps worktree, blockers and a durable pointer', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afw-retained-'));
+  try {
+    const repo = makeRepo(dir);
+    const sibling = path.join(dir, 'sibling');
+    git(['worktree', 'add', '-q', '-b', 'tf-focus/sibling', sibling, 'HEAD'], repo);
+    const worktree = path.join(dir, 'leaf');
+    const blockerDir = path.join(worktree, '.pi', 'agile-focus-blockers', 'leaf-3');
+    const prepare = spawnSync(process.execPath, [phaseRunner, 'workspace-prepare',
+      `TF_MVP_REPO=${repo}`, `TF_MVP_WORKTREE_CWD=${worktree}`, 'TF_MVP_BRANCH=tf-focus/leaf-3',
+      'TF_MVP_TASK_ID=leaf-3', 'TF_MVP_RUN_ID=run-3', `TF_MVP_BLOCKER_DIR=${blockerDir}`],
+    { cwd: repo, encoding: 'utf8' });
+    assert.equal(prepare.status, 0, prepare.stdout + prepare.stderr);
+    assert.match(prepare.stdout, /WORKSPACE PREPARE OK mode=created baseSha=/);
+    fs.mkdirSync(blockerDir, { recursive: true });
+    fs.writeFileSync(path.join(blockerDir, 'work.json'), '{"verdict":"block","blockers":[{"item":"red gate"}]}\n');
+    assert.equal(git(['status', '--porcelain'], worktree), '', 'blocker mirror is excluded while active');
+    const file = excludeFile(repo, worktree);
+    assert.match(fs.readFileSync(file, 'utf8'), /^\/\.pi\/agile-focus-blockers\/leaf-3\/$/m);
+
+    const cleanupResult = spawnSync(process.execPath, [phaseRunner, 'cleanup',
+      `TF_MVP_REPO=${repo}`, `TF_MVP_WORKTREE_CWD=${worktree}`, 'TF_MVP_BRANCH=tf-focus/leaf-3',
+      'TF_MVP_TASK_ID=leaf-3', 'TF_MVP_RUN_ID=run-3', 'TF_MVP_KEEP_WORKTREE=1'],
+    { cwd: repo, encoding: 'utf8' });
+    const text = cleanupResult.stdout + cleanupResult.stderr;
+    assert.equal(cleanupResult.status, 0, text);
+    assert.ok(!text.includes('unlinked the worktree node_modules link'), 'keep mode never releases');
+    assert.equal(fs.existsSync(worktree), true, 'the retained worktree still exists');
+    assert.equal(git(['rev-parse', '--verify', 'refs/heads/tf-focus/leaf-3'], repo), git(['rev-parse', 'HEAD'], worktree), 'branch is retained');
+    assert.equal(fs.existsSync(path.join(blockerDir, 'work.json')), true, 'blocker artifacts survive');
+    const pointerPath = path.join(repo, '.pi', 'taskflows', 'results', 'leaf-3.retained-worktree.json');
+    const pointer = JSON.parse(fs.readFileSync(pointerPath, 'utf8'));
+    assert.deepEqual(pointer, {
+      worktree, branch: 'tf-focus/leaf-3', taskId: 'leaf-3', runId: 'run-3', reason: 'focus-failed',
+    });
+    const excluded = fs.readFileSync(file, 'utf8');
+    assert.match(excluded, /^# operator line$/m);
+    assert.equal(markerLines(excluded), 0, 'keep cleanup removes its marker block before the pointer');
+    assert.ok(!excluded.includes('/.taskflow-mvp/'));
+    assert.equal(git(['status', '--porcelain'], sibling), '', 'sibling status is unchanged after keep cleanup');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A3/A4: both failure paths carry the retention env with the validated cap, and the def wires
+// the seven base-flow args, the cwd split and both gate commands without adding product commands.
+test('failure hooks retain the worktree and the flow wiring stays text-only', async () => {
+  const sample = {
+    issue: 'leaf-4', repoCwd: path.join(os.tmpdir(), 'afw-repo'),
+    worktreeCwd: path.join(os.tmpdir(), 'afw-repo', '.tf-worktrees', 'leaf-4'),
+    blockerDir: path.join(os.tmpdir(), 'afw-repo', '.pi', 'agile-focus-blockers', 'leaf-4'),
+    gateCommand: 'npm run test:unit', planSeed: 'group 2 only', openspecSlug: 'agile-focus-worktree',
+    taskText: 'Implement group 2 only', flowSource: path.join(os.tmpdir(), 'afw-repo', 'docs', 'plans', 'taskflow-pilot', 'agile-focus.json'),
+    mergeModel: 'zcode/glm-5.4', push: false,
+  };
+  const def = buildAgileFocusWorktreeDef(sample);
+  const phase = (id) => def.phases.find((entry) => entry.id === id);
+  const expectedWith = {
+    taskText: '{args.taskText}', issueCwd: '{args.worktreeCwd}', blockerDir: '{args.blockerDir}',
+    gateCommand: '{args.gateCommand}', planSeed: '{args.planSeed}', openspecSlug: '{args.openspecSlug}',
+    flowSource: '{args.flowSource}',
+  };
+  assert.deepEqual(phase('focus').with, expectedWith, 'exactly seven nested bindings');
+  assert.deepEqual(Object.keys(phase('focus').with).sort(), Object.keys(baseFlow.args).sort());
+  assert.equal(phase('focus').cwd, slash(sample.worktreeCwd));
+  assert.equal(phase('post-merge-gate').cwd, slash(sample.repoCwd));
+  assert.ok(phase('post-merge-gate').run.includes(`TF_MVP_GATE_COMMAND={args.gateCommand}`), 'repo-cwd gate gets the same command');
+  const hook = def.hooks.onFail[0];
+  assert.equal(hook.type, 'command');
+  assert.equal(hook.timeoutMs, 60000);
+  assert.ok(hook.timeoutMs <= 60000);
+  assert.ok(hook.run.includes('TF_MVP_KEEP_WORKTREE=1'), 'direct failure path retains the worktree');
+  assert.ok(hook.run.includes(`TF_MVP_WORKTREE_CWD={args.worktreeCwd}`));
+  const validation = validateTaskflow(def, { strict: true, args: { ...sample } });
+  assert.deepEqual(validation.errors.filter((error) => !error.includes('[effects]')), [], 'no new strict-interpolation errors');
+  const verified = verifyTaskflow(def, { resolveFlow: (name) => name === 'agile-focus' ? baseFlow : undefined });
+  assert.deepEqual({ ok: verified.ok, issues: verified.issues }, { ok: true, issues: [] });
+
+  const rows = [{ id: 'leaf-4', title: 'leaf-4', status: 'open', description: 'Files: a.ts\nAcceptance: wire the hook' }];
+  const run = async (args) => {
+    if (args[0] === 'show') return JSON.stringify(rows.filter((row) => args.slice(1, -1).includes(row.id)));
+    assert.deepEqual(args, ['list', '--all', '--json']);
+    return JSON.stringify([]);
+  };
+  const campaign = await buildCampaignDef({ repo: sample.repoCwd, testCommand: 'npm test', tasks: ['leaf-4'],
+    worktreeRoot: path.join(sample.repoCwd, 'wts'), mergeLock: path.join(sample.repoCwd, 'lock') }, { run });
+  const leafHook = campaign.def.phases.find((entry) => entry.type === 'flow').def.hooks.onFail[0];
+  assert.ok(leafHook.run.includes('TF_MVP_KEEP_WORKTREE=1'), 'campaign failure path retains the worktree');
+  assert.equal(leafHook.timeoutMs, 60000);
+  assert.ok(leafHook.timeoutMs <= 60000);
+
+  const serialized = JSON.stringify(def);
+  assert.ok(!/\bgit\s+(commit|push)\b|\bbr\s+(close|update|create)\b/i.test(serialized), 'no commit, push or br call inside the flow');
+  for (const relative of [
+    'docs/plans/taskflow-pilot/agile-focus-worktree.ts',
+    'extensions/pi-agile/campaign.ts',
+    'docs/plans/taskflow-pilot/mvp/scripts/preflight.mjs',
+    'docs/plans/taskflow-pilot/mvp/scripts/cleanup.mjs',
+    'docs/plans/taskflow-pilot/mvp/scripts/workspace-prepare.mjs',
+  ]) {
+    assert.ok(!fs.readFileSync(path.join(repoRoot, relative), 'utf8').includes('D:/tmp'), `${relative}: no new hardcoded temp path`);
+  }
+});

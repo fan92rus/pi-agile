@@ -5,7 +5,7 @@ import process from 'node:process';
 // cleanup keeps the result-artifact bookkeeping and delegates the workspace release, so the
 // success path and the campaign's fatal-path onFail hook (extensions/pi-agile/campaign.ts) run
 // the exact same release code.
-import { releaseWorkspace, dependencyTreeEntries, assertDependencyTreeIntact } from './preflight.mjs';
+import { releaseWorkspace, dependencyTreeEntries, assertDependencyTreeIntact, removePrepareExclusions } from './preflight.mjs';
 
 const fail = (message) => { console.error(`CLEANUP FAIL: ${message}`); process.exit(1); };
 
@@ -64,17 +64,34 @@ try {
     console.log(`CLEANUP: gates log absent; skipping copy (${gatesLog})`);
   }
 
-  // The boundary releases the workspace: unlink the node_modules junction BEFORE
-  // `git worktree remove --force` (a recursive delete walks the link into the base repo's
-  // node_modules on Windows), remove the worktree (unlocking a locked one first), prune and
-  // delete the branch, tolerating already-absent worktree/branch. The fatal-path hook runs
-  // this same code after a failed leaf, where an earlier step may have removed things already.
-  // Cleanup owns the guarantee that a leaf release never costs the base repository its
-  // dependencies: the tree is fingerprinted here and re-checked after the release, so any entry a
-  // release path still deletes is named instead of showing up later as missing packages in a gate.
-  const baseDependencies = dependencyTreeEntries(repo);
-  releaseWorkspace({ repo, worktree, branch });
-  assertDependencyTreeIntact({ dir: repo, before: baseDependencies, phase: 'cleanup' });
+  // Prepare wrote marker-bounded entries into the common info/exclude. Both the success path and
+  // TF_MVP_KEEP_WORKTREE=1 remove ONLY those blocks first; operator lines and other tasks stay.
+  removePrepareExclusions({ repo, worktree, taskId, runId, log: (message) => console.log(message) });
+
+  if (process.env.TF_MVP_KEEP_WORKTREE === '1') {
+    // Failure containment (agile-focus-worktree 2.3): the retention pointer belongs to cleanup,
+    // not to the failing agent. Nothing is released, so the worktree, its branch and the blocker
+    // artifacts stay available for inspection after a blocked focus stage.
+    fs.mkdirSync(resultsDir, { recursive: true });
+    const pointer = path.join(resultsDir, `${taskId}.retained-worktree.json`);
+    fs.writeFileSync(pointer, `${JSON.stringify({
+      worktree, branch, taskId, runId,
+      reason: process.env.TF_MVP_KEEP_REASON || 'focus-failed',
+    }, null, 2)}\n`, 'utf8');
+    console.log(`CLEANUP: worktree retained at ${worktree}; pointer ${pointer}`);
+  } else {
+    // The boundary releases the workspace: unlink the node_modules junction BEFORE
+    // `git worktree remove --force` (a recursive delete walks the link into the base repo's
+    // node_modules on Windows), remove the worktree (unlocking a locked one first), prune and
+    // delete the branch, tolerating already-absent worktree/branch. Cleanup owns the guarantee
+    // that a leaf release never costs the base repository its dependencies: the tree is
+    // fingerprinted here and re-checked after release, so any entry a release path still deletes
+    // is named instead of showing up later as missing packages in a gate.
+    const baseDependencies = dependencyTreeEntries(repo);
+    releaseWorkspace({ repo, worktree, branch });
+    assertDependencyTreeIntact({ dir: repo, before: baseDependencies, phase: 'cleanup' });
+    console.log(`CLEANUP: base dependency tree intact after release (${(baseDependencies ?? []).length} entries)`);
+  }
   console.log('CLEANUP OK');
 } catch (e) {
   fail(e.message);

@@ -4,6 +4,10 @@
 
 `agile-focus` is the proven single-issue cycle, but it edits the live tree and leaves commit, push and issue close to the operator. `agile_run` owns worktrees, merge locking, campaign integration and br ordering, but its inline leaf engine duplicates the review cycle. The change should make the focus cycle reusable as an isolated stage, then let an agent own conflict decisions while deterministic, locked phases apply the result. The owner explicitly decided: base `agile-focus` stays unchanged; merge is local with opt-in push; any conflict is decided by the merge agent, which may consult the operator through intercom.
 
+## Owner decisions for this implementation round
+
+Owner decisions fixed: implement only OpenSpec tasks 2.1-2.4 for worktree ownership and safety. Base agile-focus stays six-phase, text-only and unchanged; no human approval; planner/reviewer PASS agreement authorizes work. Merge stays local with opt-in push, merge agent owns conflicts, master mutation only in locked script phases. Do not start groups 3-7. Widen files only with a concrete call site or gate requirement. Parent handles commit, push, release sync and br close.
+
 ## What Changes
 
 - Adds an outer flow `agile-focus-worktree` with phases: `worktree-prepare`, `focus`, `merge-agent`, `focus-merge`, `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup`. The base flow and its six phases are not copied or edited.

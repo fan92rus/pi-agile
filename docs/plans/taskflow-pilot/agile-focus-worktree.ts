@@ -41,7 +41,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
     concurrency: 1,
     strictInterpolation: true,
     args: {
-      issue: { description: "br issue id passed verbatim to the focus sub-flow" },
+      issue: { description: "br issue id for outer merge/br/failure-hook bookkeeping only; not passed to the nested focus flow" },
       repoCwd: { description: "Absolute repository root where master and the merge lock live" },
       worktreeCwd: { description: "Absolute worktree path used by focus, merge-agent and focus-merge" },
       blockerDir: { description: "Absolute blocker mirror path under the worktree" },
@@ -130,5 +130,22 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
     ].map((phase, index, phases) => index === 0
       ? { ...phase, dependsOn: [] }
       : { ...phase, dependsOn: [phases[index - 1].id] }),
+    // A terminal failure must keep the worktree, the blocker artifacts and a durable pointer.
+    // Same 60 s command-hook cap as the campaign's fatal-path cleanup (campaign.ts).
+    hooks: {
+      onFail: [{
+        type: "command",
+        timeoutMs: 60000,
+        run: [
+          "node", phaseRunner, "cleanup",
+          `TF_MVP_REPO={args.repoCwd}`,
+          `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+          `TF_MVP_BRANCH=${branch}`,
+          `TF_MVP_TASK_ID={args.issue}`,
+          `TF_MVP_RUN_ID=unknown-run`,
+          "TF_MVP_KEEP_WORKTREE=1",
+        ],
+      }],
+    },
   };
 }

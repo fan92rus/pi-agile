@@ -47,6 +47,8 @@ Cwd mapping: `focus`, `merge-agent` and `focus-merge` run with `worktreeCwd`; `p
 
 ## Decisions
 
+Owner decisions for this implementation round, verbatim: "Owner decisions fixed: implement only OpenSpec tasks 2.1-2.4 for worktree ownership and safety. Base agile-focus stays six-phase, text-only and unchanged; no human approval; planner/reviewer PASS agreement authorizes work. Merge stays local with opt-in push, merge agent owns conflicts, master mutation only in locked script phases. Do not start groups 3-7. Widen files only with a concrete call site or gate requirement. Parent handles commit, push, release sync and br close."
+
 Owner decision for this amendment, verbatim: "Owner decision: this is an OpenSpec amendment only. Base agile-focus stays text-only with six phases and adversarial plan-review; no human approval, no freeze. Do not start worktree groups 2-7. Builder and contract test are read-only reference unless a gate fails. Parent handles commit, push and br close."
 
 1. **Compose, do not copy.** The outer def uses `{"type":"flow","use":"agile-focus","with":{...}}`. This preserves the single source of truth for plan/work review and keeps the base flow untouched. Alternative considered: `expand` with `expandMode: "graft"` would show inner phases in the parent TUI but needs an inline copy and would drift. Rejected for MVP.

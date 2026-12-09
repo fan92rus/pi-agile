@@ -474,6 +474,142 @@ export function releaseWorkspace({ repo, worktree, branch, git = spawnGit, log =
   }
 }
 
+// === PREPARE WORKSPACE (agile-focus-worktree 2.1/2.2) ===
+// Additive boundary for the worktree-prepare phase. Legacy preflight keeps its br and clean-tree
+// validation in main(); this export owns only acquisition, the dependency junction, the dependency
+// tree check, the base SHA stamp and marker-bounded bookkeeping exclusions.
+export const PREPARE_MARKER = 'taskflow-mvp-prepare';
+
+const escapePrepareKey = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const prepareBegin = ({ taskId, runId }) => `# >>> ${PREPARE_MARKER} taskId=${taskId} runId=${runId}`;
+const prepareEnd = ({ taskId, runId }) => `# <<< ${PREPARE_MARKER} taskId=${taskId} runId=${runId}`;
+
+function assertPrepareKey(label, value) {
+  if (!/^[A-Za-z0-9._-]+$/.test(String(value))) throw new Error(`unsafe ${label} for prepare exclusions: ${value}`);
+}
+
+/**
+ * Worktree-relative git exclusion pattern for the blocker mirror. A mirror inside the worktree is
+ * excluded directly; a per-repo blocker directory is mirrored at the same path inside the worktree.
+ * A blocker directory outside both trees has no worktree path to exclude.
+ */
+export function blockerExclusionPattern({ worktree, repo, blockerDir }) {
+  if (!blockerDir) return '/.pi/agile-focus-blockers/';
+  const relative = (root) => {
+    if (!root) return null;
+    const value = path.relative(root, blockerDir).replaceAll('\\', '/');
+    if (!value || value === '..' || value.startsWith('../') || path.isAbsolute(value)) return null;
+    return value;
+  };
+  const value = relative(worktree) ?? relative(repo);
+  return value ? `/${value.replace(/\/$/, '')}/` : null;
+}
+
+/** Git resolves info/exclude through the common git dir for linked worktrees; always ask git. */
+function resolvePrepareExcludeFile({ repo, worktree, git }) {
+  const cwd = fs.existsSync(worktree) ? worktree : repo;
+  const result = git(cwd, ['rev-parse', '--git-path', 'info/exclude']);
+  if (result.error) throw new Error(`git rev-parse --git-path info/exclude failed in ${cwd}: ${result.error.message}`);
+  if (result.status !== 0) throw new Error(`git rev-parse --git-path info/exclude failed in ${cwd}: ${(result.stderr || '').trim()}`);
+  const resolved = String(result.stdout).trim();
+  if (!resolved) throw new Error(`git returned no info/exclude path in ${cwd}`);
+  return path.isAbsolute(resolved) ? resolved : path.resolve(cwd, resolved);
+}
+
+/** Add one marker-bounded exclusion block. Repeating the same task/run is a no-op. */
+export function writePrepareExclusions({ repo, worktree, blockerDir, taskId = 'leaf', runId = 'unknown-run', git = spawnGit, log = () => {} }) {
+  assertPrepareKey('taskId', taskId);
+  assertPrepareKey('runId', runId);
+  const file = resolvePrepareExcludeFile({ repo, worktree, git });
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const begin = prepareBegin({ taskId, runId });
+  if (text.split(/\r?\n/).includes(begin)) {
+    log(`PREPARE: exclusion block already present for ${taskId}/${runId} in ${file}`);
+    return { file, added: false, patterns: [] };
+  }
+  const patterns = ['/.taskflow-mvp/'];
+  const blocker = blockerExclusionPattern({ worktree, repo, blockerDir });
+  if (blocker) patterns.push(blocker);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const prefix = text && !/(\r?\n)$/.test(text) ? eol : '';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, prefix + [begin, ...patterns, prepareEnd({ taskId, runId }), ''].join(eol), 'utf8');
+  log(`PREPARE: excluded worktree bookkeeping for ${taskId}/${runId} in ${file}`);
+  return { file, added: true, patterns };
+}
+
+/** Remove only prepare marker blocks for this task; operator lines and other tasks stay untouched. */
+export function removePrepareExclusions({ repo, worktree, taskId = 'leaf', runId = 'unknown-run', git = spawnGit, log = () => {} }) {
+  assertPrepareKey('taskId', taskId);
+  assertPrepareKey('runId', runId);
+  const file = resolvePrepareExcludeFile({ repo, worktree, git });
+  if (!fs.existsSync(file)) return { file, removed: 0 };
+  const text = fs.readFileSync(file, 'utf8');
+  const lines = text.split(/\r?\n/);
+  const kept = [];
+  const begin = new RegExp(`^# >>> ${PREPARE_MARKER} taskId=${escapePrepareKey(taskId)} runId=(\\S+)$`);
+  let removed = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = begin.exec(lines[index]);
+    if (!match) {
+      kept.push(lines[index]);
+      continue;
+    }
+    const end = `# <<< ${PREPARE_MARKER} taskId=${taskId} runId=${match[1]}`;
+    const close = lines.indexOf(end, index + 1);
+    if (close === -1) throw new Error(`unclosed ${PREPARE_MARKER} exclusion block for ${taskId}/${match[1]} in ${file}`);
+    index = close;
+    removed += 1;
+  }
+  if (removed) {
+    fs.writeFileSync(file, kept.join(text.includes('\r\n') ? '\r\n' : '\n'), 'utf8');
+    log(`CLEANUP: removed ${removed} prepare exclusion block(s) for ${taskId} from ${file}`);
+  }
+  return { file, removed };
+}
+
+/**
+ * One call for the new worktree-prepare phase: base SHA, idempotent acquisition, dependency link,
+ * dependency-tree check, SHA stamp and exclusions. Returns { mode, baseSha } for the caller.
+ */
+export function prepareWorkspace({ repo, worktree, branch, head, taskId = 'leaf', runId = 'unknown-run', resumeRunId, blockerDir = process.env.TF_MVP_BLOCKER_DIR, git = spawnGit, sleep, onAcquired, log = () => {} }) {
+  if (!repo || !worktree || !branch) throw new Error('prepareWorkspace: repo, worktree and branch are required');
+  const run = (cwd, args) => {
+    const result = git(cwd, args);
+    if (result.error) throw new Error(`git ${args.join(' ')} timed out or failed in ${cwd}: ${result.error.message}`);
+    if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed in ${cwd}: ${(result.stderr || '').trim()}`);
+    return result;
+  };
+  const baseSha = head || run(repo, ['rev-parse', 'HEAD']).stdout.trim();
+  if (!baseSha) throw new Error('prepareWorkspace: could not resolve base HEAD');
+  const outcome = acquireWorkspace({ repo, worktree, branch, head: baseSha, taskId, runId, resumeRunId, git, sleep, log });
+  // Report ownership immediately: a later fatal step in prepare must still release a worktree
+  // this run created, while a reused worktree keeps its unsaved work (pi-agile-y0x.1).
+  if (onAcquired) onAcquired(outcome.mode);
+  const deps = path.join(worktree, 'node_modules');
+  if (!fs.existsSync(deps)) {
+    const baseDeps = path.join(repo, 'node_modules');
+    if (!fs.existsSync(baseDeps)) {
+      log('PREFLIGHT: no node_modules in the base repo; the worktree suite will not resolve dependencies');
+    } else {
+      try {
+        fs.symlinkSync(baseDeps, deps, process.platform === 'win32' ? 'junction' : 'dir');
+      } catch (error) {
+        throw new Error(`Could not link node_modules into the worktree: ${error.message}`);
+      }
+      log('PREFLIGHT: linked node_modules from the base repo (a worktree has no dependencies of its own)');
+    }
+  }
+  const tree = checkDependencyTree({ repo, worktree, log });
+  if (tree.status === 'failed') throw new Error(tree.message);
+  if (tree.status === 'skipped') log(tree.message);
+  const metadata = path.join(worktree, '.taskflow-mvp');
+  fs.mkdirSync(metadata, { recursive: true });
+  fs.writeFileSync(path.join(metadata, 'base-sha.txt'), `${baseSha}\n`, 'utf8');
+  writePrepareExclusions({ repo, worktree, blockerDir, taskId, runId, git, log });
+  return { mode: outcome.mode, baseSha };
+}
+
 const fail = (message) => { console.error(message); process.exit(1); };
 const { TF_MVP_REPO: repo, TF_MVP_WORKTREE_CWD: worktree, TF_MVP_BRANCH: branch, TF_MVP_TASK_ID: taskId, TF_MVP_ACCEPTANCE_FILE: acceptance, TF_MVP_CRITERIA_FILE: criteria } = process.env;
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
@@ -519,52 +655,19 @@ for (const [label, file] of [['taskId', taskId], ['acceptanceFile', acceptance],
     if (drift.removed.length) console.warn(`filesHint drift: br removed ${drift.removed.join(', ')}; informational only`);
   } else if (!fs.existsSync(file)) fail(`${label} does not exist: ${file}`);
 }
-const sha = run(repo, ['rev-parse', 'HEAD']);
-if (sha.error || sha.status !== 0) fail('Could not resolve base HEAD');
-// The workspace boundary owns every worktree/branch mutation (pi-agile-y0x.1): acquisition is
-// idempotent (stale locked worktree removed, orphan branch deleted, foreign checkout refused
-// with the owning path) and `git worktree add` retries transient Windows file locks while
-// recording full git stderr + exit code per attempt. A fatal step AFTER acquisition releases
-// what THIS run created - never a reused worktree, whose unsaved work only a salvage patch
-// could have preserved.
+// The workspace boundary owns every worktree/branch mutation (pi-agile-y0x.1). The new
+// worktree-prepare phase and legacy preflight now share one acquisition block; a fatal step AFTER
+// acquisition releases only what THIS run created, never a reused worktree with unsaved work.
 let created = false;
 try {
-  const outcome = acquireWorkspace({
-    repo, worktree, branch, head: sha.stdout.trim(),
+  prepareWorkspace({
+    repo, worktree, branch,
     taskId, runId: process.env.TF_MVP_RUN_ID || 'unknown-run',
     resumeRunId: process.env.TF_MVP_RESUME_RUN_ID || '',
+    onAcquired: (mode) => { created = mode === 'created'; },
+    log: (message) => console.log(message),
   });
-  created = outcome.mode === 'created';
-  // A fresh worktree has no dependencies, and `gates` runs the real suite inside it: without this
-  // every leaf dies at gates on the first bare import ("Cannot find package 'fast-check'") —
-  // measured on the ic2 campaign 2026-12-01, three leaves in a row. A junction to the base
-  // repository's node_modules costs nothing and keeps the leaf on the same dependency graph.
-  const deps = path.join(worktree, 'node_modules');
-  if (!fs.existsSync(deps)) {
-    const baseDeps = path.join(repo, 'node_modules');
-    if (!fs.existsSync(baseDeps)) {
-      // A fixture repo may have no dependencies at all (its testCommand needs none): warn, do not
-      // fail. A real repo whose npm install was forgotten shows up at gates with the same message.
-      console.log('PREFLIGHT: no node_modules in the base repo; the worktree suite will not resolve dependencies');
-    } else {
-      try {
-        fs.symlinkSync(baseDeps, deps, process.platform === 'win32' ? 'junction' : 'dir');
-      } catch (error) {
-        throw new Error(`Could not link node_modules into the worktree: ${error.message}`);
-      }
-      console.log('PREFLIGHT: linked node_modules from the base repo (a worktree has no dependencies of its own)');
-    }
-  }
-  // The linked tree belongs to the BASE repository, so a package missing there is missing here too:
-  // resolve every declared entry point from the worktree BEFORE gates and name what is gone.
-  // The workspace is kept on this failure - nothing about the worktree is wrong, and the operator
-  // may want to inspect it; the next run reuses it through the reuse path.
-  const tree = checkDependencyTree({ repo, worktree, log: (message) => console.log(message) });
-  if (tree.status === 'failed') fail(tree.message);
-  else if (tree.status === 'skipped') console.log(tree.message);
   const metadata = path.join(worktree, '.taskflow-mvp');
-  fs.mkdirSync(metadata, { recursive: true });
-  fs.writeFileSync(path.join(metadata, 'base-sha.txt'), `${sha.stdout.trim()}\n`, 'utf8');
   const acceptanceText = fs.readFileSync(acceptance, 'utf8');
   const ownerBlocked = parseOwnerBlocked(acceptanceText);
   fs.writeFileSync(path.join(metadata, 'owner-blocked.json'), `${JSON.stringify(ownerBlocked, null, 2)}\n`, 'utf8');

@@ -327,6 +327,9 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
           `TF_MVP_TASK_ID=${leaf.id}`,
           `TF_MVP_RUN_ID=${tailRunId}`,
           `TF_MVP_MERGE_LOCK=${mergeLock}`,
+          // A failed leaf keeps its worktree and blocker artifacts; cleanup removes its own
+          // prepare exclusions and writes the durable pointer instead of releasing the workspace.
+          'TF_MVP_KEEP_WORKTREE=1',
         ],
       }],
     };
