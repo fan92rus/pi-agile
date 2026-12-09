@@ -12,7 +12,8 @@ test('review prompts require exhaustive bounded coverage and disciplined severit
     const task = flow.phases.find(phase => phase.id === id);
     assert.ok(task, `missing ${id}`);
     assert.deepEqual(task.tools, ['read', 'grep', 'find', 'ls'], `${id} must be read-only`);
-    assert.match(task.task, /EVERY file named in \{args\.filesHint\}/, `${id} must read all hinted files`);
+    assert.match(task.task, /EVERY changed file plus every planned file named in \{args\.filesHint\}/, `${id} must read changed and hinted files`);
+    assert.match(task.task, /not a blocker by itself when the issue or acceptance justifies it|every change outside a declared hint is justified/, `${id} must not fence review on an optional hint`);
     assert.match(task.task, /grep changed symbols for call sites inside those files/, `${id} must trace changed symbols`);
     assert.match(task.task, /coverage matrix of at most 12 rows/, `${id} must bound coverage rows`);
     assert.match(task.task, /grouping related (criteria|rules) when needed while still covering/, `${id} must allow soft grouping without omissions`);

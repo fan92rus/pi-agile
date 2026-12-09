@@ -791,13 +791,13 @@ function reviewTierOf(v) {
 // Recognized markers - case-insensitive, optional markdown decoration (**, __, *, _, `), found
 // anywhere in the text (the legacy generator emits same-line fields, so a marker is not required
 // to start a line):
-//   Files: / Файлы:     the leaf's file scope (CSV, semicolons, brace groups, markdown lists)
+//   Files: / Файлы:     OPTIONAL planning hint (CSV, semicolons, brace groups, markdown lists)
 //   Acceptance:         the test/contract clause
 //   Метод измерения:    the measurement method (П6 visual-criterion gate)
 // Near-miss acceptance aliases (Критерии: and friends) are NOT parsed: they are reported as
 // fieldProblems so the launch fails naming the leaf instead of silently skipping it. Two field
 // lines with DIFFERENT values are a fieldProblem too (no silent last-wins); identical values are
-// one field. Glob wildcards are rejected by parseFilesHint because gates compare hints literally.
+// one field. Glob wildcards are rejected at this boundary: a hint must be literal paths when present.
 const LEAF_FILES_MARKERS = ['files', 'файлы'];
 const LEAF_ACCEPTANCE_MARKERS = ['acceptance'];
 const LEAF_MEASURE_MARKERS = ['метод измерения'];
@@ -819,12 +819,12 @@ const NEAR_MISS_MARKER_RE = markerOccurrenceRe(LEAF_NEAR_MISS_MARKERS);
 // A bullet/quote belongs to the PREVIOUS field's value tail once the next marker line is bulleted
 // ("Файлы: a.ts\n- **Acceptance:** x" would otherwise leave a trailing "- " on the files value).
 const stripBulletTail = (value) => value.replace(/\n[ \t]*(?:[-*+][ \t]+|>[ \t]?)+[ \t]*$/, '');
-// gates compare hints literally: a glob wildcard ('*' or '?') in a hint matches nothing at the
-// gate and kills the leaf 26 phases later, so the parser rejects it HERE (pi-agile-7c6.1 item 2).
+// A hint must be literal paths: a glob wildcard ('*' or '?') is not a file set, so the parser
+// rejects it HERE instead of letting a planning hint silently mislead a worker (pi-agile-7c6.1 item 2).
 const PATH_TOKEN_RE = /^[A-Za-z0-9._\/-]+$/;
 
 /**
- * Normalize a Files:/Файлы: field into a literal CSV of relative paths.
+ * Normalize an optional Files:/Файлы: field into a literal CSV of relative paths.
  * Supported forms (all seen or plausible in real br descriptions):
  *   Files: a.ts, b.ts; tests/             — CSV / semicolon separated
  *   Files: docs/{preflight,merge-gate}.mjs — brace group with a shared prefix/suffix
@@ -891,9 +891,8 @@ function parseFilesHint(raw) {
 function codeFields(description) {
   // br descriptions written through JSON tooling may carry literal "\n" two-char sequences instead of
   // real newlines (issue text was escaped at creation time). Unescape so field boundaries and the
-  // filesHint CSV never carry the literal backslash-n: trim() does not remove it, and gates then
-  // reports the leaf's own hint files as out-of-scope (seen live: three runs of pi-agile-vc3 failed
-  // with "file outside filesHint: docs/CAMPAIGN.md\n").
+  // filesHint CSV never carry the literal backslash-n: trim() does not remove it and a suffixed
+  // hint would mislead the worker (seen live: three runs of pi-agile-vc3 failed under the old fence).
   const text = String(description || '').replace(/\\n/g, '\n');
   /** @type {{kind: string, start: number, end: number, decor: string, alias: string}[]} */
   const marks = [];

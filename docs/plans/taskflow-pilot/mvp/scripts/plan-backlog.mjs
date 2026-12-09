@@ -15,8 +15,10 @@ let rows;
 try { rows = JSON.parse(result.stdout); } catch { throw new Error('br ready returned invalid JSON'); }
 const eligible = (row) => {
   const description = String(row?.description || '');
+  // Files:/Файлы: is optional; a leaf with only Acceptance: is eligible and the planner derives
+  // its file set from the issue and the call graph.
   return row?.id && row.id !== currentId && row.status !== 'closed'
-    && /(?:Files:|Файлы:)/.test(description) && description.includes('Acceptance:');
+    && description.includes('Acceptance:');
 };
 const backlog = (Array.isArray(rows) ? rows : []).filter(eligible).map((row) => ({
   id: String(row.id),

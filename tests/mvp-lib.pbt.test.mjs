@@ -43,7 +43,8 @@ test('scoped files are always inside the hint, and the verdict matches the bucke
     (changed, hints) => {
       const buckets = classifyChanges({ changed, hints });
       for (const file of buckets.scoped) {
-        assert.ok(inScope(file, hints), `${file} is scoped but not inside any hint`);
+        // An empty hint is deliberately not a fence: every non-pipeline change is scoped.
+        if (hints.length) assert.ok(inScope(file, hints), `${file} is scoped but not inside any hint`);
       }
       const problem = describeChangeSetProblem(buckets);
       const clean = buckets.forbidden.length === 0 && buckets.outOfScope.length === 0;
@@ -194,7 +195,11 @@ test('change-set normalises paths and de-duplicates (kills normalisation mutants
   assert.equal(normalizePath('./src/a.mjs'), 'src/a.mjs');
   const buckets = classifyChanges({ changed: ['src/a.mjs', 'src\\a.mjs', '.\\src/a.mjs'], hints: ['src'] });
   assert.deepEqual(buckets.scoped, ['src/a.mjs']);
-  assert.deepEqual(classifyChanges({ changed: ['a.mjs'], hints: [] }), { scoped: [], ignored: [], forbidden: [], outOfScope: ['a.mjs'] });
+  // An empty hint is not a scope fence: a leaf without Files: derives its scope from the issue.
+  assert.deepEqual(classifyChanges({ changed: ['a.mjs'], hints: [] }), { scoped: ['a.mjs'], ignored: [], forbidden: [], outOfScope: [] });
+  assert.deepEqual(classifyChanges({ changed: ['.beads/issues.jsonl', '.taskflow-mvp/x', 'a.mjs'], hints: [] }), {
+    scoped: ['a.mjs'], ignored: ['.beads/issues.jsonl'], forbidden: ['.taskflow-mvp/x'], outOfScope: [],
+  });
   assert.deepEqual(classifyChanges({ changed: [], hints: ['src'] }).scoped, []);
   assert.ok(inScope('src/a.mjs', ['src']));
   assert.ok(inScope('src/a.mjs', ['src/']));

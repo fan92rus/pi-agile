@@ -33,7 +33,19 @@ function replaceFirst(text, pattern, replacement, field) {
 }
 
 export function buildAmendedDescription(original, canonical) {
-  let body = replaceFirst(original, /^\s*(?:Files:|Файлы:)/i, `Files: ${canonical.filesHint}`, 'Files');
+  const eol = original.includes('\r\n') ? '\r\n' : '\n';
+  const filesLine = /^[ \t]*(?:Files:|Файлы:)/i;
+  const filesAnywhere = /^[ \t]*(?:Files:|Файлы:)/im;
+  let body = original;
+  if (canonical.filesHint) {
+    // A declared hint replaces the first field; a duplicate field still fails codeFields below.
+    body = filesAnywhere.test(body)
+      ? replaceFirst(body, filesLine, `Files: ${canonical.filesHint}`, 'Files')
+      : `Files: ${canonical.filesHint}${eol}${body}`;
+  } else {
+    // No declared hint: drop any old field instead of leaving a stale fence in the br body.
+    body = body.split(/\r?\n/).filter((line) => !filesLine.test(line)).join(eol);
+  }
   body = replaceFirst(body, /^\s*acceptance:/i, `Acceptance: ${canonical.acceptance}`, 'acceptance');
   const fields = codeFields(body);
   if (fields.fieldProblems?.length || fields.filesProblems?.length) {

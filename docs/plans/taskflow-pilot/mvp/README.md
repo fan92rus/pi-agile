@@ -32,7 +32,7 @@ acceptance и fix summary. Динамические slot-фазы не эксп�
 | `repo` | yes | — | абсолютный путь к рабочему репозиторию |
 | `worktreeCwd` | yes | — | абсолютный путь к isolated worktree |
 | `branch` | yes | — | branch имени `tf-leaf-mvp/<id>` |
-| `filesHint` | yes | — | CSV разрешённых путей, relativ к `repo` |
+| `filesHint` | no | `""` | информационный CSV запланированных путей; пустой = scope из issue/плана |
 | `acceptanceFile` | yes | — | файл с критериями приёмки |
 | `criteriaFile` | yes | — | файл с criteria для reviewer'ов |
 | `testCommand` | no | `npm test` | команда гейта |
@@ -116,7 +116,7 @@ blockers проходит через fix, recheck и вложенные фина
 
 ### `gates.mjs mode=full|quick`
 
-- проверяет, что изменённые файлы ⊆ `filesHint`;
+- если `filesHint` задан, проверяет, что изменённые файлы ⊆ `filesHint`; при пустом hint не fences, но `.beads/` и `.taskflow-mvp/` остаются запрещёнными;
 - запрещает `.beads/` и `.taskflow-mvp/` в diff;
 - проверяет отсутствие коммитов выше base SHA;
 - запускает `testCommand`;
@@ -207,7 +207,7 @@ Output: `MERGE GATE OK` / `MERGE GATE FAIL: ...`.
 - [ ] `npm test` проверяет inline leaf DAG и запуск кампании через реальный Taskflow host
 - [ ] preflight создаёт worktree
 - [ ] worker не вызывает br и не коммитит
-- [ ] gates ловит выход за `filesHint`
+- [ ] gates ловит выход за объявленный `filesHint`; пустой hint разрешён и не ловит выход
 - [ ] reviewer'ы независимые, свежие, кешируются по `diff+criteria`
 - [ ] escalation через `contact_supervisor` проверен хотя бы один раз
 - [ ] merge только после ok review + зелёного test gate

@@ -514,8 +514,9 @@ for (const [label, file] of [['taskId', taskId], ['acceptanceFile', acceptance],
     const filesValue = codeFields(String(shown?.description ?? '')).filesHint;
     const drift = checkFilesHint(filesValue, process.env.TF_MVP_FILES_HINT);
     if (drift.skipped) console.log(drift.message);
-    if (drift.added.length) fail(`filesHint drift: br added ${drift.added.join(', ')}; regenerate the campaign`);
-    if (drift.removed.length) console.warn(`filesHint drift: br removed ${drift.removed.join(', ')}; continuing with narrower scope`);
+    // Files is now an optional planning hint, not a hard fence: br additions are informational.
+    if (drift.added.length) console.warn(`filesHint drift: br added ${drift.added.join(', ')}; informational only`);
+    if (drift.removed.length) console.warn(`filesHint drift: br removed ${drift.removed.join(', ')}; informational only`);
   } else if (!fs.existsSync(file)) fail(`${label} does not exist: ${file}`);
 }
 const sha = run(repo, ['rev-parse', 'HEAD']);

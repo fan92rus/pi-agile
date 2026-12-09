@@ -101,8 +101,27 @@ test('buildAmendedDescription writes the canonical on-disk register into the br 
   assert.match(body, /^Files: docs\/CAMPAIGN\.md\nAcceptance: new$/);
 });
 
-test('buildAmendedDescription fails when a required field is absent', () => {
-  assert.throws(() => buildAmendedDescription('no fields here', {
-    filesHint: 'a.mjs', acceptance: 'do it',
-  }), /no Files field/);
+test('buildAmendedDescription accepts an absent Files field but still requires Acceptance', () => {
+  const body = buildAmendedDescription('Intro\nAcceptance: old\nTail', {
+    filesHint: '', acceptance: 'do it',
+  });
+  assert.equal(body, 'Intro\nAcceptance: do it\nTail');
+  assert.throws(() => buildAmendedDescription('Intro\nFiles: a.mjs\nTail', {
+    filesHint: '', acceptance: 'do it',
+  }), /no acceptance field/);
+});
+
+ test('applyPlan supports a leaf whose plan derives the file scope from the issue', (t) => {
+  const fx = fixture(t, {
+    amendedFiles: '',
+    amendedAcceptance: 'derive files from the issue',
+    original: 'Discovered-from T-other\n\nAcceptance: old scope\n\nRationale stays verbatim.',
+  });
+  const result = applyPlan({ repo: fx.dir, leafId: 'T', planFile: fx.planFile });
+  assert.deepEqual(result, { applied: true, filesHint: '', acceptance: 'derive files from the issue' });
+  const body = fs.readFileSync(fx.bodyOut, 'utf8');
+  assert.match(body, /^Discovered-from T-other/);
+  assert.doesNotMatch(body, /^Files:/m);
+  assert.match(body, /Acceptance: derive files from the issue/);
+  assert.match(body, /Rationale stays verbatim\./);
 });

@@ -113,10 +113,10 @@ export function validatePlanSpec({ plan, original = '', repo = process.cwd() }) 
   const amendment = plan.amendment && typeof plan.amendment === 'object' ? plan.amendment : {};
   const rawFilesHint = String(amendment.filesHint ?? originalFilesHint ?? originalFields.filesHint ?? '').trim();
   const acceptance = String(amendment.acceptance ?? originalAcceptance ?? originalFields.acceptance ?? '').trim();
-  if (!rawFilesHint) errors.push('amendment: filesHint is empty');
+  // Files is optional: an empty hint means the planner derives the file set from the issue.
   if (!acceptance) errors.push('amendment: acceptance is empty');
-  const filesHint = canonicalFilesHint(rawFilesHint, repo, errors);
-  const amendedFields = codeFields(`Files: ${filesHint}\nAcceptance: ${acceptance}`);
+  const filesHint = rawFilesHint ? canonicalFilesHint(rawFilesHint, repo, errors) : '';
+  const amendedFields = codeFields(`${filesHint ? `Files: ${filesHint}\n` : ''}Acceptance: ${acceptance}`);
   errors.push(...amendedFields.fieldProblems.map((problem) => `amendment: ${problem}`));
   errors.push(...amendedFields.filesProblems.map((problem) => `amendment: ${problem}`));
 

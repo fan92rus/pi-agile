@@ -76,7 +76,7 @@ test('queue helpers allocate each queued task once and idle remaining slots', ()
     const [node, flag, code] = packet.run;
     const written = spawnSync(node, [flag, code, firstArtifact.acceptanceFile, firstArtifact.criteriaFile], { input: packet.input, encoding: 'utf8' });
     assert.equal(written.status, 0, written.stderr);
-    assert.match(fs.readFileSync(firstArtifact.acceptanceFile, 'utf8'), /Allowed files: a\.mjs/);
+    assert.match(fs.readFileSync(firstArtifact.acceptanceFile, 'utf8'), /Planned files \(informational\): a\.mjs/);
     const stored = JSON.parse(fs.readFileSync(path.join(fx.config.slotArtifactDir, 'slot-0.json'), 'utf8'));
     assert.equal(stored.def, undefined);
     const second = run('prepare-slot.mjs', '1');

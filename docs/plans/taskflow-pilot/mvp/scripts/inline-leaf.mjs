@@ -18,13 +18,13 @@ const phaseRunner = fileURLToPath(new URL('./phase-runner.mjs', import.meta.url)
 // Recognized markers - case-insensitive, optional markdown decoration (**, __, *, _, `), found
 // anywhere in the text (the legacy generator emits same-line fields, so a marker is not required
 // to start a line):
-//   Files: / Файлы:     the leaf's file scope (CSV, semicolons, brace groups, markdown lists)
+//   Files: / Файлы:     OPTIONAL planning hint (CSV, semicolons, brace groups, markdown lists)
 //   Acceptance:         the test/contract clause
 //   Метод измерения:    the measurement method (П6 visual-criterion gate)
 // Near-miss acceptance aliases (Критерии: and friends) are NOT parsed: they are reported as
 // fieldProblems so the launch fails naming the leaf instead of silently skipping it. Two field
 // lines with DIFFERENT values are a fieldProblem too (no silent last-wins); identical values are
-// one field. Glob wildcards are rejected by parseFilesHint because gates compare hints literally.
+// one field. Glob wildcards are rejected at this boundary: a hint must be literal paths when present.
 const LEAF_FILES_MARKERS = ['files', 'файлы'];
 const LEAF_ACCEPTANCE_MARKERS = ['acceptance'];
 const LEAF_MEASURE_MARKERS = ['метод измерения'];
@@ -46,12 +46,12 @@ const NEAR_MISS_MARKER_RE = markerOccurrenceRe(LEAF_NEAR_MISS_MARKERS);
 // A bullet/quote belongs to the PREVIOUS field's value tail once the next marker line is bulleted
 // ("Файлы: a.ts\n- **Acceptance:** x" would otherwise leave a trailing "- " on the files value).
 const stripBulletTail = (value) => value.replace(/\n[ \t]*(?:[-*+][ \t]+|>[ \t]?)+[ \t]*$/, '');
-// gates compare hints literally: a glob wildcard ('*' or '?') in a hint matches nothing at the
-// gate and kills the leaf 26 phases later, so the parser rejects it HERE (pi-agile-7c6.1 item 2).
+// A hint must be literal paths: a glob wildcard ('*' or '?') is not a file set, so the parser
+// rejects it HERE instead of letting a planning hint silently mislead a worker (pi-agile-7c6.1 item 2).
 const PATH_TOKEN_RE = /^[A-Za-z0-9._\/-]+$/;
 
 /**
- * Normalize a Files:/Файлы: field into a literal CSV of relative paths.
+ * Normalize an optional Files:/Файлы: field into a literal CSV of relative paths.
  * Supported forms (all seen or plausible in real br descriptions):
  *   Files: a.ts, b.ts; tests/             — CSV / semicolon separated
  *   Files: docs/{preflight,merge-gate}.mjs — brace group with a shared prefix/suffix
@@ -118,9 +118,8 @@ function parseFilesHint(raw) {
 function codeFields(description) {
   // br descriptions written through JSON tooling may carry literal "\n" two-char sequences instead of
   // real newlines (issue text was escaped at creation time). Unescape so field boundaries and the
-  // filesHint CSV never carry the literal backslash-n: trim() does not remove it, and gates then
-  // reports the leaf's own hint files as out-of-scope (seen live: three runs of pi-agile-vc3 failed
-  // with "file outside filesHint: docs/CAMPAIGN.md\n").
+  // filesHint CSV never carry the literal backslash-n: trim() does not remove it and a suffixed
+  // hint would mislead the worker (seen live: three runs of pi-agile-vc3 failed under the old fence).
   const text = String(description || '').replace(/\\n/g, '\n');
   /** @type {{kind: string, start: number, end: number, decor: string, alias: string}[]} */
   const marks = [];
@@ -220,13 +219,14 @@ export function guardrailConflict(acceptance) {
 function packetInput(leaf) {
   const acceptance = [
     `# Acceptance — ${leaf.id}`, '', `- Title: ${leaf.title}`, `- Acceptance: ${leaf.acceptance}`,
-    `- Allowed files: ${leaf.filesHint}`, ...(leaf.measure ? [`- Measurement: ${leaf.measure}`] : []),
+    `- Planned files (informational): ${leaf.filesHint || 'derived from the issue'}`,
+    ...(leaf.measure ? [`- Measurement: ${leaf.measure}`] : []),
     '- Do not call br, commit, or push from the worker.', '',
     'Review only the written code criterion. Repository-state and worker-behavior checks belong to deterministic script phases.', '',
   ].join('\n');
   const criteria = [
     `# Review criteria — ${leaf.id}`, '', `1. The implementation satisfies: ${leaf.acceptance}`,
-    `2. Diff stays within: ${leaf.filesHint}.`,
+    `2. Files outside the planned hint must be justified by the issue or acceptance and reported in the final summary.`,
     '3. Use each cycle patch as the authoritative delta; do not call git.',
     '4. No br calls, commits, pushes, or changes under `.beads/` or `.taskflow-mvp/` appear in the delta.',
     '5. Tests and gates are verified by script phases; do not block on those as reviewer inference.',
@@ -329,7 +329,7 @@ export async function buildQueuedLeafDef(issue, {
   // The same boundary contract as campaign.ts/launch.ts: bad fields fail HERE, naming the leaf.
   if (parsed.fieldProblems.length) throw new Error(`leaf ${issue.id}: ${parsed.fieldProblems.join('; ')}`);
   if (parsed.filesProblems.length) throw new Error(
-    `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(', ')}; gates compare hints literally - use literal CSV paths (no glob wildcards '*' or '?'), brace groups like dir/{a,b}.ts, or a markdown list`);
+    `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(', ')}; use literal CSV paths (no glob wildcards '*' or '?'), brace groups like dir/{a,b}.ts, or a markdown list`);
   const leaf = { ...issue, ...parsed };
   const def = buildLeaf(leaf, await loadTemplates(), {
     ...values, taskId: leaf.id, filesHint: leaf.filesHint, maxCycles: String(maxCycles),

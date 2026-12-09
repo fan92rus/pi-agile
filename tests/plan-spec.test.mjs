@@ -35,6 +35,18 @@ test('validatePlanSpec accepts a justified new file and returns a canonical sha2
   assert.equal(result.sha256, '6eca06d8be9edb6d0596b1c673b59274166524c3232fe0f7fe4ffe8958a97a14');
 });
 
+test('validatePlanSpec accepts an empty filesHint when the plan derives scope from the issue', (t) => {
+  const repo = repoFixture(t);
+  const result = validatePlanSpec({
+    plan: plan({ amendment: { filesHint: '', acceptance: 'Derive files from call graph' } }),
+    repo,
+    original: 'Acceptance: old text',
+  });
+  assert.equal(result.filesHint, '');
+  assert.equal(result.acceptance, 'Derive files from call graph');
+  assert.equal(result.amendment.changed, true);
+});
+
 test('validatePlanSpec rejects unverifiable criteria checks with their index', (t) => {
   const repo = repoFixture(t);
   for (const check of [

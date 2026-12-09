@@ -166,8 +166,8 @@ function modelList(value: unknown, name: string): string[] {
  * Maps a br leaf to the engine snapshot. Deps on closed leaves are dropped: already satisfied.
  * The field forms are read by the SAME parser the campaign uses (inline-leaf.mjs codeFields):
  * identical filesHint/acceptance for the same description on every path. Near-miss markers, two
- * different field lines and unparseable Files tokens fail the launch HERE, naming the leaf -
- * gates compare hints literally, and a late failure costs a full leaf run (pi-agile-7c6.1).
+ * different field lines and unparseable Files tokens fail the launch HERE, naming the leaf.
+ * Files is optional; when present it is a planning hint rather than a hard gate fence.
  */
 function toEngineLeaf(issue: BrIssue, closedIds: Set<string>): EngineLeaf {
   const desc = issue.description;

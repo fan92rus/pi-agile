@@ -8,7 +8,8 @@
 // The rule:
 //   * `.beads/`      — pipeline side effect (br re-exports issues.jsonl on every invocation): ignore
 //   * `.taskflow-mvp/` — the leaf's own bookkeeping: never part of a change set
-//   * anything else  — must be inside the leaf's Files hint
+//   * anything else  — in the leaf's Files hint when one was declared; with an empty hint the
+//                  scope is not fenced (the issue/plan and reviewers justify every change)
 
 export const PIPELINE_IGNORED = ['.beads/'];
 export const PIPELINE_FORBIDDEN = ['.taskflow-mvp/'];
@@ -51,7 +52,9 @@ export function classifyChanges({ changed, hints, ignored = PIPELINE_IGNORED, fo
       buckets.ignored.push(file);
     } else if (forbidden.some((prefix) => sameRawPrefix(comparePath(file), comparePath(prefix)))) {
       buckets.forbidden.push(file);
-    } else if (cleanHints.length && inScope(file, cleanHints)) {
+    } else if (!cleanHints.length || inScope(file, cleanHints)) {
+      // No declared Files hint means no hard fence: the leaf derives its scope from the issue
+      // and the approved plan. Forbidden/ignored paths above remain absolute boundaries.
       buckets.scoped.push(file);
     } else {
       buckets.outOfScope.push(file);

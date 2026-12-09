@@ -54,11 +54,11 @@ function campaignFixture(rows) {
     assert.deepEqual(args, ['list', '--all', '--json']);
     return JSON.stringify(Object.keys(rows).map((id) => ({ id, parent: 'E' })));
   };
-  return () => buildCampaignDef({
+  return (options = {}) => buildCampaignDef({
     repo, testCommand: 'npm test', workModels: ['worker/a'], reviewerModel: 'reviewer/a',
     concurrency: 2, worktreeRoot: path.join(os.tmpdir(), 'leaf-fields-parser-worktrees'),
     mergeLock: path.join(os.tmpdir(), 'leaf-fields-parser.lock'),
-    tasks: Object.keys(rows),
+    tasks: Object.keys(rows), ...options,
   }, { run });
 }
 
@@ -84,6 +84,17 @@ test('launch and campaign fail on a wildcard hint naming the leaf (it used to di
 });
 
 // --- item 3: case-insensitive and markdown-wrapped markers parse -------------------------
+
+test('a leaf without Files is accepted when the wave is serial', async () => {
+  const leaf = issue('L-no-files', 'Goal.\nAcceptance: derive files from the call graph');
+  const planResult = await plan({ 'L-no-files': leaf });
+  assert.equal(planResult.args.brTasks.find((t) => t.id === 'L-no-files').files_hint, '');
+  const { def } = await campaignFixture({ 'L-no-files': leaf })({ concurrency: 1 });
+  const leafDef = def.phases.find((phase) => phase.type === 'flow');
+  assert.equal(leafDef.def.args.filesHint.default, '');
+  await assert.rejects(campaignFixture({ 'L-no-files': leaf })({ concurrency: 2 }),
+    /no Files:\/Файлы: hint cannot run with maxParallel 2; use maxParallel 1/);
+});
 
 test('markers parse case-insensitively and markdown-wrapped', () => {
   const canonical = codeFields('Goal.\nFiles: src/a.ts\nAcceptance: gates green\nМетод измерения: npm test');
@@ -249,16 +260,15 @@ test('preflight drift check reads the description through the shared parser', (t
   const clean = ok.run('leaf.mjs');
   assert.equal(clean.status, 0, clean.stderr || clean.stdout);
   assert.match(clean.stdout, /PREFLIGHT OK/);
-  // br ADDED a file the campaign never declared: the old dead task.Files lookup could never see
-  // it; the shared parser does, and preflight fails asking for a regenerated campaign. This is
-  // the mutation proof: restore `task.Files ?? ...` and this case greens silently.
+  // br ADDED a file the campaign never declared: Files is now an informational planning hint,
+  // so preflight warns instead of failing a leaf whose issue legitimately widened its scope.
   const drift = preflightFixture(t, 'Goal.\nFiles: leaf.mjs,extra.mjs\nAcceptance: ok');
   const added = drift.run('leaf.mjs');
-  assert.notEqual(added.status, 0, 'a br-side added file must fail preflight');
-  assert.match(added.stderr, /filesHint drift: br added extra\.mjs; regenerate the campaign/);
+  assert.equal(added.status, 0, 'a widened informational hint must not fail preflight');
+  assert.match(added.stderr, /filesHint drift: br added extra\.mjs; informational only/);
   // the hint names a file br no longer has: warn (narrower scope), do not fail
   const removed = preflightFixture(t, 'Goal.\nFiles: leaf.mjs\nAcceptance: ok');
   const narrower = removed.run('leaf.mjs,ghost.mjs');
   assert.equal(narrower.status, 0, narrower.stderr || narrower.stdout);
-  assert.match(narrower.stderr, /filesHint drift: br removed ghost\.mjs/);
+  assert.match(narrower.stderr, /filesHint drift: br removed ghost\.mjs; informational only/);
 });

@@ -196,21 +196,27 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
     // silently skipped and the caller sees only 'no eligible leaves' instead of the typo.
     if (parsed.filesProblems?.length) throw new Error(
       `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(', ')}; gates compare hints literally - use literal CSV paths (no glob wildcards '*' or '?'), brace groups like dir/{a,b}.ts, or a markdown list`);
-    if (parsed.filesHint && parsed.acceptance) {
-      const hotPath = installedHotPathScope({ filesHint: parsed.filesHint });
+    if (parsed.acceptance) {
+      // Files:/Файлы: is now an optional planning hint, not a hard fence. An omitted hint is legal;
+      // the leaf derives its file scope from the issue/plan and reviewers justify every change.
+      const hotPath = parsed.filesHint ? installedHotPathScope({ filesHint: parsed.filesHint }) : null;
       if (hotPath) throw new Error(
         `leaf ${issue.id}: installed hot-path scope ${hotPath} cannot verify its own fix inside a campaign; land it directly on main and run release sync`);
       const conflict = (hotPathModule as Record<string, (value: string) => { rule: number; text: string } | null>).guardrailConflict(parsed.acceptance);
       if (conflict) throw new Error(
         `leaf ${issue.id}: acceptance contradicts guardrail rule (${conflict.rule}): ${conflict.text}. Resolve the spec before launching`);
       leaves.set(issue.id, { ...issue, ...parsed });
-    } else notes.push(`skipped ${issue.id}: missing a non-empty Files:/Файлы: or Acceptance: field`);
+    } else notes.push(`skipped ${issue.id}: missing a non-empty Acceptance: field`);
   }
   if (!leaves.size) throw new Error(`${epic ? `epic ${epic}` : "task selection"} has no eligible open br leaves`);
   if (nonLeaves?.length) notes.push(`epic ${epic}: children with their own children are NOT campaign leaves: ${nonLeaves.join(", ")}`);
 
   if (concurrency > 1) {
     for (const leaf of leaves.values()) {
+      // Without a Files hint there is no declared field boundary: parallel leaves could write
+      // the same file. Require a serial wave instead of silently violating one-writer-per-cwd.
+      if (!leaf.filesHint) throw new Error(
+        `leaf ${leaf.id}: no Files:/Файлы: hint cannot run with maxParallel ${concurrency}; use maxParallel 1 or declare non-overlapping fields`);
       const scope = sharedStateScope(leaf, repo, path.join(root, leaf.id));
       if (scope) throw new Error(
         `leaf ${leaf.id}: shared-state scope ${scope} cannot run with maxParallel ${concurrency}; use maxParallel 1 for this wave`);

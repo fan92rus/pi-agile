@@ -102,7 +102,7 @@ test('epic selects open code leaves in dependency order and wires only blocking 
     row('T-later', { dependencies: [dependency('T-first'), dependency('T-closed'), dependency('T-independent', 'related')] }),
     row('T-closed', { status: 'closed' }),
     row('T-no-acceptance', { description: 'Files: a.ts' }),
-    row('T-no-files', { description: 'Acceptance: test it' }),
+    row('T-no-files', { description: 'Files: nofiles.ts\nAcceptance: test it' }),
     row('T-independent'),
     row('T-first', { description: 'Файлы: a.ts; b.ts. Acceptance: npm test' }),
     row('T-parent'), row('T-grandchild'),
@@ -110,12 +110,12 @@ test('epic selects open code leaves in dependency order and wires only blocking 
 
   const { def, leafIds, notes } = await fx.build({ epic: 'E' });
   assert.equal(def.concurrency, 2);
-  assert.deepEqual(new Set(leafIds), new Set(['T-first', 'T-later', 'T-independent']));
+  assert.deepEqual(new Set(leafIds), new Set(['T-first', 'T-later', 'T-independent', 'T-no-files']));
   assert.ok(leafIds.indexOf('T-first') < leafIds.indexOf('T-later'));
   assert.deepEqual(leaves(def).map((phase) => phase.id), leafIds.map((id) => `leaf-${id}`));
   assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['leaf-T-first']);
   assert.ok(notes.some((note) => note.includes('T-no-acceptance')));
-  assert.ok(notes.some((note) => note.includes('T-no-files')));
+  assert.ok(!notes.some((note) => note.includes('T-no-files')));
 });
 
 test('campaign builds get distinct tail run ids even under a frozen clock', async () => {
@@ -362,7 +362,7 @@ test('runtime packet phase materializes the snapshotted criteria only when execu
     (_, key) => path.join(tmpDir, `${key}.md`))), { cwd: tmpDir, input: phase.input, encoding: 'utf8', timeout: 10000 });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
   assert.match(await fs.readFile(path.join(tmpDir, 'acceptanceFile.md'), 'utf8'), /preserve \{args.example\} and "quotes"/);
-  assert.match(await fs.readFile(path.join(tmpDir, 'criteriaFile.md'), 'utf8'), /a\.ts,b\.ts/);
+  assert.match(await fs.readFile(path.join(tmpDir, 'criteriaFile.md'), 'utf8'), /Files outside the planned hint must be justified/);
 });
 
 test('literal backslash-n in br descriptions does not leak into filesHint', async () => {
@@ -377,7 +377,7 @@ test('literal backslash-n in br descriptions does not leak into filesHint', asyn
   assert.equal(leaf.args.filesHint.default, 'docs/CAMPAIGN.md');
   const packet = JSON.parse(Buffer.from(leaf.phases.find((item) => item.id === 'prepare-packet').input, 'base64').toString('utf8'));
   assert.match(packet.acceptance, /- Acceptance: one run is recorded where a gate goes red/);
-  assert.match(packet.criteria, /Diff stays within: docs\/CAMPAIGN\.md\./);
+  assert.match(packet.criteria, /Files outside the planned hint must be justified/);
 });
 
 test('Files: brace groups, markdown lists and quoted tokens normalize to literal paths', async () => {
