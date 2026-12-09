@@ -82,10 +82,10 @@ Work-review minors (recorded, none block integration):
 3. `restoreDetachedRuns` calls `resolve(run.cwd)` outside the per-run try/catch — a legacy record missing `cwd` would reject the whole restore. Same exposure existed before (`RunState.cwd` is required, `taskflow-core store.d.ts:207`); pre-existing edge, not a regression.
 4. `agile_taskflow` detached-start dedupe records the key unconditionally on success; if `ctx.ui` were undefined, `host.launch` would skip attaching yet the run is marked seen. `ctx.ui` is always present during tool execution — edge case only.
 
-## Remaining integration steps (owner, not performed by the flow)
+## Integration (completed by the orchestrator)
 
-1. **Commit** the change: `git add extensions/pi-agile/index.ts extensions/pi-agile/taskflow-launch.ts tests/detached-run-restore.test.mjs` + this evidence file, Conventional-Commit message (`feat(agile): ...`). Do **not** include `docs/evidence/agile-focus-relampa-ixyk/` (foreign process).
-2. **Re-run gates on the committed tree** if anything changes; both gates are already green on the working tree per the work review.
-3. **`br close pi-agile-attach-all-detached-d999`** with a verdict comment citing the numbers above (DoD requires the close).
-4. **`br sync --flush-only` + commit `.beads/` + `git push`** per the session-completion protocol.
-5. Optionally decide the fate of the untracked `docs/evidence/agile-focus-relampa-ixyk/` directory (separate concern).
+- Code committed as `8ea5600 feat(agile): restore all detached taskflow run views`.
+- `br close pi-agile-attach-all-detached-d999 -r done` with a transition comment citing the run id, both PASS verdicts and the gate numbers above.
+- Orchestrator re-ran the gates independently before commit: targeted 54/0, `npm run test:unit` 695/0, `npm run test:integration` 4/0.
+- The stray `docs/evidence/agile-focus-relampa-ixyk/` directory (written by a sibling ReLampa run into this cwd) was removed here; its authoritative copy lives in the ReLampa repository.
+- `br sync --flush-only`, beads commit and `git push` are handled in the following chore commit.
