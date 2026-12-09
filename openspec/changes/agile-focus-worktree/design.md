@@ -1,0 +1,80 @@
+# Design
+
+## Context
+
+`agile-focus.json` defines six phases and its final phase explicitly states that no commit, push or issue close was performed. It also hardcodes a `D:/tmp` log example in `work-author`, which stays untouched. `agile_run` builds an inline per-leaf def with `buildLeaf` (`extensions/pi-agile/campaign.ts:281`), owns the merge-lock path (`:241`), derives order from br `blocks` (`:39-58`, `:226-235`), keeps merge/br/tail phases for resume (`:291`) and adds integration plus report at `:340-360`. Existing `merge.mjs` is not reusable unchanged for focus leaves: it requires `TF_MVP_FILES_HINT` (`:163`), resolves only marker unions before aborting unresolved conflicts (`:265-300`), and rebases the worktree itself (`:254`). `br-owner.mjs` requires a real merge commit before closing (`:19-25`); `br-export.mjs` pushes whenever a remote exists (`:43`). `campaign/report.mjs:38-69` reads `repo/.pi/taskflows/results/<taskId>.<runId>.json` and requires `status: merged`, `merged: true` and `brClosed: true`; `mvp/scripts/report.mjs:74-95` writes that contract and `mvp/scripts/cleanup.mjs:22-47,67-77` exports it and releases the workspace safely. `preflight.mjs` exports `acquireWorkspace`, `checkDependencyTree`, `dependencyTreeEntries` and `releaseWorkspace` (`:399,87,99,456`) and creates the `node_modules` junction required for in-worktree gates (`:538-562`). Merge serialization lives in `phase-runner.mjs:24-27` through `withLock` from `merge-lock.mjs`. Saved-flow composition appears at `taskflow/packages/pi-taskflow/skills/taskflow/advanced.md:280-281` inside a `flow.repeat` example; the one-shot form is validated by `taskflow verify`. The `cwd: "worktree"` keyword is a throwaway worktree removed when its phase ends (`:310-331`). Model validation probes live at `extensions/pi-agile/launch.ts:308-315`. No Taskflow fork change is needed.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Run one br issue through an isolated worktree with the unchanged `agile-focus` cycle.
+- Let an agent decide every conflict while deterministic, locked phases apply the decision and close/push the result.
+- Keep the existing leaf result contract and dependency-safe worktree ownership.
+- Turn `agile_run` into an orchestrator over these runs without losing dependency order, merge serialization, campaign integration or the campaign verdict.
+
+**Non-Goals:**
+
+- Editing or copying the base `agile-focus` flow or changing its saved-flow identity and inherited log example.
+- Changing the behavior or union-only conflict policy of `merge.mjs`; it gains additive named exports for existing helpers only.
+- Letting the merge agent mutate master directly or spawn raw `br`.
+- Reimplementing the suite lock, merge lock, hook isolation, br boundary or workspace acquisition/release.
+- Making push the default.
+- Expanding inner phases inline in the parent TUI; `flow { use }` keeps the sub-flow as one phase. Inline graft is a later amendment if visibility requires it.
+- Removing the legacy inline leaf engine in the same commit as the orchestrator switch.
+
+## Authoritative argument contract
+
+| Arg | Meaning |
+|---|---|
+| `issue` | br issue id passed verbatim to the focus sub-flow |
+| `repoCwd` | Absolute repository root where master and the merge lock live |
+| `worktreeCwd` | Absolute literal worktree path used as cwd only by `focus`, `merge-agent` and `focus-merge`; bound to the base flow's `issueCwd` |
+| `blockerDir` | Absolute blocker mirror path under the worktree, excluded via common git dir |
+| `gateCommand` | Launch-bound full gate command: in `focus` it executes with `worktreeCwd`; in `post-merge-gate` the same command executes with `repoCwd` (the base repo) on the verified merged master SHA |
+| `planSeed` | Optional planning seed; no hard file allowlist |
+| `mergeModel` | Explicit model id checked against the live registry before worktree creation |
+| `push` | Boolean; default `false`, maps to `TF_MVP_PUSH=0`, `true` maps to `TF_MVP_PUSH=1` |
+
+Cwd mapping: `focus`, `merge-agent` and `focus-merge` run with `worktreeCwd`; `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup` run with `repoCwd` while receiving the worktree path through env. The outer phases do not share one cwd: the pre-merge gate reads the worktree, the post-merge gate and its `gateCommand` read the base repo at the verified master SHA, and the br/report phases operate on master. The base flow's inherited `D:/tmp` log example is a known, unchanged detail and is not covered by the no-new-hardcoded-path rule.
+
+## Decisions
+
+1. **Compose, do not copy.** The outer def uses `{"type":"flow","use":"agile-focus","with":{...}}`. This preserves the single source of truth for plan/work review and keeps the base flow untouched. Alternative considered: `expand` with `expandMode: "graft"` would show inner phases in the parent TUI but needs an inline copy and would drift. Rejected for MVP.
+2. **Persistent literal worktree owned by existing boundary.** A new `workspace-prepare.mjs` calls an additive `prepareWorkspace` export on `preflight.mjs` that wraps `acquireWorkspace`, the `node_modules` junction creation, `checkDependencyTree` and `base-sha.txt`. A linked worktree's `.git` is a file, so exclusions go through `git rev-parse --git-path info/exclude`. Cleanup reuses `releaseWorkspace`, which unlinks the junction before `git worktree remove` and checks `assertDependencyTreeIntact` so a Windows recursive delete cannot empty the base repo's `node_modules`. Each outer phase uses a literal absolute cwd chosen by the mapping under the argument table.
+3. **Agent decides, scripts apply and report.** Phase order is `worktree-prepare`, `focus`, `merge-agent`, `focus-merge`, `post-merge-gate`, `br-owner`, `br-export`, `report`, `cleanup`. The `merge-agent` phase works inside the worktree, resolves textual and semantic conflicts and writes `.taskflow-mvp/focus-merge-decisions.json` with each resolution and evidence. It does not mutate master. `focus-merge.mjs` consumes that artifact under the repository merge lock, verifies master still equals the recorded base SHA (otherwise `base-moved`, worktree retained), creates a real `--no-ff` merge commit on master and writes `.taskflow-mvp/merge-commit.txt`. It reuses additive named exports from `merge.mjs` for the dependency-tree fingerprint, `.beads` restore, operator-WIP stash and hook-isolated commit; it does not import `TF_MVP_FILES_HINT` handling or `resolveUnionConflicts`. `br-owner.mjs` accepts the env commit over the file handoff, and this priority is pinned by test.
+4. **Locked phases have one owner.** `phase-runner.mjs` adds `focus-merge` and `post-merge-gate` to `BASE_REPO_PHASES` alongside `preflight`, `merge-gate`, `merge`, `br-owner`, `br-export` and `cleanup`. Every one of these phases acquires `withLock(process.env.TF_MVP_MERGE_LOCK, ...)` from `merge-lock.mjs`. The lock path remains the one built in `campaign.ts:241`; no agent phase holds a second lock. `post-merge-gate.mjs` runs the full gate on the verified master SHA under this lock, so no other leaf can change it mid-gate.
+5. **br close stays at the boundary.** A dedicated `br-owner` script phase reads the commit handoff and closes the issue only when the commit is a real merge commit and an ancestor of master (`br-owner.mjs:19-25`). A dedicated `br-export` phase follows it. Neither is performed by the agent.
+6. **Push is a named env gate.** `TF_MVP_PUSH` is absent for direct legacy script callers, `0` for the new path by default and `1` only with `push: true`. `br-export.mjs` gains this gate while keeping behavior unchanged when absent. Because campaigns migrate to the new path, migrated campaigns default to local; this is the owner's explicit push-opt-in decision. Bind `TF_MVP_RUN_ID` in every phase so tail artifacts never use the shared `legacy` name.
+7. **Result and evidence survive cleanup.** The new `report` phase invokes `mvp/scripts/report.mjs` with the leaf id and run id, producing `status`, `merged`, `brClosed`, `commit`, both `result.json` and `result.<runId>.json`, and token fields bound from the outer leaf run state via `TF_MVP_FRESH_TOKENS`/`TF_MVP_CACHE_READ_TOKENS`. Success cleanup copies the run-scoped result to `repo/.pi/taskflows/results/<taskId>.<runId>.json`, exports `.taskflow-mvp/focus-merge-decisions.json`, `.taskflow-mvp/merge-conflict.json` and `.taskflow-mvp/merge-resolution.json` to the same results directory, removes prepare-added exclusion entries, verifies the dependency tree and then releases the workspace. `cleanup.mjs` owns writing the durable pointer when `TF_MVP_KEEP_WORKTREE=1` is set; in that mode it skips release while still exporting artifacts.
+8. **Failure containment.** A blocked/failed focus stage or red post-merge gate ends the run before br close and before push. `campaign.ts` adds `TF_MVP_KEEP_WORKTREE=1` to its onFail cleanup hook and the direct-run launch path binds the same variable on failure; `cleanup.mjs` then writes the durable pointer and skips release. Diagnostic pointers, blocker artifacts and the worktree are retained. Cleanup on success is idempotent and has an explicit timeout.
+9. **Campaign migration is staged.** `buildCampaignDef` keeps its epic snapshot, orderLeaves, outside-blocker notes, merge lock, integration, guard and report phases. `campaign/report.mjs` is no longer unchanged: `writeCampaignReport` folds `integration.ok === false` into `failed` so a red or skipped integration makes the campaign status non-`merged` and names integration in the summary. Its per-leaf inline def becomes the new outer def and remains a `flow` phase (`campaign.ts:333`) with the same `leaf-*` id shape, so the existing failure watcher at `index.ts:49-53` still matches campaign leaves. Direct single-issue runs need a separate failure notice because that watcher only matches `leaf-*` phases, while detached restore is already flow-name agnostic (`taskflow-launch.ts:153-154`). The old `buildLeaf` path stays until parity gates pass; removal is task 7.2.
+10. **Model resolution at launch.** `mergeModel` is an explicit argument validated against the live registry as `launch.ts:308-315` already does for work/review models. A missing id stops the launch before worktree creation.
+11. **Tests are named with the code.** Each new invariant names its test file or fixture; no verification step relies on an unnamed "targeted test".
+
+## Risks / Trade-offs
+
+- **Sub-flow granularity is collapsed in the parent TUI** → accept for MVP; inner run state stays inspectable by run id, and inline graft is an amendment.
+- **`.beads/issues.jsonl` is shared across worktrees** → serialize merge/br phases per repository and route br writes through the one boundary; never commit br dirt from another leaf.
+- **Agent conflict resolution can be wrong** → the agent must record each decision with evidence and the full gate must pass on master; a bad decision that still passes the gate is a residual risk accepted by owner decision. Evidence is exported before cleanup.
+- **Base can move after a decision** → fail with `base-moved`, keep the worktree and let the operator decide; no silent rebase.
+- **Additive exports touch hot scripts** → exports are named only, no control-flow change; existing merge/preflight/cleanup tests must stay green.
+- **Worktree retained on failure consumes disk** → the durable pointer names the exact path for inspection or manual removal; a `TF_MVP_KEEP_WORKTREE=1` failure run retains the worktree but MUST still remove only the prepare-added `info/exclude` entries through the common git dir before the durable pointer is written; operator and other-worktree entries stay untouched; success cleanup remains the only automatic worktree removal.
+- **Installed hot paths are involved** → after applying this change run `release.ps1 -Sync`; do not hand-edit derived copies.
+- **Old and new campaign paths coexist temporarily** → keep `buildLeaf` tests green until parity, then remove it in a separate commit; dual paths are not a permanent design.
+
+## Migration Plan
+
+1. Add the outer def builder with the nine phases; verify with `taskflow verify` that `flow { use }`, strict interpolation, locked phase order and result handoff resolve, and pin that no phase ids from `agile-focus` were copied.
+2. Add `prepareWorkspace`, `workspace-prepare.mjs`, common-git-dir exclusion, durable failure pointer and contract tests for absolute paths, base SHA, dependency junction and safe success cleanup.
+3. Add additive named exports on `merge.mjs`, `focus-merge.mjs`, `post-merge-gate.mjs` and their locked phase names; prove existing merge behavior unchanged and that the new path excludes the hint/union policy.
+4. Add the merge-agent phase, decision artifact, `base-moved` check and post-merge SHA-bound gate; test clean, conflicted and red-gate paths with named fixtures.
+5. Add the `report` phase and artifact export in `cleanup.mjs`, including `TF_MVP_KEEP_WORKTREE`; verify campaign report reads a green leaf result and conflict evidence survives success cleanup.
+6. Add `TF_MVP_PUSH`, `TF_MVP_RUN_ID` binding and `mergeModel` validation; test absent, `0`, `1` cases and unknown-model refusal.
+7. Add direct launch, failure notice, docs and one real single-issue smoke run.
+8. Switch `buildCampaignDef` per-leaf defs to the outer def while keeping integration/report/guard; run unit and integration gates plus one br-backed smoke campaign.
+9. Update `skills/agile-solve/SKILL.md` and `docs/CAMPAIGN.md`, run release sync, then remove the legacy inline leaf engine as a final separate commit. Rollback: revert the orchestrator switch first, leaving the new flow available but unused; remove retained worktrees only after confirming no detached run references them.
+
+## Open Questions
+
+None. Owner decisions captured in this change: base `agile-focus` unchanged, local merge by default with opt-in push, and agent-owned conflict resolution with optional intercom consultation.

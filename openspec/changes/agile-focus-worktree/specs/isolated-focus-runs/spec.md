@@ -1,0 +1,191 @@
+# Spec Delta
+
+## Purpose
+
+Runs one br issue through the existing agile-focus reviews in a dedicated worktree, then applies an agent-decided merge into master under the existing merge lock, with explicit publication control and a durable leaf result.
+
+## ADDED Requirements
+
+### Requirement: Base focus flow stays unchanged
+
+The system MUST keep the saved `agile-focus` definition and its six-phase contract unchanged; the isolated path composes it as a nested stage by reference rather than copying or editing its phases.
+
+#### Scenario: Isolated path launches
+
+- **WHEN** an isolated focus run is started
+- **THEN** the saved `agile-focus` definition is unchanged by this path and is invoked by reference
+
+#### Scenario: Direct focus run remains available
+
+- **WHEN** a direct `agile-focus` run is started without the worktree option
+- **THEN** it behaves as before: no worktree, no commit, no push and no issue close, including its inherited log example
+
+### Requirement: Worktree isolation
+
+The system MUST create a dedicated git worktree through the existing workspace boundary and keep planning, editing, diff checks and the full gate inside it until the merge is applied.
+
+#### Scenario: Successful run starts
+
+- **WHEN** an isolated focus run is launched for an issue in a repository
+- **THEN** a worktree based on the repository's current master is created by the shared workspace owner and the focus stage receives absolute paths into it
+
+#### Scenario: In-worktree gate can resolve dependencies
+
+- **WHEN** the base repository has dependencies and the worktree is fresh
+- **THEN** the worktree receives the existing dependency link and dependency-tree check before its gate runs
+
+#### Scenario: Base tree during work
+
+- **WHEN** the focus stage is editing and reviewing code
+- **THEN** the repository's master working tree contains no changes produced by that run
+
+### Requirement: Focus stage is one composing unit
+
+The system MUST invoke the unchanged saved `agile-focus` flow as one nested stage with bound issue path, worktree path, blocker directory, gate command and plan seed.
+
+#### Scenario: Stage arguments bound
+
+- **WHEN** the outer flow starts its focus stage
+- **THEN** the inner focus run reads the issue and sees the diff from the worktree, not from the invoking session's cwd
+
+#### Scenario: Gate execution location
+
+- **WHEN** the focus stage runs its launch-bound gate command
+- **THEN** the command executes with the worktree as its working directory and inherited log examples remain unchanged
+
+#### Scenario: Stage verdict consumed
+
+- **WHEN** the inner focus run finishes
+- **THEN** its final report is available to the merge phase as the authoritative plan/work review evidence
+
+### Requirement: Worktree bookkeeping never enters the merge
+
+The system MUST exclude blocker mirrors and Taskflow bookkeeping from the worktree diff regardless of linked-worktree layout or the target repository's `.gitignore`, and MUST remove those exclusions when the workspace is released.
+
+#### Scenario: Blocker artifacts written
+
+- **WHEN** a focus stage writes blockers or Taskflow metadata inside the worktree
+- **THEN** exclusion is written through the common git dir and the merge diff contains neither kind of artifact
+
+#### Scenario: Workspace released
+
+- **WHEN** success cleanup releases the worktree
+- **THEN** prepare-added exclusion entries are removed and no exclusion leaks into other worktrees
+
+### Requirement: Agent-owned conflict decision
+
+The system MUST run a merge agent after a successful focus stage; the agent decides every textual and semantic conflict inside the worktree, records each decision with evidence, and may ask the operator through intercom without being required to wait for an answer.
+
+#### Scenario: Clean merge
+
+- **WHEN** the focus stage passes and the worktree applies to master without conflicts
+- **THEN** the agent records a clean-decision artifact and the merge phase produces a real two-parent merge commit
+
+#### Scenario: Conflicted merge
+
+- **WHEN** the merge produces any conflict
+- **THEN** the agent resolves it, records the resolution and its evidence in the run artifacts, and the merge phase reruns the full gate on master before success
+
+#### Scenario: Operator consultation
+
+- **WHEN** the merge agent needs owner input during conflict resolution
+- **THEN** it can send an intercom message to the launching session and continue under its own decision if no answer arrives
+
+### Requirement: Locked merge application
+
+The system MUST apply the agent's decisions to master in a locked merge phase that creates a real two-parent merge commit, writes the commit handoff used by the br boundary and refuses to proceed if master moved after the decision.
+
+#### Scenario: Merge phase runs
+
+- **WHEN** the agent has recorded its decisions and master still matches the recorded base
+- **THEN** the merge phase runs under the repository's existing merge lock and never lets two authors mutate master concurrently
+
+#### Scenario: Base moved
+
+- **WHEN** master changed between the agent's decision and the locked merge phase
+- **THEN** the run fails with `base-moved`, master is untouched and the worktree with its decision artifact is retained
+
+#### Scenario: Invalid commit shape
+
+- **WHEN** the merge produced a rebase or fast-forward commit instead of a merge commit
+- **THEN** the run fails before issue close and the commit hash is retained in the artifacts
+
+### Requirement: Post-merge gate is SHA-bound
+
+The system MUST rerun the full gate on the exact merged master SHA in a locked gate phase before br close.
+
+#### Scenario: Gate passes
+
+- **WHEN** the full gate passes on the verified merge commit
+- **THEN** the boundary may close the issue and the leaf result records that SHA
+
+#### Scenario: Gate runs concurrently
+
+- **WHEN** another leaf attempts to merge while the post-merge gate is running
+- **THEN** it waits on the same merge lock and cannot change the SHA under the running gate
+
+### Requirement: Issue close stays behind the boundary
+
+The system MUST close the br issue in a dedicated boundary phase only after the merge commit exists, is a real merge commit, is an ancestor of master and the full gate has passed.
+
+#### Scenario: Valid merge commit
+
+- **WHEN** the verified merge commit satisfies the boundary's shape check
+- **THEN** the boundary closes the issue and records the commit in the transition comment
+
+#### Scenario: Missing handoff
+
+- **WHEN** the merge phase did not write a commit handoff
+- **THEN** the boundary refuses to close and the run fails without pushing
+
+### Requirement: Leaf result and decision artifacts survive cleanup
+
+The system MUST write `result.json` and `result.<runId>.json` with `status`, `merged`, `brClosed` and `commit`, copy the run-scoped result to the shared results directory and export `focus-merge-decisions.json`, `merge-conflict.json` and `merge-resolution.json` before releasing the worktree.
+
+#### Scenario: Successful cleanup
+
+- **WHEN** a leaf completes and success cleanup runs
+- **THEN** both result files are written, the run-scoped result and named decision/conflict artifacts are in the shared results directory, and the worktree and branch are removed only afterwards
+
+#### Scenario: Conflicted success
+
+- **WHEN** a leaf succeeds after conflicts
+- **THEN** the exported decision and conflict artifacts still name every resolution and its evidence after cleanup
+
+### Requirement: Publication is opt-in
+
+The system MUST control push through `TF_MVP_PUSH`: the new path sets `0` by default and `1` only when invoked with `push: true`; absence of the variable preserves legacy behavior for direct script callers that do not use the new path.
+
+#### Scenario: Default isolated run
+
+- **WHEN** an isolated run finishes successfully without `push`
+- **THEN** master has the local merge commit and br is closed, while the remote is unchanged by this run
+
+#### Scenario: Push requested
+
+- **WHEN** an isolated run finishes successfully with `push: true`
+- **THEN** the verified master commit is pushed after the post-merge gate and br close
+
+#### Scenario: Migrated campaign default
+
+- **WHEN** a campaign runs through the migrated leaves without `push`
+- **THEN** its leaves also leave the remote unchanged, implementing the owner's opt-in decision
+
+#### Scenario: Env absent
+
+- **WHEN** `br-export.mjs` is called without `TF_MVP_PUSH`
+- **THEN** its push behavior remains the same as before this change
+
+### Requirement: Failed runs retain diagnostics
+
+The system MUST NOT merge, close or push when the focus stage is blocked or failed, when the full gate is red, or when the merge cannot produce a verified commit; diagnostics and the worktree path MUST remain available for inspection.
+
+#### Scenario: Focus blocked
+
+- **WHEN** a review gate in the focus stage blocks
+- **THEN** no merge is attempted, master is untouched, and a durable pointer plus the worktree and blocker artifacts are retained
+
+#### Scenario: Post-merge gate red
+
+- **WHEN** the full gate fails on master after merging
+- **THEN** the run fails before br close and before push, the gate log is retained, and success cleanup is not run

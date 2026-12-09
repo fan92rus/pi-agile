@@ -1,0 +1,40 @@
+# Proposal: agile-focus-worktree
+
+## Why
+
+`agile-focus` is the proven single-issue cycle, but it edits the live tree and leaves commit, push and issue close to the operator. `agile_run` owns worktrees, merge locking, campaign integration and br ordering, but its inline leaf engine duplicates the review cycle. The change should make the focus cycle reusable as an isolated stage, then let an agent own conflict decisions while deterministic, locked phases apply the result. The owner explicitly decided: base `agile-focus` stays unchanged; merge is local with opt-in push; any conflict is decided by the merge agent, which may consult the operator through intercom.
+
+## What Changes
+
+- Adds an outer flow `agile-focus-worktree` with phases: `worktree-prepare`, `focus`, `merge-agent`, `focus-merge`, `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup`. The base flow and its six phases are not copied or edited.
+- The merge agent resolves every textual and semantic conflict inside the worktree and records each decision with evidence. It does not mutate master directly or spawn raw `br`; it may use `intercom` to consult the launching session but does not have to wait.
+- `focus-merge.mjs` applies the agent's decisions under the existing per-repository merge lock, refuses to apply when master moved after the decision, creates a real two-parent `--no-ff` merge commit and writes the commit handoff for `br-owner.mjs`.
+- `post-merge-gate.mjs` reruns the full gate on the verified master commit under the same merge lock, so the verdict is tied to one SHA. `br-owner.mjs` then closes the issue and `br-export.mjs` handles publication.
+- A leaf `report` phase keeps the existing campaign result contract (`status`, `merged`, `brClosed`, `commit`) and writes `result.<runId>.json`; cleanup copies it to `repo/.pi/taskflows/results/<taskId>.<runId>.json` before any worktree removal.
+- Worktree ownership reuses `preflight.mjs` exports through an additive `prepareWorkspace` helper: `acquireWorkspace`, the `node_modules` junction required for in-worktree gates, `checkDependencyTree` and `base-sha.txt`. Cleanup reuses existing `releaseWorkspace`, which unlinks the junction before `git worktree remove` so a Windows recursive delete cannot empty the base repo's `node_modules`.
+- `cleanup.mjs` gains artifact export for `.taskflow-mvp` decision/conflict artifacts and a `TF_MVP_KEEP_WORKTREE=1` failure mode that writes a durable pointer and skips workspace release. On success it exports artifacts, verifies the base dependency tree and releases the workspace; it also removes the `info/exclude` entries added by prepare.
+- `br-export.mjs` gains a named env gate `TF_MVP_PUSH`: absent keeps legacy behavior, `0` suppresses push, `1` pushes after the gate. The new path always sets it from its `push` arg, so migrated campaigns default to local and must explicitly opt in — this is the owner's push-opt-in decision, not an accidental behavior change.
+- `phase-runner.mjs` adds `focus-merge` and `post-merge-gate` to its locked base-repo phase set. `merge-lock.mjs`, `suite-env.mjs`, hook isolation, operator-WIP stash and dependency-tree checks are reused through additive named exports on `merge.mjs`; its union-only conflict policy and `TF_MVP_FILES_HINT` are not used by the new path.
+- Adds an explicit `mergeModel` launch argument validated against the live registry, matching the existing work/review model checks.
+- Extends the detached-view failure notice to direct worktree runs; the current watcher only matches `leaf-*` phases. Detached-run restore itself is already flow-name agnostic and is not duplicated.
+- Switches `agile_run` per-leaf definitions to the new outer def while preserving `action=plan`, epic snapshot, br dependency ordering, campaign integration, guard and report. The legacy inline leaf engine is removed in a final, separate step only after parity.
+
+## Capabilities
+
+### New Capabilities
+
+- `isolated-focus-runs`: One br issue runs the unchanged focus cycle in a dedicated worktree, then gets an agent-decided, deterministically applied and locally verified merge with opt-in publication.
+- `agile-run-orchestration`: Epic campaigns dispatch their leaves through isolated focus runs while preserving dependency order, merge serialization and campaign verdicts.
+
+### Modified Capabilities
+
+None. `openspec/specs/` is empty; this is the first change in this repository's OpenSpec root.
+
+## Impact
+
+- Code: `extensions/pi-agile/campaign.ts` (leaf def switch plus `TF_MVP_KEEP_WORKTREE=1` in the onFail cleanup hook), `extensions/pi-agile/launch.ts` (explicit `mergeModel` validation and direct-run failure cleanup binding), `extensions/pi-agile/index.ts` (failure notice for direct runs), `extensions/pi-agile/taskflow-launch.ts` only if a new launch argument requires it.
+- Scripts: new outer-def builder, `workspace-prepare.mjs`, `focus-merge.mjs`, `post-merge-gate.mjs`; additive named exports on `mvp/scripts/merge.mjs` and `preflight.mjs`; `TF_MVP_KEEP_WORKTREE` plus artifact export in `mvp/scripts/cleanup.mjs`; env gate in `mvp/scripts/br-export.mjs`; `focus-merge` and `post-merge-gate` added to the locked phase set in `mvp/scripts/phase-runner.mjs`.
+- Reused unchanged as call sites: `mvp/scripts/merge-lock.mjs`, `mvp/scripts/br-owner.mjs`, `mvp/scripts/lib/suite-env.mjs`, `campaign/integration.mjs`, `mvp/scripts/report.mjs`. `campaign/report.mjs` is modified to fold a failed integration into the campaign verdict.
+- Docs: `skills/agile-solve/SKILL.md`, `docs/CAMPAIGN.md`, new `docs/plans/taskflow-pilot/agile-focus-worktree.md`.
+- Gates: `taskflow verify`, targeted contract tests, `npm run test:unit`, `npm run test:integration`, one br-backed smoke campaign and `release.ps1 -Sync -SkipTests`. Installed-copy equality remains owned by `release.ps1` layer 4.
+- Risks: two worktrees in one repo both write `.beads/issues.jsonl`; merges are serialized per repo and br writes go through the one boundary. An agent can resolve a conflict incorrectly; the full gate on master is the backstop, and every resolution must be recorded and exported before cleanup.
