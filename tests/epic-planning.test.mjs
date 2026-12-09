@@ -32,6 +32,7 @@ function fixture(t, epicId = 'E-EMPTY') {
     issue('E-EMPTY', 'goal'), issue('E-BLANK', 'goal'), issue('E-PLAN', 'goal with details'),
     issue('C-1', eligible, 'E-PLAN'), issue('C-2', eligible, 'E-PLAN', 'closed'),
     issue('NEW-1', eligible, 'E-EMPTY'), issue('NEW-2', eligible, 'E-EMPTY'),
+    issue('NOFILES-1', 'Acceptance: works', 'E-EMPTY'),
     issue('BAD-1', 'no markers', 'E-EMPTY'), issue('ORPHAN-1', eligible, 'OTHER'),
   ];
   fs.writeFileSync(shim, `
@@ -118,6 +119,45 @@ test('epic-context writes a read-only planning artifact', (t) => {
   assert.deepEqual(context.eligibleIds, ['C-1']);
   assert.ok(Array.isArray(context.repoFiles));
   assert.deepEqual(fx.calls().map((args) => args[0]), ['show', 'dep', 'show', 'ready']);
+});
+
+test('epic-context accepts an open child with Acceptance but no Files', (t) => {
+  const dir = temp(t, 'epic-context-nofiles-');
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
+  const shim = path.join(dir, 'br.mjs');
+  const rows = [
+    { id: 'E-NOFILES', title: 'E-NOFILES', description: 'goal', status: 'open', dependencies: [] },
+    { id: 'C-NOFILES', title: 'C-NOFILES', description: 'Acceptance: works', status: 'open', dependencies: [{ id: 'E-NOFILES', type: 'parent-child' }] },
+    { id: 'B-NOFILES', title: 'B-NOFILES', description: 'Acceptance: works', status: 'open', dependencies: [] },
+  ];
+  fs.writeFileSync(shim, `
+    const rows = ${JSON.stringify(rows)};
+    const args = process.argv.slice(2);
+    const [cmd] = args;
+    const write = (value) => process.stdout.write(JSON.stringify(value));
+    if (cmd === 'show') {
+      const ids = args.slice(1).filter((value) => value !== '--json');
+      const found = rows.filter((row) => ids.includes(row.id));
+      if (found.length !== ids.length) process.exit(1);
+      write(ids.length === 1 ? found[0] : found);
+    } else if (cmd === 'dep') {
+      const parent = args[2];
+      write(rows.filter((row) => (row.dependencies || []).some((dep) => dep.id === parent && dep.type === 'parent-child')).map((row) => ({ issue_id: row.id, depends_on_id: parent, type: 'parent-child' })));
+    } else if (cmd === 'ready') write(rows.filter((row) => row.status === 'open'));
+    else process.exit(1);
+  `);
+  const configPath = path.join(dir, 'config.json');
+  const epicContextPath = path.join(dir, 'epic-context.json');
+  writeJson(configPath, {
+    epicId: 'E-NOFILES', repo: dir, brBin: `node "${shim.replaceAll('\\', '/')}"`, epicContextPath,
+  });
+  const run = spawnSync(process.execPath, [path.join(campaignDir, 'epic-context.mjs'), configPath], {
+    cwd: dir, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const context = readJson(epicContextPath);
+  assert.deepEqual(context.eligibleIds, ['C-NOFILES']);
+  assert.ok(context.backlog.some((row) => row.id === 'B-NOFILES'));
 });
 
 test('epic-context carries child and backlog descriptions verbatim past char 1200', (t) => {
@@ -341,6 +381,13 @@ test('epic-plan-apply does not enqueue ids when the planner needs a lead decisio
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(readJson(fx.config.queuePath).pending, []);
   assert.deepEqual(readJson(fx.config.epicPlanApplyPath).applied, []);
+});
+
+test('epic-plan-apply accepts an open epic child with Acceptance but no Files', (t) => {
+  const fx = fixture(t);
+  const run = fx.run('epic-plan-apply.mjs', ['NOFILES-1']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(readJson(fx.config.queuePath).pending, ['NOFILES-1']);
 });
 
 test('epic-plan-apply appends only eligible unique ids to the queue', (t) => {

@@ -18,6 +18,7 @@ function fixture(name, initialTasks = ['D-1'], slotCount = 1) {
     'const issues = {',
     '  "D-1": { id: "D-1", status: "open", title: "One", description: "Files: a.mjs Acceptance: works", dependencies: [{ id: "E-1", type: "parent-child" }] },',
     '  "D-2": { id: "D-2", status: "open", title: "Two", description: "Files: b.mjs Acceptance: works", dependencies: [{ id: "E-1", type: "parent-child" }] },',
+    '  "D-3": { id: "D-3", status: "open", title: "Three", description: "Acceptance: works", dependencies: [{ id: "E-1", type: "parent-child" }] },',
     '};',
     'const args = process.argv.slice(2);',
     'if (args[0] === "ready") { console.log(JSON.stringify(Object.values(issues))); process.exit(0); }',
@@ -43,6 +44,17 @@ function fixture(name, initialTasks = ['D-1'], slotCount = 1) {
   const run = (script, ...args) => spawnSync(process.execPath, [...nodeFlags, path.join(campaignDir, script), configPath, ...args], { encoding: 'utf8' });
   return { dir, config, run };
 }
+
+test('prepare-slot accepts a queued leaf with Acceptance but no Files', () => {
+  const fx = fixture('dynq-nofiles', ['D-3'], 1);
+  fs.writeFileSync(fx.config.queuePath, JSON.stringify({ version: 2, pending: ['D-3'], active: [], completed: [], skipped: [] }));
+  const run = fx.run('prepare-slot.mjs', '0');
+  assert.equal(run.status, 0, run.stderr);
+  const artifact = JSON.parse(run.stdout);
+  assert.equal(artifact.taskId, 'D-3');
+  assert.equal(artifact.ready, true);
+  assert.equal(artifact.filesHint, '');
+});
 
 test('queue helpers allocate each queued task once and idle remaining slots', () => {
   const fx = fixture('dynq', ['D-1', 'D-2'], 3);

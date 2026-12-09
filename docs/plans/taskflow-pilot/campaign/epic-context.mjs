@@ -26,15 +26,14 @@ const json = (args, label) => {
 };
 const eligible = (row) => {
   const description = String(row?.description || '');
-  return row?.id && row.status !== 'closed'
-    && /(?:Files:|Файлы:)/.test(description) && description.includes('Acceptance:');
+  return row?.id && row.status !== 'closed' && description.includes('Acceptance:');
 };
 const summarize = (row) => ({
   id: String(row.id),
   title: String(row.title || ''),
   status: String(row.status || ''),
   // Full br description verbatim (pi-agile-7c6.6): the planner must see the whole
-  // Files:/Acceptance: text; any future size guard must be explicit (truncated:true + reason), never silent.
+  // Acceptance:/Files: text; any future size guard must be explicit (truncated:true + reason), never silent.
   description: String(row.description || ''),
 });
 const epic = json(['show', epicId, '--json'], `br show ${epicId}`)[0];

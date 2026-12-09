@@ -14,9 +14,9 @@ agile_run({ action: "start", epic: "pi-agile-xxx", testCommand: "npm test", maxP
 (rationale, Acceptance:, Метод измерения:) передаются полностью, без срезов —
 прецедент pi-agile-ocd.
 
-1. `buildCampaignDef` выбирает открытые прямые листья эпика по непустым полям
-   `Files:` или `Файлы:` и `Acceptance:`, учитывает зависимости `blocks` между
-   выбранными листьями и формирует DAG в памяти.
+1. `buildCampaignDef` выбирает открытые прямые листья эпика по непустому полю
+   `Acceptance:`; `Files:` или `Файлы:` необязателен и служит подсказкой планировщику.
+   Зависимости `blocks` между выбранными листьями учитываются, DAG строится в памяти.
 2. `agile_run` передаёт `host.launch({ define: def, ownership: "detached", attachUi })`
    в публичный `pi-taskflow/host`. Листья и их циклы исправления — вложенные
    доверенные `flow.def`, а не ссылки на saved-flow файлы. Ни генераторы, ни

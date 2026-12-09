@@ -84,8 +84,7 @@ for (const id of ids) {
   try { row = JSON.parse(shown.stdout); } catch { fail(`invalid br show JSON for ${id}`); }
   row = Array.isArray(row) ? row[0] : row;
   const description = String(row?.description || '');
-  const eligible = row?.id === id && row.status !== 'closed'
-    && /(?:Files:|Файлы:)/.test(description) && description.includes('Acceptance:');
+  const eligible = row?.id === id && row.status !== 'closed' && description.includes('Acceptance:');
   const parent = (row?.dependencies || []).some((dep) =>
     (dep?.id === epicId || dep?.dependency?.id === epicId)
     && (dep?.type === 'parent-child' || dep?.dependency_type === 'parent-child'));

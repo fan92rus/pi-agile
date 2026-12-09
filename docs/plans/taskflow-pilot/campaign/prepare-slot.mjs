@@ -71,8 +71,7 @@ if (fs.existsSync(decisionDir)) {
 
 const eligible = (row) => {
   const description = String(row?.description || '');
-  return row?.id && row.status !== 'closed'
-    && /(?:Files:|Файлы:)/.test(description) && description.includes('Acceptance:');
+  return row?.id && row.status !== 'closed' && description.includes('Acceptance:');
 };
 queue.skipped = Array.isArray(queue.skipped) ? queue.skipped : [];
 queue.pending = [...new Set(queue.pending.map(String))];
