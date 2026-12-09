@@ -230,3 +230,41 @@ The system MUST NOT merge, close or push when the focus stage is blocked or fail
 
 - **WHEN** the full gate fails on master after merging
 - **THEN** the run fails before br close and before push, the gate log is retained, and success cleanup is not run
+
+### Requirement: Concurrent worktree prepares are serialized
+
+The system MUST serialize concurrent workspace acquisitions of one base repository through a cross-process lock derived from the repository path, so no two prepares run `git worktree add` at the same time, and MUST release that lock on both success and fatal failure.
+
+#### Scenario: Four concurrent prepares
+
+- **WHEN** four workspace-prepare phases run concurrently against one base repository
+- **THEN** the recorded `git worktree add` intervals never overlap, all four prepares succeed, and all four worktrees are registered
+
+#### Scenario: Lock released on success
+
+- **WHEN** a prepare completes successfully
+- **THEN** the prepare lock directory does not exist afterwards
+
+#### Scenario: Lock released on fatal failure
+
+- **WHEN** a prepare fails and exits with `process.exit(1)`
+- **THEN** the prepare lock directory does not exist afterwards and the next prepare succeeds
+
+### Requirement: Worktree add timeout is 120 s with an env override
+
+The system MUST default the `git worktree add` timeout to 120000 ms, MUST keep every other git call at the historical 30000 ms deadline, and MUST let `TF_MVP_WORKTREE_TIMEOUT_MS` override only the worktree-add timeout.
+
+#### Scenario: Default when unset or empty
+
+- **WHEN** `TF_MVP_WORKTREE_TIMEOUT_MS` is unset or empty
+- **THEN** the worktree-add timeout is 120000 ms
+
+#### Scenario: Explicit override applies to the add call only
+
+- **WHEN** `TF_MVP_WORKTREE_TIMEOUT_MS` is a positive integer
+- **THEN** the `git worktree add` call receives that value as its deadline while ordinary git calls keep 30000 ms
+
+#### Scenario: Invalid override is refused
+
+- **WHEN** `TF_MVP_WORKTREE_TIMEOUT_MS` is not a positive integer
+- **THEN** the prepare fails with an error naming the variable

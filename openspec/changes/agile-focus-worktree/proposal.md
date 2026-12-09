@@ -16,6 +16,14 @@ Owner decisions carried into this change: keep the base `agile-focus` flow uncha
 
 The full nine-phase definition cannot be launched yet because `focus-merge.mjs` and `post-merge-gate.mjs` do not exist. An additive focus-only definition makes the worktree wrapper useful now: it reuses the group 1/group 2 prepare and nested focus contracts, ends in repo-cwd cleanup, and performs no merge, br, commit, push or issue close. It is emitted as JSON for a detached `taskflow action=run` call; the full nine-phase definition remains the future merge path.
 
+## Worktree-prepare serialization verification (current round)
+
+Owner decision for this leaf, verbatim: "Owner decision 2026-12-09: serialize worktree prepares with a repo-derived cross-process lock and raise the git worktree add timeout default to 120 s; ordinary git calls stay at 30 s. Use vllm-router/qwen4-35b-a3b. Do not touch ReLampa worktrees."
+
+Owner decisions carried into this round, verbatim: "change `agile-focus` itself; no separate flow; no human approval phase; planner and reviewer agreement on the OpenSpec change is authoritative; preserve the six phases; no commit, push or close; task-specific path and preservation decisions come only from `Owner decision 2026-12-09: serialize worktree prepares with a repo-derived cross-process lock and raise the git worktree add timeout default to 120 s; ordinary git calls stay at 30 s. Use vllm-router/qwen4-35b-a3b. Do not touch ReLampa worktrees.`"
+
+The fix is already committed on main as `b8e631f` ("fix(worktree): serialize focus prepares and raise add timeout"): `workspace-prepare.mjs` wraps `prepareWorkspace` in `withLock` on `<repo>/.git/tf-workspace-prepare.lock`; `WORKTREE_ADD_TIMEOUT_DEFAULT_MS` is 120000 while ordinary git calls stay at `GIT_CALL_TIMEOUT_MS=30000`; `tests/preflight-worktree.test.mjs` pins the new defaults and `tests/workspace-prepare-lock.test.mjs` proves four concurrent prepares never overlap `git worktree add`. This round is verification-only: no new product behavior is requested, no product code is written, and a blocker is reported only if a committed change fails one of the five acceptance criteria (no overlapping adds between concurrent prepares; lock released on success and on `process.exit(1)`; `TF_MVP_WORKTREE_TIMEOUT_MS` still overrides 120000; the focus-only def contract unchanged; the gate command passes).
+
 ## What Changes
 
 - Adds an outer flow `agile-focus-worktree` with phases: `worktree-prepare`, `focus`, `merge-agent`, `focus-merge`, `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup`. The base flow and its six phases are not copied or edited.

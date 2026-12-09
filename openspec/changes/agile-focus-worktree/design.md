@@ -91,6 +91,32 @@ Owner decision for this amendment, verbatim: "Owner decision: this is an OpenSpe
 10. **Model resolution at launch.** `mergeModel` is an explicit argument validated against the live registry as `launch.ts:308-315` already does for work/review models. A missing id stops the launch before worktree creation.
 11. **Tests are named with the code.** Each new invariant names its test file or fixture; no verification step relies on an unnamed "targeted test".
 
+## Worktree-prepare serialization verification (current leaf)
+
+Owner decision for this leaf, verbatim: "Owner decision 2026-12-09: serialize worktree prepares with a repo-derived cross-process lock and raise the git worktree add timeout default to 120 s; ordinary git calls stay at 30 s. Use vllm-router/qwen4-35b-a3b. Do not touch ReLampa worktrees."
+
+Owner decisions carried into this change, verbatim: "change `agile-focus` itself; no separate flow; no human approval phase; planner and reviewer agreement on the OpenSpec change is authoritative; preserve the six phases; no commit, push or close; task-specific path and preservation decisions come only from `Owner decision 2026-12-09: serialize worktree prepares with a repo-derived cross-process lock and raise the git worktree add timeout default to 120 s; ordinary git calls stay at 30 s. Use vllm-router/qwen4-35b-a3b. Do not touch ReLampa worktrees.`"
+
+Committed shape (main @ `b8e631f`):
+
+- `docs/plans/taskflow-pilot/mvp/scripts/workspace-prepare.mjs` wraps `prepareWorkspace` in `withLock` (from `merge-lock.mjs`) on `<TF_MVP_REPO>/.git/tf-workspace-prepare.lock`. The lock path is derived from the repo env var, so both the focus-only and nine-phase wrappers share it without adding a token to the pinned worktree-prepare env contract; the fatal path releases a created worktree and calls `process.exit(1)` inside the lock, and `withLock`'s exit handler releases the lock on that path.
+- `docs/plans/taskflow-pilot/mvp/scripts/preflight.mjs`: `WORKTREE_ADD_TIMEOUT_DEFAULT_MS = 120_000`, new `GIT_CALL_TIMEOUT_MS = 30_000` as the `spawnGit` default; `worktreeAddTimeoutMs` reads `TF_MVP_WORKTREE_TIMEOUT_MS` once per acquisition (preflight.mjs:407) and the value reaches only the `git worktree add` call as its third argument.
+- `tests/preflight-worktree.test.mjs` pins default 120000, empty→default, override 180000, invalid→throws naming the variable, `GIT_CALL_TIMEOUT_MS === 30000`, and the 120 s documenting comment.
+- `tests/workspace-prepare-lock.test.mjs` proves four concurrent prepares never overlap `git worktree add` (a post-checkout hook stamps S/E per add; the event order proves mutual exclusion rather than trusting durations) and that a fatal prepare releases the lock for the next run.
+
+Verification design (planner; verification-only — the planner writes no product code):
+
+1. Gate: `node --test tests/workspace-prepare-lock.test.mjs tests/preflight-worktree.test.mjs` → 14 pass, 0 fail, exit 0 (~175 s).
+2. Def contract unchanged: `git diff b8e631f^ b8e631f -- docs/plans/taskflow-pilot/agile-focus-worktree.ts tests/agile-focus-worktree-contract.test.mjs` is empty; `node --test tests/agile-focus-worktree-contract.test.mjs` → 13 pass, 0 fail.
+3. Timeout override, checked directly by import: default/unset/empty = 120000; `TF_MVP_WORKTREE_TIMEOUT_MS=180000` → 180000; `0` rejected with an error naming the variable; `GIT_CALL_TIMEOUT_MS = 30000`.
+4. Falsification in the throwaway copy `D:/tmp/wp-falsify` (scripts tree plus the lock test copied; the scripts tree has no upward imports, so the copy is self-contained):
+   - Mutation A — lock path suffixed with `process.pid` (cross-process exclusion removed): the overlap test goes red (`'S' !== 'E'`, interleaved add stamps), exit 1. The mutex is load-bearing and the test is not vacuous.
+   - Mutation B — `process.on('exit', release)` removed from `merge-lock.mjs`: the fatal test goes red ("the prepare lock must be released on process.exit(1)"), exit 1. The exit-path release is pinned by a test.
+   - Direct probe — a live holder process takes the lock for 12 s; a concurrent prepare is blocked (killed at 6 s, status=null/SIGTERM); after the holder exits the next prepare exits 0. The mutex held against every attempt.
+5. Acceptance mapping: (1) overlap test + probe step 2; (2) fatal test + probe step 3 + mutation B; (3) tests T1/T2 + direct import check; (4) empty def diff + contract test; (5) gate exit 0.
+
+No commit, push or br write happens in the worktree; the parent handles commit, push and br close. ReLampa worktrees are untouched.
+
 ## Risks / Trade-offs
 
 - **Sub-flow granularity is collapsed in the parent TUI** → accept for MVP; inner run state stays inspectable by run id, and inline graft is an amendment.
