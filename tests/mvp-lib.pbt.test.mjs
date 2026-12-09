@@ -30,10 +30,25 @@ test('a change set is a partition: every path lands in exactly one bucket', () =
     (changed, hints) => {
       const buckets = classifyChanges({ changed, hints });
       const all = [...buckets.scoped, ...buckets.ignored, ...buckets.forbidden, ...buckets.outOfScope];
-      const normalized = [...new Set(changed.map(normalizePath).filter(Boolean))];
+      // classifyChanges deduplicates case-insensitively on win32 (one file, two spellings),
+      // so the expected partition must use the same identity — not byte-distinct paths.
+      const compare = (path) => process.platform === 'win32' ? path.toLowerCase() : path;
+      const seen = new Set();
+      const normalized = changed.map(normalizePath).filter(Boolean).filter((path) => {
+        const key = compare(path);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
       assert.deepEqual([...all].sort(), normalized.sort(), 'partition must cover every unique input exactly once');
     },
   ), { numRuns: RUNS });
+  // Deterministic pin for the rare generated case that made this property flaky: two spellings
+  // of one Windows file are one bucket entry, not two partition members.
+  assert.deepEqual(
+    classifyChanges({ changed: ['A/x', 'a/x'], hints: [] }).scoped,
+    process.platform === 'win32' ? ['A/x'] : ['A/x', 'a/x'],
+  );
 });
 
 test('scoped files are always inside the hint, and the verdict matches the buckets', () => {
