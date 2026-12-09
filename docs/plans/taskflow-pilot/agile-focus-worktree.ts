@@ -11,7 +11,7 @@ export interface AgileFocusWorktreeDefInput {
   gateCommand: string;
   planSeed: string;
   openspecSlug: string;
-  freezeScript: string;
+  taskText: string;
   flowSource: string;
   mergeModel: string;
   push?: boolean;
@@ -47,7 +47,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
       blockerDir: { description: "Absolute blocker mirror path under the worktree" },
       gateCommand: { description: "Full gate command, in the worktree for focus and on master after merge" },
       openspecSlug: { type: "string", default: "", description: "OpenSpec change slug bound to the nested flow" },
-      freezeScript: { type: "string", required: true, description: "Absolute path to the OpenSpec freeze helper" },
+      taskText: { type: "string", required: true, description: "Caller-supplied requirement text bound to the nested flow" },
       flowSource: { type: "string", required: true, description: "Absolute path to the source agile-focus.json" },
       planSeed: { default: "", description: "Authoritative planning seed from prior review and owner decisions" },
       mergeModel: { description: "Explicit model id for the merge agent" },
@@ -66,13 +66,12 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         type: "flow",
         use: "agile-focus",
         with: {
-          issue: "{args.issue}",
+          taskText: "{args.taskText}",
           issueCwd: "{args.worktreeCwd}",
           blockerDir: "{args.blockerDir}",
           gateCommand: "{args.gateCommand}",
           planSeed: "{args.planSeed}",
           openspecSlug: "{args.openspecSlug}",
-          freezeScript: "{args.freezeScript}",
           flowSource: "{args.flowSource}",
         },
         cwd: worktreeCwd,

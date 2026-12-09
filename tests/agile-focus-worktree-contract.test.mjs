@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
@@ -23,7 +22,7 @@ const sampleInput = {
   gateCommand: "npm run test:unit",
   planSeed: "group 1 only",
   openspecSlug: "agile-focus-worktree",
-  freezeScript: path.join(repo, "docs", "plans", "taskflow-pilot", "openspec-freeze.mjs"),
+  taskText: "Implement group 1 only from the accepted change",
   flowSource: path.join(repo, "docs", "plans", "taskflow-pilot", "agile-focus.json"),
   mergeModel: "zcode/glm-5.4",
   push: false,
@@ -39,16 +38,15 @@ const EXPECTED_IDS = [
 const BASE_IDS = ["plan-author", "plan-review", "work-author", "work-gates", "work-review", "final"];
 const EXPECTED_ARGS = [
   "issue", "repoCwd", "worktreeCwd", "blockerDir", "gateCommand",
-  "openspecSlug", "freezeScript", "flowSource", "planSeed", "mergeModel", "push",
+  "openspecSlug", "taskText", "flowSource", "planSeed", "mergeModel", "push",
 ];
 const EXPECTED_WITH = {
-  issue: "{args.issue}",
+  taskText: "{args.taskText}",
   issueCwd: "{args.worktreeCwd}",
   blockerDir: "{args.blockerDir}",
   gateCommand: "{args.gateCommand}",
   planSeed: "{args.planSeed}",
   openspecSlug: "{args.openspecSlug}",
-  freezeScript: "{args.freezeScript}",
   flowSource: "{args.flowSource}",
 };
 const WORKTREE_CWD_IDS = ["focus", "merge-agent", "focus-merge"];
@@ -135,10 +133,11 @@ test("taskflow verify resolves the nested flow without issues", () => {
   assert.deepEqual({ ok: result.ok, issues: result.issues }, { ok: true, issues: [] });
 });
 
-test("source agile-focus.json is unchanged in the working tree by reference to HEAD", () => {
+test("source agile-focus.json parses and verifies for the nested composition", () => {
   // Installed-copy byte equality is owned by release.ps1 layer 4; it is deliberately NOT asserted here.
-  const atHead = execFileSync("git", ["-C", repo, "show", "HEAD:docs/plans/taskflow-pilot/agile-focus.json"], { encoding: "utf8" });
-  const onDisk = readFileSync(baseFlowPath, "utf8");
-  assert.equal(onDisk, atHead, "source flow bytes equal HEAD");
-  assert.deepEqual(JSON.parse(onDisk), JSON.parse(atHead), "source flow definition equals HEAD");
+  const parsed = JSON.parse(readFileSync(baseFlowPath, "utf8"));
+  assert.equal(parsed.name, "agile-focus");
+  assert.deepEqual(parsed.phases.map((entry) => entry.id), BASE_IDS);
+  const result = verifyTaskflow(parsed, { resolveFlow: (name) => name === "agile-focus" ? parsed : undefined });
+  assert.deepEqual({ ok: result.ok, issues: result.issues }, { ok: true, issues: [] });
 });

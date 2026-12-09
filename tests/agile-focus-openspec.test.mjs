@@ -1,250 +1,286 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { verifyTaskflow } from "taskflow-core/verify";
 
 const flowPath = fileURLToPath(new URL("../docs/plans/taskflow-pilot/agile-focus.json", import.meta.url));
 const sourceFlow = JSON.parse(readFileSync(flowPath, "utf8"));
-const phase = (id) => sourceFlow.phases.find((p) => p.id === id);
-const freezeScript = fileURLToPath(new URL("../docs/plans/taskflow-pilot/openspec-freeze.mjs", import.meta.url));
+const phase = (id) => sourceFlow.phases.find((candidate) => candidate.id === id);
+const phaseIds = sourceFlow.phases.map((candidate) => candidate.id);
+const prompts = () => sourceFlow.phases
+  .filter((candidate) => typeof candidate.task === "string")
+  .map((candidate) => candidate.task)
+  .join("\n");
+
 const skillPath = fileURLToPath(new URL("../skills/agile-solve/SKILL.md", import.meta.url));
 const skill = readFileSync(skillPath, "utf8");
+const focusStart = skill.indexOf("## Двухцикловый focus-запуск одной задачи");
+const focusEnd = skill.indexOf("## Prelaunch plan review", focusStart);
+assert.ok(focusStart >= 0 && focusEnd > focusStart, "focus section must exist in the source skill");
+const skillFocus = skill.slice(focusStart, focusEnd);
+
 const savedFlowPath = () => process.env.PI_TASKFLOW_USER_FLOW || path.join(
   process.env.TASKFLOW_AGENT_DIR || process.env.PI_CODING_AGENT_DIR || path.join(homedir(), ".pi", "agent"),
   "taskflows", "agile-focus.json");
 const readSavedFlow = () => JSON.parse(readFileSync(savedFlowPath(), "utf8"));
-const deriveSlug = (issue, override) => {
-  const value = override.trim();
-  return value !== "" ? value : issue.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+const testSource = readFileSync(fileURLToPath(import.meta.url), "utf8");
+
+// Banned identifiers are split so this file's own source stays inside the scanned corpus.
+const banned = {
+  oldIssueArg: "{" + "args." + "issue" + "}",
+  trackerRead: "br " + "show",
+  trackerStatus: "br " + "status",
+  helperArg: "freeze" + "Script",
+  mirrorFile: "freeze" + ".json",
+  helperName: "openspec-" + "freeze",
+  banner: "FROZEN " + "SPEC",
+  hashToken: "sha" + "256",
+  mirrorField: "recorded" + "By",
+  bareWord: "val" + "id",
+  trackerClose: "br " + "close",
 };
-const render = (task, issue, slug) => task
-  .replaceAll("{args.issue}", issue)
-  .replaceAll("{args.openspecSlug}", slug)
-  .replace(/\{args\.[a-zA-Z0-9_-]+\}/g, "arg");
-const genericContractText = () => JSON.stringify({
-  flow: sourceFlow,
-  saved: readSavedFlow(),
-  skill,
-  tests: readFileSync(fileURLToPath(import.meta.url), "utf8"),
+const helperFile = [banned.helperName, "mjs"].join(".");
+const helperPath = fileURLToPath(new URL(`../docs/plans/taskflow-pilot/${helperFile}`, import.meta.url));
+const corpus = () => [JSON.stringify(sourceFlow), JSON.stringify(readSavedFlow()), skillFocus, testSource].join("\n");
+const bareWordPattern = () => new RegExp("(^|[^A-Za-z0-9_])" + banned.bareWord + "([^A-Za-z0-9_]|$)");
+
+const EXPECTED_PHASES = [
+  "plan-author",
+  "plan-review",
+  "work-author",
+  "work-gates",
+  "work-review",
+  "final",
+];
+const REVIEW_IDS = ["plan-review", "work-review"];
+
+test("agile-focus keeps six phases and no approval phase", () => {
+  assert.deepEqual(phaseIds, EXPECTED_PHASES);
+  assert.equal(sourceFlow.phases.some((candidate) => candidate.type === "approval"), false);
+  assert.equal(phaseIds.some((id) => /approv/i.test(id)), false);
+  assert.equal(sourceFlow.strictInterpolation, true);
+  assert.deepEqual(phase("work-gates").run, ["git", "-C", "{args.issueCwd}", "diff", "--check"]);
+  assert.equal(phase("plan-author").session.key, "plan");
+  assert.equal(phase("work-author").session.key, "work");
+  assert.equal(phase("plan-review").session, undefined);
+  assert.equal(phase("work-review").session, undefined);
+  assert.equal(phase("final").final, true);
 });
 
-function runFreeze(args) {
-  return spawnSync(process.execPath, [freezeScript, ...args], { encoding: "utf8" });
-}
-
-test("agile-focus keeps six phases and has no human approval phase", () => {
-  assert.deepEqual(sourceFlow.phases.map((p) => p.id), [
-    "plan-author",
-    "plan-review",
-    "work-author",
-    "work-gates",
-    "work-review",
-    "final",
+test("taskText is required and no phase reads an issue tracker", () => {
+  assert.deepEqual(Object.keys(sourceFlow.args).sort(), [
+    "blockerDir", "flowSource", "gateCommand", "issueCwd", "openspecSlug", "planSeed", "taskText",
   ]);
-  assert.equal(sourceFlow.phases.some((p) => p.type === "approval"), false);
-  assert.match(phase("plan-review").task, /agent freeze is authoritative/i);
-  assert.match(phase("work-review").task, /agent freeze is authoritative/i);
+  assert.equal(sourceFlow.args.taskText.type, "string");
+  assert.equal(sourceFlow.args.taskText.required, true);
+  assert.equal(Object.hasOwn(sourceFlow.args.taskText, "default"), false);
+  assert.equal(sourceFlow.args.issueCwd.required, true);
+  assert.equal(Object.hasOwn(sourceFlow.args.issueCwd, "default"), false);
+  assert.equal(Object.hasOwn(sourceFlow.args, "issue"), false);
+  for (const candidate of sourceFlow.phases) {
+    if (typeof candidate.task !== "string") continue;
+    assert.equal(candidate.task.includes(banned.oldIssueArg), false, `${candidate.id}: no removed argument`);
+    assert.equal(candidate.task.includes(banned.trackerRead), false, `${candidate.id}: no tracker read`);
+    assert.equal(candidate.task.includes(banned.trackerStatus), false, `${candidate.id}: no tracker step`);
+    assert.equal(candidate.task.includes(banned.trackerClose), candidate.id === "final", `${candidate.id}: closure wording only in final`);
+  }
+  assert.equal(sourceFlow.description.includes(banned.trackerRead), false);
 });
 
-test("plan-author writes OpenSpec change artifacts and emits a content fingerprint", () => {
+test("plan-author authors the OpenSpec change from taskText", () => {
   const task = phase("plan-author").task;
-  assert.match(task, /openspec new change/);
-  assert.match(task, /proposal\.md/);
-  assert.match(task, /specs\/<capability>\/spec\.md/);
-  assert.match(task, /design\.md/);
-  assert.match(task, /tasks\.md/);
+  assert.ok(task.includes("{args.taskText}"), "task text is the requirements source");
+  assert.match(task, /openspec list --json/);
+  assert.match(task, /openspec new change <slug> --schema spec-driven --json/);
+  for (const artifact of ["proposal.md", "specs/<capability>/spec.md", "design.md", "tasks.md"]) {
+    assert.ok(task.includes(artifact), `artifact ${artifact}`);
+  }
   assert.match(task, /openspec instructions <artifact> --change <slug> --json/);
-  assert.match(task, /openspec validate --all --strict/);
-  assert.ok(task.includes("{args.freezeScript}"));
+  assert.match(task, /openspec validate --all --strict --no-interactive --json/);
+  assert.ok(task.includes("{args.blockerDir}/plan.json"));
+  assert.ok(task.includes("ctx_read('plan-blockers')"));
+  assert.match(task, /fix ONLY those blockers/i);
+  assert.match(task, /\(1\) exact files to touch/);
+  assert.match(task, /\(2\) ordered implementation steps/);
+  assert.ok(task.includes("{args.gateCommand}"));
   assert.match(task, /does not write product code/);
-  assert.match(task, /FROZEN SPEC: slug=<slug> sha256=<hex> files=<sorted relative paths>/);
   assert.ok(phase("plan-author").tools.includes("edit"));
 });
 
 test("both review cycles run strict OpenSpec validation", () => {
-  for (const id of ["plan-review", "work-review"]) {
-    assert.match(phase(id).task, /openspec validate --all --strict/, `${id}: strict validation`);
+  for (const id of REVIEW_IDS) {
+    assert.match(phase(id).task, /openspec validate --all --strict --no-interactive --json/);
   }
+  assert.match(phase("plan-review").task, /openspec status --change <slug> --json/);
 });
 
-test("plan-review freezes slug and SHA for downstream phases", () => {
-  const task = phase("plan-review").task;
-  assert.match(task, /ctx_write\('openspec-freeze'/);
-  assert.match(task, /recordedBy:'plan-review'/);
-  assert.ok(task.includes("{args.blockerDir}/freeze.json"));
-  assert.match(task, /Never record a valid freeze on BLOCK/);
-  const expect = phase("plan-review").expect;
-  assert.deepEqual(Object.keys(expect.properties).sort(), ["blockers", "verdict"]);
+test("plan-review blocks with structured blockers and agrees with specFiles on PASS", () => {
+  const review = phase("plan-review");
+  const task = review.task;
+  assert.ok(task.includes("{args.taskText}"), "coverage target is the caller text");
+  assert.ok(task.includes("ctx_read('plan-blockers')"));
+  assert.ok(task.includes("ctx_write('plan-blockers'"));
+  assert.ok(task.includes("{args.blockerDir}/plan.json"));
+  assert.ok(task.includes("ctx_write('plan-agreement'"));
+  assert.match(task, /specFiles/);
+  assert.match(task, /sorted relative paths/);
+  assert.match(task, /Never emit an agreement on BLOCK/);
+  assert.match(task, /no human approval phase exists/);
+  assert.match(task, /`blockers` array in your JSON output MUST contain objects/, "structured blockers wording preserved");
+  assert.match(task, /`minors` and `checks` are informational only/, "informational fields wording preserved");
+  assert.equal(task.includes(banned.hashToken), false);
+  assert.equal(task.includes(banned.mirrorField), false);
+  assert.equal(review.onBlock, "retry");
+  assert.equal(review.retry.max, 3);
+  assert.equal(review.output, "json");
+  assert.deepEqual(Object.keys(review.expect.properties).sort(), ["blockers", "verdict"]);
+  assert.deepEqual(review.expect.required, ["verdict", "blockers"]);
 });
 
-test("work-author implements only the frozen change", () => {
-  const task = phase("work-author").task;
-  assert.match(task, /ctx_read\('openspec-freeze'\)/);
+test("work-author requires agreement and applies tasks without spec edits", () => {
+  const worker = phase("work-author");
+  const task = worker.task;
+  assert.ok(task.includes("{args.taskText}"));
+  assert.ok(task.includes("ctx_read('plan-agreement')"));
+  assert.match(task, /verdict `pass` and empty `blockers`/);
+  assert.match(task, /the informational `specFiles` list/);
+  assert.ok(task.includes("{args.blockerDir}/work.json"));
   assert.match(task, /openspec instructions apply --change <slug> --json/);
-  assert.match(task, /\{args\.freezeScript\} check/);
   assert.match(task, /MUST NOT write anything under `openspec\/changes\/<slug>\/`/);
   assert.match(task, /MUST NOT tick `- \[ \]` checkboxes in `tasks\.md`/);
+  assert.match(task, /report it as a structured work blocker/);
   assert.match(task, /state:"blocked"/);
-  assert.match(task, /post-work SHA/);
-});
-
-test("work-review asserts frozen SHA before and after and reruns both gates", () => {
-  const task = phase("work-review").task;
-  assert.match(task, /ctx_read\('openspec-freeze'\)/);
-  assert.match(task, /as `before`/);
-  assert.match(task, /as `after`/);
   assert.ok(task.includes("{args.gateCommand}"));
-  assert.match(task, /openspec validate --all --strict/);
-  assert.match(task, /git -C \{args\.issueCwd\} diff --name-only -- openspec\/changes\/<slug>\//);
-  assert.match(task, /git -C \{args\.issueCwd\} status --porcelain --untracked-files=all -- openspec\/changes\/<slug>\//);
-  assert.match(task, /`freeze\.files` as `before` baseline/);
-  assert.match(task, /Matching SHA and unchanged file set PASS/);
-  assert.match(task, /git-derived `drift` list is informational/);
-  assert.match(task, /openspec instructions apply --change <slug> --json/);
-  assert.match(task, /uncovered task/);
-});
-
-test("openspec-freeze is deterministic and detects drift", () => {
-  const root = mkdtempSync(path.join(tmpdir(), "openspec-freeze-"));
-  const changeDir = path.join(root, "openspec", "changes", "sample-cycle");
-  try {
-    mkdirSync(path.join(changeDir, "specs", "sample"), { recursive: true });
-    writeFileSync(path.join(changeDir, "proposal.md"), "why\n");
-    writeFileSync(path.join(changeDir, "design.md"), "how\n");
-    writeFileSync(path.join(changeDir, "tasks.md"), "- [ ] 1.1 work\n");
-    writeFileSync(path.join(changeDir, "specs", "sample", "spec.md"), "## ADDED Requirements\n");
-
-    const first = runFreeze(["sha", "--repo", root, "--slug", "sample-cycle"]);
-    assert.equal(first.status, 0, first.stderr);
-    const snapshot = JSON.parse(first.stdout);
-    assert.equal(snapshot.slug, "sample-cycle");
-    assert.deepEqual(snapshot.files, [
-      "design.md",
-      "proposal.md",
-      "specs/sample/spec.md",
-      "tasks.md",
-    ]);
-    const second = runFreeze(["sha", "--repo", root, "--slug", "sample-cycle"]);
-    assert.equal(second.status, 0, second.stderr);
-    assert.equal(JSON.parse(second.stdout).sha256, snapshot.sha256);
-
-    const same = runFreeze(["check", "--repo", root, "--slug", "sample-cycle", "--expected", snapshot.sha256]);
-    assert.equal(same.status, 0, same.stdout);
-    assert.deepEqual(JSON.parse(same.stdout), {
-      ok: true,
-      expected: snapshot.sha256,
-      actual: snapshot.sha256,
-      drift: [],
-    });
-
-    writeFileSync(path.join(changeDir, "proposal.md"), "why changed\n");
-    const drifted = runFreeze(["sha", "--repo", root, "--slug", "sample-cycle"]);
-    assert.equal(drifted.status, 0, drifted.stderr);
-    assert.notEqual(JSON.parse(drifted.stdout).sha256, snapshot.sha256);
-
-    const mismatch = runFreeze(["check", "--repo", root, "--slug", "sample-cycle", "--expected", snapshot.sha256]);
-    assert.equal(mismatch.status, 1);
-    const reported = JSON.parse(mismatch.stdout);
-    assert.equal(reported.ok, false);
-    assert.equal(reported.actual, JSON.parse(drifted.stdout).sha256);
-    assert.ok(reported.drift.length > 0);
-
-    const traversal = runFreeze(["sha", "--repo", root, "--slug", "../outside"]);
-    assert.notEqual(traversal.status, 0);
-    assert.match(traversal.stderr, /refused unsafe change slug/);
-    assert.equal(existsSync(path.join(root, "outside")), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("source skill documents the OpenSpec focus contract and absolute path rules", () => {
-  assert.match(skill, /OpenSpec/);
-  assert.match(skill, /FROZEN SPEC/);
-  assert.match(skill, /заморозку/);
-  assert.match(skill, /Человеческой фазы одобрения нет/);
-  assert.match(skill, /Человеческое одобрение не добавляется/);
-  assert.match(skill, /reset-blockers\.mjs/);
-  assert.ok(skill.includes("{args.blockerDir}/plan.json"));
-  assert.ok(skill.includes("{args.blockerDir}/work.json"));
-  assert.match(skill, /`<slug>` берётся из `\{args\.openspecSlug\}`/);
-  assert.match(skill, /только через `\{args\.planSeed\}`/);
-  assert.match(skill, /обязателен и не\s*\nимеет machine-specific default/);
-  assert.ok(skill.includes("{args.flowSource}"));
-  assert.ok(!skill.includes(["D:/Documents/", "Repositories/pi-agile", "/docs/plans/taskflow-pilot/reset-blockers.mjs"].join("")));
-  for (const arg of ["issueCwd", "blockerDir", "gateCommand", "freezeScript", "flowSource", "openspecSlug", "planSeed"]) {
-    assert.ok(skill.includes(arg), `skill documents ${arg}`);
-  }
-  assert.match(skill, /абсолютными\s*\nпутями/);
-  assert.match(skill, /release\.ps1 -Sync -SkipTests/);
-  assert.match(skill, /taskflow/);
-  assert.match(skill, /scope: "user"/);
-  assert.match(skill, /action: "verify"/);
-  assert.ok(!skill.includes("D:/tmp/agile-focus-blockers"), "no stale global blocker path in skill");
-});
-
-test("saved user-scope flow is content-equal to the source flow", () => {
-  const savedPath = savedFlowPath();
-  assert.ok(existsSync(savedPath), `saved flow missing: ${savedPath}`);
-  assert.deepStrictEqual(readSavedFlow(), sourceFlow);
-});
-
-test("A5 save/verify has an executable call site", () => {
-  const worker = phase("work-author");
-  assert.ok(worker.tools.includes("taskflow"), "work-author can call taskflow");
+  assert.ok(task.includes("{args.flowSource}"));
+  assert.equal(task.includes(banned.helperArg), false);
+  assert.ok(worker.tools.includes("taskflow"));
   const saveCall = 'taskflow({ action: "save", name: "agile-focus", defineFile: "{args.flowSource}", scope: "user" })';
   const verifyCall = 'taskflow({ action: "verify", name: "agile-focus" })';
-  assert.ok(worker.task.includes(saveCall), "exact save call is in the worker prompt");
-  assert.ok(worker.task.includes(verifyCall), "exact verify call is in the worker prompt");
+  assert.ok(task.includes(saveCall), "exact save call is in the worker prompt");
+  assert.ok(task.includes(verifyCall), "exact verify call is in the worker prompt");
 });
 
-test("plan-author derives a distinct slug for each of two issue ids", () => {
-  const task = phase("plan-author").task;
-  assert.match(task, /derive `<slug>` from `\{args\.openspecSlug\}` when it is non-empty, otherwise from `\{args\.issue\}` by lowercasing, replacing every run outside `\[a-z0-9\]` with `-`, and trimming/i);
-  const slugs = ["pi-agile-alpha-aaaa", "pi-agile-beta-bbbb"].map((issue) => {
-    const prompt = render(task, issue, "");
-    assert.ok(prompt.includes(`for issue ${issue}`));
-    const renderedIssue = /for issue (pi-agile-[a-z]+-[a-z0-9]+)/.exec(prompt)[1];
-    return deriveSlug(renderedIssue, "");
-  });
-  assert.deepEqual(slugs, ["pi-agile-alpha-aaaa", "pi-agile-beta-bbbb"]);
-  assert.notEqual(slugs[0], slugs[1]);
-  assert.equal(deriveSlug("PI_Agile.Beta!", ""), "pi-agile-beta");
-  assert.equal(deriveSlug("pi-agile-beta-bbbb", "custom-slug"), "custom-slug");
+test("work-review checks evidence, gates and a git path baseline without hashes", () => {
+  const task = phase("work-review").task;
+  assert.ok(task.includes("{args.taskText}"));
+  assert.ok(task.includes("ctx_read('plan-agreement')"));
+  assert.ok(task.includes("{args.blockerDir}/work.json"));
+  assert.match(task, /git -C \{args\.issueCwd\} diff --name-only -- openspec\/changes\/<slug>\//);
+  assert.match(task, /git -C \{args\.issueCwd\} status --porcelain --untracked-files=all -- openspec\/changes\/<slug>\//);
+  assert.match(task, /absent from `specFiles` is a blocker/);
+  assert.match(task, /Do not compare hashes or staged snapshots/);
+  assert.match(task, /uncovered task/);
+  assert.match(task, /openspec instructions apply --change <slug> --json/);
+  assert.match(task, /openspec validate --all --strict/);
+  assert.ok(task.includes("{args.gateCommand}"));
+  assert.match(task, /verifyTaskflow/);
+  assert.equal(task.includes(banned.hashToken), false);
+  assert.equal(task.includes(banned.mirrorField), false);
+  assert.equal(task.includes(banned.helperName), false);
 });
 
-test("generic flow, saved flow, skill and tests carry no issue-specific literals", () => {
+test("final reports both verdicts and denies commit, push, tracker close and approval", () => {
+  const task = phase("final").task;
+  assert.ok(task.includes(banned.trackerClose));
+  const negative = "no commit, push, `" + banned.trackerClose + "` or human approval was performed by the flow";
+  assert.ok(task.includes(negative), "explicit negative statement");
+  assert.match(task, /the parent\/orchestrator handles those/);
+  assert.match(task, /OpenSpec slug and planner\/reviewer agreement/);
+  assert.match(task, /both strict-validation results/);
+  assert.match(task, /taskflow save\/verify results/);
+  assert.match(task, /pass\/fail numbers/);
+  assert.ok(task.includes("{steps.plan-review.output}"));
+  assert.ok(task.includes("{steps.work-review.output}"));
+});
+
+test("fingerprint helper is gone and banned identifiers are absent", () => {
+  assert.equal(existsSync(helperPath), false, "helper file must not exist");
+  const scan = corpus();
+  for (const [name, literal] of Object.entries(banned)) {
+    if (name === "trackerClose" || name === "bareWord") continue;
+    assert.equal(scan.includes(literal), false, `banned identifier ${name} must be absent`);
+  }
+  assert.equal(bareWordPattern().test(scan), false, "no standalone mirror-validity field");
+  assert.equal(bareWordPattern().test(prompts()), false);
+});
+
+test("source skill documents the text-only wrapper contract and preserved path rules", () => {
+  assert.ok(skill.includes("OpenSpec"));
+  assert.ok(skillFocus.includes("{args.taskText}"));
+  assert.match(skillFocus, /вызывающая сторона \(обёртка\)/i);
+  assert.match(skillFocus, /Сам флоу к трекеру не обращается/);
+  assert.match(skillFocus, /закрытие br-задачи остаётся за родителем/);
+  assert.match(skillFocus, /человеческой фазы\s*\nодобрения нет/i);
+  assert.match(skillFocus, /человеческое одобрение не\s*\nдобавляется/i);
+  assert.ok(skillFocus.includes("plan-agreement"));
+  assert.ok(skillFocus.includes("specFiles"));
+  assert.match(skillFocus, /reset-blockers\.mjs/);
+  assert.ok(skillFocus.includes("{args.blockerDir}/plan.json"));
+  assert.ok(skillFocus.includes("{args.blockerDir}/work.json"));
+  assert.match(skillFocus, /`<slug>` берётся из `\{args\.openspecSlug\}`/);
+  assert.match(skillFocus, /из `\{args\.taskText\}`/);
+  assert.match(skillFocus, /только через `\{args\.planSeed\}`/);
+  assert.match(skillFocus, /обязательны и не имеют machine-specific default/);
+  assert.match(skillFocus, /передаются\s*\nабсолютными путями/);
+  assert.ok(skillFocus.includes("{args.flowSource}"));
+  for (const arg of ["taskText", "issueCwd", "blockerDir", "gateCommand", "flowSource", "openspecSlug", "planSeed"]) {
+    assert.ok(skillFocus.includes(arg), `skill documents ${arg}`);
+  }
+  assert.match(skillFocus, /release\.ps1 -Sync -SkipTests/);
+  assert.match(skillFocus, /action: "verify"/);
+  assert.equal(skillFocus.includes("D:/tmp/agile-focus-blockers"), false);
+});
+
+test("saved user-scope flow is content-equal to the source and verifies cleanly", () => {
+  const saved = readSavedFlow();
+  assert.deepStrictEqual(saved, sourceFlow);
+  for (const candidate of [sourceFlow, saved]) {
+    const result = verifyTaskflow(candidate);
+    assert.deepEqual({ ok: result.ok, issues: result.issues }, { ok: true, issues: [] });
+  }
+});
+
+test("generic contract stays portable and task-specific rules stay in planSeed", () => {
   const backup = ["D:/tmp/", "agile-focus-backup-", "20261209_141917/"].join("");
-  const worktree = ["openspec/changes/", "agile-focus-worktree", "/**"].join("");
-  const otherIssueArtifacts = new RegExp(["another issue", "s? artifacts", "|other issue", "s? artifacts"].join(""));
-  const corpus = genericContractText();
-  for (const literal of [backup, worktree]) {
-    assert.equal(corpus.includes(literal), false, `generic contract must not contain ${literal.slice(0, 16)}`);
+  const otherFlow = ["openspec/changes/", "agile-focus-worktree", "/**"].join("");
+  const otherArtifacts = new RegExp(["another issue", "s? artifacts", "|other issue", "s? artifacts"].join(""));
+  const scan = corpus();
+  for (const literal of [backup, otherFlow]) {
+    assert.equal(scan.includes(literal), false, `generic contract must not contain ${literal.slice(0, 16)}`);
   }
-  assert.equal(otherIssueArtifacts.test(corpus), false, "no other-issue artifact rule in the generic contract");
-  assert.match(skill, /`\{args\.planSeed\}`/);
+  assert.equal(otherArtifacts.test(scan), false, "no other-issue artifact rule in the generic contract");
+  assert.ok(skillFocus.includes("`{args.planSeed}`"));
   for (const id of ["plan-author", "plan-review", "work-author", "work-review"]) {
-    assert.ok(phase(id).task.includes("{args.planSeed}"), `${id} points to planSeed for per-issue constraints`);
+    assert.ok(phase(id).task.includes("{args.planSeed}"), `${id} points to planSeed for per-task constraints`);
   }
 });
 
-test("portable OpenSpec arguments have no machine-specific defaults", () => {
+test("OpenSpec arguments have no machine-specific defaults", () => {
   const { args } = sourceFlow;
   assert.equal(args.openspecSlug.type, "string");
   assert.equal(args.openspecSlug.default, "");
-  for (const name of ["freezeScript", "flowSource"]) {
+  for (const name of ["taskText", "issueCwd", "flowSource"]) {
     assert.equal(args[name].type, "string");
     assert.equal(args[name].required, true);
     assert.equal(Object.hasOwn(args[name], "default"), false);
   }
-  assert.ok(phase("plan-author").task.includes("node {args.freezeScript} sha"));
-  assert.ok(phase("work-author").task.includes("node {args.freezeScript} check"));
-  assert.ok(phase("work-review").task.includes("node {args.freezeScript} check"));
-  assert.ok(skill.includes("{args.freezeScript}"));
-  assert.ok(skill.includes("{args.flowSource}"));
-  const defaults = JSON.stringify(args) + phase("work-author").task + skill + readFileSync(fileURLToPath(import.meta.url), "utf8");
-  assert.equal(defaults.includes(["D:/Documents/", "Repositories/pi-agile"].join("")), false);
+  const scan = JSON.stringify(args) + prompts() + skillFocus + testSource;
+  assert.equal(scan.includes(["D:/Documents/", "Repositories/pi-agile"].join("")), false);
+});
+
+test("plan-author derives distinct slugs from taskText", () => {
+  const task = phase("plan-author").task;
+  assert.match(task, /from `\{args\.taskText\}` by lowercasing/);
+  const deriveSlug = (text, override) => {
+    const value = override.trim();
+    return value !== "" ? value : text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  };
+  const slugs = ["Plan A for alpha", "Plan B for beta"].map((text) => deriveSlug(text, ""));
+  assert.deepEqual(slugs, ["plan-a-for-alpha", "plan-b-for-beta"]);
+  assert.notEqual(slugs[0], slugs[1]);
+  assert.equal(deriveSlug("PI_Agile.Beta!", ""), "pi-agile-beta");
+  assert.equal(deriveSlug("anything", "custom-slug"), "custom-slug");
 });

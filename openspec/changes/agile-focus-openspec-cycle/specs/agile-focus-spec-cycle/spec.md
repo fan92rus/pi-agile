@@ -2,147 +2,123 @@
 
 ## Purpose
 
-Defines how the agile-focus taskflow turns one br issue into a reviewed, frozen OpenSpec change and then implements and verifies only that frozen change without a human approval gate, with an issue-derived slug and portable paths.
+Defines the text-only, reviewed OpenSpec cycle used by `agile-focus`: a planner and an adversarial reviewer agree on a change, a worker implements it without editing the spec, and independent gates verify the result without br access or content fingerprints.
 
 ## ADDED Requirements
 
-### Requirement: Plan authoring produces OpenSpec artifacts
+### Requirement: Text-only requirements contract
 
-The `plan-author` phase SHALL create or update an OpenSpec change with `proposal.md`, delta specs, `design.md` and `tasks.md`, MUST derive `<slug>` from `{args.openspecSlug}` when supplied and otherwise from `{args.issue}`, MUST run strict validation until it is green, and MUST emit a slug plus a content fingerprint of the change. It MUST NOT write product code. A fixed slug is never the default; `agile-focus-openspec-cycle` is only an example of a previously frozen change.
+The flow SHALL require `args.taskText` as its only requirements source and MUST NOT declare `args.issue`. Callers or wrappers MAY read br/bd and MUST pass the body as `taskText` before launch; no phase prompt SHALL call `br show`, check br status, or perform `br close` as a flow step. `final` MUST state that no br close was performed by the flow.
 
-#### Scenario: New change for an issue
+#### Scenario: Caller converts an issue to text
 
-- **WHEN** `plan-author` handles an issue without an existing change for it
-- **THEN** it derives `<slug>` from the issue id (lowercase, runs outside `[a-z0-9]` replaced by `-`, trimmed) or from an explicit `openspecSlug` argument, creates the change with `openspec new change <slug> --schema spec-driven --json` and writes the four artifact kinds with `openspec instructions <artifact> --change <slug> --json`
-- **AND** it emits `FROZEN SPEC: slug=<slug> sha256=<hex> files=<sorted relative paths>` and states that no product code was written
+- **WHEN** a wrapper reads a br/bd body and launches `agile-focus` with that body as `taskText`
+- **THEN** every requirement-bearing phase reads `{args.taskText}` and no prompt reads an issue tracker
 
-#### Scenario: A change already exists for this issue
+#### Scenario: Prompt scan
 
-- **WHEN** an OpenSpec change for the issue already exists
-- **THEN** `plan-author` continues that change instead of creating a second one
-- **AND** it MUST NOT create or edit an unrelated in-flight change
+- **WHEN** the source flow, saved flow, skill and tests are inspected
+- **THEN** they contain no `{args.issue}`, `br show` or br-status flow step
+- **AND** the only `br close` wording is the final negative statement that the flow performed none
 
-#### Scenario: Two issues derive two slugs
+### Requirement: Six-phase reviewed cycle
 
-- **WHEN** the generic prompt is rendered for two different issue ids with no `openspecSlug` override
-- **THEN** the derived slugs are different and the regression test proves the difference from the rendered prompts
+The flow SHALL retain exactly `plan-author`, `plan-review`, `work-author`, `work-gates`, `work-review` and `final` in that order. `plan-review` SHALL remain an adversarial gate with structured blockers, per-run blackboard and file mirror, and `onBlock: retry`. Planner/reviewer agreement after a PASS verdict is the only plan authorization; no human approval phase exists.
 
-### Requirement: Plan review freezes a valid change
+#### Scenario: Incomplete plan
 
-The `plan-review` phase SHALL independently run strict validation and status checks, verify requirement/scenario and owner-decision coverage, and MUST record a freeze only on PASS. Any new blocker MUST be backed by a concrete contradiction or failed command output with `path:line` or the command text.
+- **WHEN** `plan-review` finds a requirement or scenario missing from the authored change
+- **THEN** it returns `verdict: "block"` with structured blockers on the blackboard and in `plan.json`
+- **AND** `work-author` does not start until a later review returns PASS
+
+#### Scenario: Agreement authorizes work
+
+- **WHEN** `plan-review` returns PASS with empty blockers
+- **THEN** its agreement record authorizes `work-author` to start
+- **AND** no approval phase or approval blocker is added
+
+### Requirement: Plan authoring from taskText
+
+`plan-author` SHALL create or update one OpenSpec change from `{args.taskText}`, derive its slug from `{args.openspecSlug}` or from `taskText`, fetch the `proposal`, `specs`, `design` and `tasks` templates with `openspec instructions <artifact> --change <slug> --json`, run `openspec validate --all --strict`, report concrete files and checks, and write no product code.
+
+#### Scenario: Authoring a change
+
+- **WHEN** `plan-author` receives a task body and no change exists for it
+- **THEN** it creates `openspec/changes/<slug>/` with all four artifact kinds and reports the validation result
+- **AND** it continues an existing change for the same task instead of creating a second one
+
+#### Scenario: Fix review
+
+- **WHEN** `plan-blockers` contains prior review findings
+- **THEN** `plan-author` fixes only those blockers and leaves the rest of the plan unchanged
+
+### Requirement: Plan review agreement
+
+`plan-review` SHALL independently run strict validation, check requirement and scenario coverage against `{args.taskText}`, and verify artifact consistency. On failure it MUST write structured blockers. On PASS it MUST emit an agreement containing `verdict`, `blockers: []`, `slug` and `specFiles` only as an informational file list; no hash SHALL be part of it.
 
 #### Scenario: Review passes
 
-- **WHEN** strict validation, coverage and artifact consistency all hold
-- **THEN** `plan-review` writes the freeze record `{valid:true,slug,sha256,files,repo,recordedBy:"plan-review"}` to `openspec-freeze` and the per-issue `freeze.json`
-- **AND** it clears `plan.json` blockers and emits a pass verdict with the freeze values
+- **WHEN** validation and coverage are complete and no contradiction exists
+- **THEN** `plan-review` writes the agreement to the blackboard and `plan.json`
+- **AND** downstream phases use `specFiles` solely as a path baseline for worker-added files
 
 #### Scenario: Review blocks
 
-- **WHEN** a requirement, scenario or owner decision is uncovered or a command fails
-- **THEN** `plan-review` writes structured blockers to the blackboard and `plan.json`
-- **AND** it clears any stale freeze record before ending with a block verdict
+- **WHEN** a requirement is uncovered or a validation command fails
+- **THEN** `plan-review` writes one structured blocker with command output or `path:line` evidence
+- **AND** no agreement authorizing work is emitted
 
-### Requirement: Worker implements only the frozen change
+### Requirement: Worker apply contract
 
-The `work-author` phase SHALL read the freeze, cross-check it against the plan-review result, assert the SHA before work, consume `openspec instructions apply --change <slug> --json`, implement each task in order and assert the SHA again after work. It MUST NOT write under `openspec/changes/<slug>/` or tick tasks.md checkboxes.
+`work-author` SHALL verify the PASS agreement before editing, consume `openspec instructions apply --change <slug> --json`, implement each task, and report evidence. It MUST NOT write under `openspec/changes/<slug>/`, MUST NOT tick `tasks.md` checkboxes, and MUST report any spec defect as a blocker instead of editing the spec.
 
-#### Scenario: Freeze matches and tasks are implemented
+#### Scenario: Apply instructions
 
-- **WHEN** the freeze is valid and matches the reviewer JSON and the pre-work SHA check exits 0
-- **THEN** `work-author` applies every task, runs the full gate and strict validation, and reports every command with pass/fail numbers and task-to-evidence mapping
+- **WHEN** the PASS agreement names a slug and `apply` returns task instructions
+- **THEN** `work-author` implements the tasks in order and maps each to evidence in its report
 
-#### Scenario: Freeze is missing or mismatched
+#### Scenario: Spec defect found
 
-- **WHEN** the freeze is absent, invalid or disagrees with the plan-review result
-- **THEN** `work-author` writes a structured work blocker and stops without editing implementation files
+- **WHEN** apply guidance or implementation reveals a defect in the authored change
+- **THEN** `work-author` writes a structured work blocker and leaves the change directory untouched
 
-#### Scenario: Apply guidance asks to tick a checkbox
+### Requirement: Work review without hashes
 
-- **WHEN** `openspec instructions apply` suggests marking a task as done
-- **THEN** `work-author` reports completion in its worker report and blackboard instead of modifying the frozen change directory
+`work-review` SHALL read `{args.taskText}` and the change files directly, map every task to worker evidence, independently run `{args.gateCommand}` and strict validation, and check paths under the change directory against the planner's `specFiles` baseline with `git diff` and `git status`. It MUST NOT compare hashes or staged snapshots; a path outside that baseline is a blocker.
 
-### Requirement: Work author saves and verifies the source flow
+#### Scenario: Review passes
 
-The `work-author` phase SHALL have the `taskflow` tool whitelisted and SHALL call `taskflow` save with `scope:"user"` and a `defineFile` derived from an explicit `flowSource` argument or a documented repo-relative source path, followed by `taskflow` verify, after editing the source flow and skill and before the gates. No machine-specific absolute path SHALL be embedded in the generic prompt or its test.
+- **WHEN** every task has evidence, both gates are green and no path outside `specFiles` exists under the change
+- **THEN** `work-review` returns PASS with commands and pass/fail numbers
+- **AND** status entries for baseline paths remain informational because planner edits precede the baseline
 
-#### Scenario: Save and verify succeed
+#### Scenario: Worker adds a spec path
 
-- **WHEN** the source flow and skill have been edited
-- **THEN** `work-author` saves the source flow to user scope using the portable source path argument and verifies it
-- **AND** it reports zero verification issues in its worker report
+- **WHEN** `git status --porcelain --untracked-files=all` or `git diff --name-only` shows a path under the change directory that is absent from `specFiles`
+- **THEN** `work-review` returns BLOCK with the unexpected path as evidence
 
-#### Scenario: Save path has no machine-specific default
+### Requirement: Freeze machinery removed
 
-- **WHEN** the generic prompt and its test are inspected for the save call
-- **THEN** they reference an argument or repo-relative path instead of `D:/Documents/Repositories/pi-agile`
-- **AND** the saved user-scope flow remains content-equal to the source flow
+The flow SHALL NOT contain `openspec-freeze.mjs`, `freezeScript`, `freeze.json`, freeze blackboard keys, `FROZEN SPEC` output, SHA checks or `valid`/`recordedBy` fields. No file hash or staged snapshot SHALL be used to prove spec identity; agreement plus path-level review replaces freeze.
 
-### Requirement: Work review detects drift and reruns gates
+#### Scenario: Repository scan
 
-The `work-review` phase SHALL treat the recorded freeze SHA and file list as the baseline, check them again after implementation, rerun the full gate and strict validation, and map every apply task to worker evidence. A mismatch, an added path, an uncovered task or a failed command MUST become a structured blocker. Planner edits made before the freeze belong to the baseline; git diff/status against HEAD is informational.
+- **WHEN** a regression test scans the source flow, saved flow, skill and its own literals
+- **THEN** none of the removed freeze identifiers appear as executable flow behaviour
+- **AND** the helper file is absent
 
-#### Scenario: Implementation preserves the freeze
+### Requirement: Owner boundaries and portable saved flow
 
-- **WHEN** the before/after SHA values match, the current file set equals the freeze's `files`, no path outside that set was added, every task has evidence, and both gates are green
-- **THEN** `work-review` writes a pass verdict with the SHA values and commands and ends with `VERDICT: PASS`
-- **AND** uncommitted planner edits present before the freeze are not treated as worker drift
+`final` SHALL state explicitly that the flow performed no commit, push, `br close` or human approval and that the parent handles them. Absolute `issueCwd`/`blockerDir`/`gateCommand` rules and the caller-side pre-launch blocker reset SHALL be preserved. The source skill SHALL document the text-only wrapper contract, and the saved user-scope flow SHALL stay content-equal to the source; release sync remains owner-run.
 
-#### Scenario: Frozen artifact drift
+#### Scenario: Final handoff
 
-- **WHEN** the after SHA differs from the before SHA, the file set differs from `freeze.files`, or a path under `openspec/changes/<slug>/` outside that set was added
-- **THEN** `work-review` writes a blocker containing expected/actual values and the drift paths
-- **AND** a git-derived drift list alone, with matching SHA and file set, is informational rather than a blocker
+- **WHEN** both review cycles return PASS
+- **THEN** `final` reports verdicts, commands and numbers and names commit, push, release sync and issue close as parent/owner steps
+- **AND** no flow phase performs those steps
 
-#### Scenario: Saved flow drift
+#### Scenario: Saved flow check
 
-- **WHEN** the saved user-scope flow JSON differs from the source flow or local `verifyTaskflow` reports an issue
-- **THEN** `work-review` writes a blocker with the differing key paths
-
-### Requirement: Owner boundaries remain outside the flow
-
-The flow SHALL keep the six phase ids and MUST NOT add a human approval phase, commit, push, close an issue, or edit another issue's blockers, the backup directory or an unrelated OpenSpec change. Generic prompts MUST NOT hardcode one issue's slug, paths or prohibitions; such constraints SHALL enter only through `planSeed` for that issue. Owner-run release sync and installed-copy equality SHALL be reported as post-commit checks, not in-flow gates.
-
-#### Scenario: No approval gate
-
-- **WHEN** a review phase evaluates the implementation
-- **THEN** absence of human approval is never a blocker
-- **AND** the agent freeze is authoritative
-
-#### Scenario: Owner-run sync
-
-- **WHEN** unit tests check the source skill contract
-- **THEN** they do not assert installed-copy equality
-- **AND** the owner-run `release.ps1 -Sync -SkipTests` layer 4 proves that equality after commit
-
-### Requirement: Generic flow carries no issue-specific constraints
-
-The generic flow prompt, saved flow, skill and tests SHALL NOT encode a particular issue's slug, backup directory, `agile-focus-worktree` prohibition or requirement to preserve another issue's artifacts. Issue-specific constraints MUST be supplied through `{args.planSeed}` for the run that needs them.
-
-#### Scenario: Generic run without planSeed
-
-- **WHEN** a new issue is run with no `planSeed`
-- **THEN** no prompt mentions a backup directory path, a worktree change ban or another issue's artifacts
-- **AND** the slug is derived from the issue id
-
-#### Scenario: Per-issue constraint
-
-- **WHEN** an issue needs a special path or preservation rule
-- **THEN** the constraint is written in that issue's `planSeed`
-- **AND** the generic flow files remain unchanged for the next issue
-
-### Requirement: Portable helper and source arguments
-
-`freezeScript` and the source flow path used by the save call SHALL be portable: explicit arguments or a documented repo-relative layout, with no machine-specific absolute default. The source flow, saved flow, skill and tests MUST state the same contract.
-
-#### Scenario: Explicit portable arguments
-
-- **WHEN** the caller supplies an absolute `freezeScript` and `flowSource` for the current machine
-- **THEN** the prompts use `{args.freezeScript}` and `{args.flowSource}`
-- **AND** no `D:/Documents/Repositories/pi-agile` literal appears as a generic default in the flow or tests
-
-#### Scenario: Missing portable argument
-
-- **WHEN** neither an explicit argument nor an allowed repo-relative default exists
-- **THEN** the run fails closed with a missing-argument error
-- **AND** it never substitutes another machine's path
+- **WHEN** tests compare the saved `agile-focus` flow with the source JSON
+- **THEN** they are deeply equal
+- **AND** installed-copy equality is left to owner-run `release.ps1 -Sync`

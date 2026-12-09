@@ -2,26 +2,38 @@
 
 ## Why
 
-`agile-focus` currently asks its planner for an arbitrary implementation plan, so the work half has no contract that can be checked byte-for-byte after implementation. The owner decided to fix the base flow itself (no separate flow) and to trust the agent freeze without a human approval gate. This change turns the six-phase focus run into an OpenSpec author/reviewer/freeze/apply cycle whose frozen artifacts are verifiable by every downstream phase. The L0IS implementation landed in commit `9c2e49c` but encoded this one issue into the generic flow; this continuation of the same change removes those hardcodes before release sync.
+`agile-focus` currently takes a br issue id, reads the issue inside the flow, and freezes the authored OpenSpec change with a SHA-256 fingerprint. The owner decided to remove br and all freeze machinery from this flow while keeping the adversarial plan/review cycle, because a reviewed plan can still be wrong or incomplete. This change continues the existing `agile-focus-openspec-cycle` change for `pi-agile-no-approval-focus-5my5`; it is the last br-launched run of `agile-focus`.
+
+## Owner decisions (verbatim)
+
+> Owner decision: `issue` is removed from `agile-focus` entirely. If a caller needs br/bd, the wrapper
+> converts it to text before launching. `br close` stays with the parent/orchestrator. Freeze
+> machinery is removed: planner and reviewer agree on the OpenSpec change, and that is enough. There
+> is no human approval and no content hash. The plan/review cycle stays because a plan can be wrong or
+> incomplete.
+
+> change `agile-focus` itself; no separate flow; no human approval phase; agent freeze is authoritative; preserve the six phases; no commit, push or close; issue-specific path and preservation decisions come only from `# Remove issue and freeze from agile-focus, keep plan-review ...`
+
+The older phrase "agent freeze is authoritative" is preserved verbatim as provenance. In this change it means the authoritative decision is the agent planner/reviewer agreement on the OpenSpec change; there is no human approval gate and no content hash to freeze.
 
 ## What Changes
 
-- `plan-author` explores the issue and repository, creates or updates an OpenSpec change with `proposal.md`, delta specs, `design.md` and `tasks.md`, runs strict validation and emits the change slug plus a content fingerprint; it writes no product code.
-- `plan-review` independently validates strictly, checks requirement/scenario and owner-decision coverage, and records the frozen slug and SHA in the per-run blackboard and file mirror only on PASS.
-- `work-author` consumes `openspec instructions apply`, implements only the frozen change, and is forbidden from writing under `openspec/changes/<slug>/` or ticking its checkboxes.
-- `work-author` gains the `taskflow` tool so that saving the source flow to user scope and verifying it are executable calls inside the flow.
-- `work-review` compares the freeze SHA before and after implementation, proves there is no frozen-artifact drift, independently reruns the full gate and strict validation, and maps every task to worker evidence.
-- A deterministic, read-only helper computes and checks the content SHA of a change.
-- The source skill documents the contract; installed copies remain derived through release sync. Regression tests pin the flow, helper, skill source and saved/source equality.
-- The change slug is derived from `{args.issue}` or an explicit `openspecSlug` argument; `agile-focus-openspec-cycle` is only an example, never the slug every future run uses.
-- The generic prompts and skill carry no issue-specific paths or prohibitions: no backup directory path, no `agile-focus-worktree` ban and no requirement to preserve another issue's artifacts. Such constraints enter only through `planSeed` for that issue.
-- `freezeScript` and the source flow path used by `work-author`'s save call are supplied as arguments or derived from a repo-relative layout; no generic default embeds a machine-specific absolute path.
+- **BREAKING**: `args.issue` is removed. Required `args.taskText` becomes the sole source of requirements; `args.issueCwd` becomes the absolute target-repository cwd used for OpenSpec commands and git checks. No phase reads `br show`, checks br status, or performs `br close`; the flow itself never touches br/bd.
+- All six phases are retained verbatim: `plan-author`, `plan-review`, `work-author`, `work-gates`, `work-review`, `final`. `plan-review` remains an adversarial gate with structured blockers, blackboard plus file mirror and `onBlock: retry`. No human approval phase is added.
+- All freeze machinery is removed: `openspec-freeze.mjs` is deleted; `freezeScript`, `freeze.json`, `ctx_write/ctx_read('openspec-freeze')`, `FROZEN SPEC`, SHA checks and the `valid`/`recordedBy` fields disappear. No file hash or staged snapshot proves spec identity.
+- `plan-author` creates or updates the OpenSpec change from `taskText`, uses the `proposal`/`specs`/`design`/`tasks` templates, runs `openspec validate --all --strict`, reports concrete files and checks, writes no product code, and fixes only reported blockers on retry.
+- `plan-review` independently validates the change and checks correctness/completeness against `taskText`. On failure it writes structured blockers; on PASS it emits an agreement record with `verdict`, `blockers: []`, `slug` and an informational `specFiles` list (no hash). That agreement is the only plan authorization.
+- `work-author` consumes `openspec instructions apply --change <slug> --json`, implements the tasks, is forbidden to write under `openspec/changes/<slug>/` or tick `tasks.md` checkboxes, and reports spec defects as blockers instead of editing the spec.
+- `work-review` reads `taskText` and the change directly, maps every task to evidence, reruns the project gate and strict validation, and uses the planner's `specFiles` list as a path-level baseline with `git diff/status`; it does not compare hashes.
+- `final` explicitly reports that no commit, push, `br close` or human approval was performed by the flow and that the parent/orchestrator handles them.
+- The source skill documents the text-only contract and wrapper responsibility; contract tests assert the new phase/blockers/agreement rules and the absence of br/freeze literals. The saved user-scope flow is re-saved to equal the source. Release sync and issue close stay owner-run.
+- Consequential, minimal updates to the already-committed `agile-focus-worktree` builder and its contract test keep the full unit gate green when the base flow's argument table changes. The active worktree/run and `openspec/changes/agile-focus-worktree/` are not touched.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `agile-focus-spec-cycle`: Behavior of the `agile-focus` taskflow when it authors, freezes, consumes and verifies an OpenSpec change for one br issue.
+- `agile-focus-spec-cycle`: Text-only, reviewed OpenSpec authoring and implementation contract of `agile-focus`, with planner/reviewer agreement replacing freeze and br reads.
 
 ### Modified Capabilities
 
@@ -29,8 +41,12 @@
 
 ## Impact
 
-- `docs/plans/taskflow-pilot/agile-focus.json` (all four OpenSpec-aware prompts, `args.freezeScript`, `args.openspecSlug`, `args.flowSource`, work-phase tool whitelist, final summary).
-- Read-only `docs/plans/taskflow-pilot/openspec-freeze.mjs`; `tests/agile-focus-openspec.test.mjs` gains slug-derivation, no-hardcode and portability coverage, including two different issue ids.
-- `skills/agile-solve/SKILL.md` (source documentation only).
-- `openspec/changes/agile-focus-openspec-cycle/*` (this change's own planning artifacts).
-- Derived copies: saved user-scope flow via `taskflow` save, installed skill via owner-run `release.ps1 -Sync`. The previous issue's `FOCUS-L0IS-SUMMARY.md`, the running `agile-focus-worktree` change, the backup directory and run artifacts are read-only.
+- `docs/plans/taskflow-pilot/agile-focus.json`: arguments, all six prompts, final summary; the `work-gates` command, phase order, retry/session/shareContext and reviewer output contract stay unchanged.
+- `docs/plans/taskflow-pilot/openspec-freeze.mjs`: deleted.
+- `tests/agile-focus-openspec.test.mjs`: rewritten contract coverage; `tests/agile-focus-worktree-contract.test.mjs` and `docs/plans/taskflow-pilot/agile-focus-worktree.ts`: nested-argument adaptation required by the full gate.
+- `skills/agile-solve/SKILL.md`: source documentation only; installed copies remain derived through owner-run release sync.
+- `openspec/changes/agile-focus-openspec-cycle/*`: this change's planning artifacts.
+- Derived saved flow `~/.pi/agent/taskflows/agile-focus.json`: re-saved from source, content-equal; never hand-edited.
+- Read-only: the current worktree/implementation run, `D:/tmp/agile-focus-no-approval-backup-20261209_162217/`, `openspec/changes/agile-focus-worktree/`, prior issue summaries and all run artifacts.
+
+The `FROZEN SPEC` line in the launching planner's report is provenance for this br-launched run only; the target flow and its tests do not implement a fingerprint. Planner writes no product code.
