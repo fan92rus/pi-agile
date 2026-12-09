@@ -88,10 +88,19 @@ frontmatter агента.
 `openspec new change <slug> --schema spec-driven --json` и артефакты
 `proposal.md`, `specs/<capability>/spec.md`, `design.md`, `tasks.md` по шаблонам
 `openspec instructions <artifact> --change <slug> --json` (id артефакта — `specs`).
+`<slug>` берётся из `{args.openspecSlug}`, если аргумент непуст; иначе из
+`{args.issue}` в нижний регистр, каждый участок вне `[a-z0-9]` заменяется на `-`,
+крайние `-` отрезаются. Существующий change для этой же issue продолжается, а не
+создаётся второй. `agile-focus-openspec-cycle` — только пример уже замороженного
+change, не значение по умолчанию.
 Он прогоняет `openspec validate --all --strict --no-interactive --json` и печатает
 `FROZEN SPEC: slug=<slug> sha256=<hex> files=<sorted relative paths>`; продуктивный
-код planner не пишет. Отпечаток считает абсолютный helper `{args.freezeScript}` —
-`docs/plans/taskflow-pilot/openspec-freeze.mjs`, он же проверяет SHA до и после работы.
+код planner не пишет. Отпечаток считает helper `{args.freezeScript}` — абсолютный
+путь к `docs/plans/taskflow-pilot/openspec-freeze.mjs`; аргумент обязателен и не
+имеет machine-specific default. Он же проверяет SHA до и после работы. Второй
+обязательный аргумент без default — `{args.flowSource}`: исходный путь флоу для
+save/verify. Специфические для issue пути, запреты и правила сохранения чужих
+артефактов приходят только через `{args.planSeed}`; в общем флоу их нет.
 
 `plan-review` независимо прогоняет strict validation и status, проверяет покрытие
 требований/сценариев и решений владельца и только на PASS пишет заморозку
@@ -101,10 +110,13 @@ frontmatter агента.
 `work-author` читает freeze, сверяет его с
 результатом planner-review, выполняет `openspec instructions apply`, не пишет под
 `openspec/changes/<slug>/` и не отмечает чекбоксы в `tasks.md` — замороженный SHA
-обязан остаться побайтово равным. `work-review` сравнивает SHA до и после,
-проверяет `git diff --name-only` и `git status --porcelain --untracked-files=all`
-для change-директории, заново гонит полный гейт и strict validation, сопоставляет
-каждый task с доказательствами и сравнивает сохранённый флоу с исходником.
+обязан остаться побайтово равным. `work-review` сравнивает SHA до и после и
+использует записанный `freeze.files` как baseline: совпадение SHA и набора файлов —
+PASS, даже если `git diff` / `git status` против HEAD показывают правки planner'а
+до заморозки; git-derived `drift` на продолжении информативен. Блокер — только
+изменение SHA, изменение набора файлов или новый путь вне `freeze.files`. Review
+заново гонит полный гейт и strict validation, сопоставляет каждый task с
+доказательствами и сравнивает сохранённый флоу с исходником.
 
 В search-фазах флоу явно разрешены `ctx_grep`, `ctx_search`, `ffgrep`, `fffind`;
 `grep` / `find` / `ls` из shell-команд не используются.
@@ -114,13 +126,13 @@ frontmatter агента.
 
 ```text
 taskflow({ action: "save", name: "agile-focus",
-  defineFile: "<repo>/docs/plans/taskflow-pilot/agile-focus.json",
+  defineFile: "{args.flowSource}",
   scope: "user" })
 ```
 
 Внутри самого флоу вызовы save/verify делает фаза `work-author`: `taskflow`
 добавлен в её `tools`. После правки исходного флоу и skill она вызывает
-`taskflow({ action: "save", name: "agile-focus", defineFile: "<repo>/docs/plans/taskflow-pilot/agile-focus.json", scope: "user" })`
+`taskflow({ action: "save", name: "agile-focus", defineFile: "{args.flowSource}", scope: "user" })`
 и `taskflow({ action: "verify", name: "agile-focus" })`; verify должен вернуть
 0 issues. `work-review` сравнивает сохранённый JSON с исходником и запускает
 локальный `verifyTaskflow` через bash — сам `taskflow` ему не нужен.
@@ -136,6 +148,8 @@ taskflow({
     blockerDir: "<абсолютный repo с кодом>/.pi/agile-focus-blockers/<br-issue-id>",
     gateCommand: "<полный гейт с абсолютными путями>",
     freezeScript: "<абсолютный путь>/docs/plans/taskflow-pilot/openspec-freeze.mjs",
+    flowSource: "<абсолютный путь>/docs/plans/taskflow-pilot/agile-focus.json",
+    openspecSlug: "<необязательно; пусто — вывести из issue>",
     planSeed: "<обязательные правки после прошлого review + owner-run pending>
   }
 })
@@ -144,7 +158,7 @@ taskflow({
 Перед новым запуском очисти записки только этой задачи:
 
 ```text
-node D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/reset-blockers.mjs "<blockerDir>"
+node docs/plans/taskflow-pilot/reset-blockers.mjs "<blockerDir>"
 ```
 
 `scope` из `agile-focus` удалён: файлы выводятся из issue, call graph и требований полного

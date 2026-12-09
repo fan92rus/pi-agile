@@ -2,7 +2,7 @@
 
 ## Why
 
-`agile-focus` currently asks its planner for an arbitrary implementation plan, so the work half has no contract that can be checked byte-for-byte after implementation. The owner decided to fix the base flow itself (no separate flow) and to trust the agent freeze without a human approval gate. This change turns the six-phase focus run into an OpenSpec author/reviewer/freeze/apply cycle whose frozen artifacts are verifiable by every downstream phase.
+`agile-focus` currently asks its planner for an arbitrary implementation plan, so the work half has no contract that can be checked byte-for-byte after implementation. The owner decided to fix the base flow itself (no separate flow) and to trust the agent freeze without a human approval gate. This change turns the six-phase focus run into an OpenSpec author/reviewer/freeze/apply cycle whose frozen artifacts are verifiable by every downstream phase. The L0IS implementation landed in commit `9c2e49c` but encoded this one issue into the generic flow; this continuation of the same change removes those hardcodes before release sync.
 
 ## What Changes
 
@@ -13,6 +13,9 @@
 - `work-review` compares the freeze SHA before and after implementation, proves there is no frozen-artifact drift, independently reruns the full gate and strict validation, and maps every task to worker evidence.
 - A deterministic, read-only helper computes and checks the content SHA of a change.
 - The source skill documents the contract; installed copies remain derived through release sync. Regression tests pin the flow, helper, skill source and saved/source equality.
+- The change slug is derived from `{args.issue}` or an explicit `openspecSlug` argument; `agile-focus-openspec-cycle` is only an example, never the slug every future run uses.
+- The generic prompts and skill carry no issue-specific paths or prohibitions: no backup directory path, no `agile-focus-worktree` ban and no requirement to preserve another issue's artifacts. Such constraints enter only through `planSeed` for that issue.
+- `freezeScript` and the source flow path used by `work-author`'s save call are supplied as arguments or derived from a repo-relative layout; no generic default embeds a machine-specific absolute path.
 
 ## Capabilities
 
@@ -26,8 +29,8 @@
 
 ## Impact
 
-- `docs/plans/taskflow-pilot/agile-focus.json` (all four OpenSpec-aware prompts, `args.freezeScript`, work-phase tool whitelist, final summary).
-- New `docs/plans/taskflow-pilot/openspec-freeze.mjs`, new `tests/agile-focus-openspec.test.mjs`.
+- `docs/plans/taskflow-pilot/agile-focus.json` (all four OpenSpec-aware prompts, `args.freezeScript`, `args.openspecSlug`, `args.flowSource`, work-phase tool whitelist, final summary).
+- Read-only `docs/plans/taskflow-pilot/openspec-freeze.mjs`; `tests/agile-focus-openspec.test.mjs` gains slug-derivation, no-hardcode and portability coverage, including two different issue ids.
 - `skills/agile-solve/SKILL.md` (source documentation only).
 - `openspec/changes/agile-focus-openspec-cycle/*` (this change's own planning artifacts).
-- Derived copies: saved user-scope flow via `taskflow` save, installed skill via owner-run `release.ps1 -Sync`. The running `agile-focus-worktree` change, the backup directory and run artifacts are read-only.
+- Derived copies: saved user-scope flow via `taskflow` save, installed skill via owner-run `release.ps1 -Sync`. The previous issue's `FOCUS-L0IS-SUMMARY.md`, the running `agile-focus-worktree` change, the backup directory and run artifacts are read-only.
