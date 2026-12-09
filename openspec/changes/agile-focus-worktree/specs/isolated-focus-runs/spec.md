@@ -4,7 +4,31 @@
 
 Runs one caller-supplied task text through the existing text-only agile-focus reviews in a dedicated worktree, then applies an agent-decided merge into master under the existing merge lock, with explicit publication control and a durable leaf result.
 
+Owner decision for this leaf, verbatim: "Owner approved a focus-only worktree launch mode now so remaining groups can be developed in parallel. Implement only this leaf. Do not start groups 3-7. Keep the full nine-phase def and the base agile-focus flow unchanged. Use taskflow action=run with detach:true for the wrapper. Parent handles commit, push and br close."
+
 ## ADDED Requirements
+
+### Requirement: Focus-only worktree run is launchable now
+
+The system MUST expose a focus-only worktree definition with exactly `worktree-prepare → focus → cleanup`. It MUST reuse the group 1/group 2 prepare and nested focus contracts, run cleanup in the repository cwd, and MUST NOT include merge, br, report, commit, push or issue-close behavior while groups 3–7 are absent.
+
+#### Scenario: Focus-only definition shape
+
+- **WHEN** a caller requests the focus-only definition
+- **THEN** it contains exactly three chained phases in that order and no `merge-agent`, `focus-merge`, `post-merge-gate`, `br-owner`, `br-export` or `report` phase
+- **AND** its serialized form contains no commit, push, issue-close, merge-lock or merge-model command
+
+#### Scenario: Detached launch from exported JSON
+
+- **WHEN** the caller emits the definition as JSON and starts a detached Taskflow run with it
+- **THEN** no phase is copied by hand and the nested focus stage binds exactly `taskText`, `issueCwd` from `worktreeCwd`, `blockerDir`, `gateCommand`, `openspecSlug`, `flowSource` and `planSeed` with strict interpolation
+- **AND** prepare binds `TF_MVP_REPO`, `TF_MVP_WORKTREE_CWD`, `TF_MVP_BRANCH`, `TF_MVP_TASK_ID` and `TF_MVP_BLOCKER_DIR` while cleanup runs in the repository cwd
+
+#### Scenario: Focus-only failure retains diagnostics
+
+- **WHEN** the focus-only run fails
+- **THEN** its failure hook runs cleanup within 60 seconds with `TF_MVP_KEEP_WORKTREE=1` and a temporary `TF_MVP_RUN_ID=unknown-run`
+- **AND** no merge, issue close or push is attempted
 
 ### Requirement: Base focus flow stays unchanged
 

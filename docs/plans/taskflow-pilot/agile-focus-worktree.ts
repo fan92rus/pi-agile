@@ -17,6 +17,19 @@ export interface AgileFocusWorktreeDefInput {
   push?: boolean;
 }
 
+/** The nine values needed by the worktree prepare phase and the nested focus flow. */
+export interface WorktreeFocusDefInput {
+  issue: string;
+  repoCwd: string;
+  worktreeCwd: string;
+  blockerDir: string;
+  gateCommand: string;
+  planSeed: string;
+  openspecSlug: string;
+  taskText: string;
+  flowSource: string;
+}
+
 const slash = (value: string) => value.replaceAll("\\", "/");
 const phaseRunner = slash(fileURLToPath(new URL("./mvp/scripts/phase-runner.mjs", import.meta.url)));
 
@@ -132,6 +145,93 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
       : { ...phase, dependsOn: [phases[index - 1].id] }),
     // A terminal failure must keep the worktree, the blocker artifacts and a durable pointer.
     // Same 60 s command-hook cap as the campaign's fatal-path cleanup (campaign.ts).
+    hooks: {
+      onFail: [{
+        type: "command",
+        timeoutMs: 60000,
+        run: [
+          "node", phaseRunner, "cleanup",
+          `TF_MVP_REPO={args.repoCwd}`,
+          `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+          `TF_MVP_BRANCH=${branch}`,
+          `TF_MVP_TASK_ID={args.issue}`,
+          `TF_MVP_RUN_ID=unknown-run`,
+          "TF_MVP_KEEP_WORKTREE=1",
+        ],
+      }],
+    },
+  };
+}
+
+/**
+ * Additive focus-only def for a detached `taskflow action=run` launch today.
+ * The nine-phase builder above is unchanged: groups 3-7 are not available yet.
+ */
+export function buildWorktreeFocusDef(input: WorktreeFocusDefInput) {
+  const repoCwd = slash(path.resolve(input.repoCwd));
+  const worktreeCwd = slash(path.resolve(input.worktreeCwd));
+  const branch = `tf-focus/${input.issue}`;
+
+  const script = (id: string, phaseName: string, cwd: string, env: string[]) => ({
+    id,
+    type: "script",
+    cwd,
+    run: ["node", phaseRunner, phaseName, ...env],
+  });
+
+  return {
+    name: "agile-focus-worktree-focus-only",
+    version: 1,
+    description: "One issue in an isolated worktree running the unchanged focus flow only.",
+    concurrency: 1,
+    strictInterpolation: true,
+    args: {
+      issue: { description: "Task id used by prepare and cleanup bookkeeping only" },
+      repoCwd: { description: "Absolute repository root where prepare and cleanup run" },
+      worktreeCwd: { description: "Absolute literal worktree path used as the nested focus cwd" },
+      blockerDir: { description: "Absolute blocker mirror path under the worktree" },
+      gateCommand: { description: "Full gate command executed by the nested focus flow" },
+      openspecSlug: { type: "string", default: "", description: "OpenSpec change slug bound to the nested flow" },
+      taskText: { type: "string", required: true, description: "Caller-supplied requirement text bound to the nested flow" },
+      flowSource: { type: "string", required: true, description: "Absolute path to the source agile-focus.json" },
+      planSeed: { default: "", description: "Authoritative planning seed from prior review and owner decisions" },
+    },
+    phases: [
+      script("worktree-prepare", "workspace-prepare", repoCwd, [
+        `TF_MVP_TASK_ID={args.issue}`,
+        `TF_MVP_REPO={args.repoCwd}`,
+        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        `TF_MVP_BRANCH=${branch}`,
+        `TF_MVP_BLOCKER_DIR={args.blockerDir}`,
+      ]),
+      {
+        id: "focus",
+        type: "flow",
+        use: "agile-focus",
+        with: {
+          taskText: "{args.taskText}",
+          issueCwd: "{args.worktreeCwd}",
+          blockerDir: "{args.blockerDir}",
+          gateCommand: "{args.gateCommand}",
+          planSeed: "{args.planSeed}",
+          openspecSlug: "{args.openspecSlug}",
+          flowSource: "{args.flowSource}",
+        },
+        cwd: worktreeCwd,
+        output: "json",
+        dependsOn: ["worktree-prepare"],
+      },
+      script("cleanup", "cleanup", repoCwd, [
+        `TF_MVP_TASK_ID={args.issue}`,
+        `TF_MVP_REPO={args.repoCwd}`,
+        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        `TF_MVP_BRANCH=${branch}`,
+      ]),
+    ].map((phase, index, phases) => index === 0
+      ? { ...phase, dependsOn: [] }
+      : { ...phase, dependsOn: [phases[index - 1].id] }),
+    // Same retention contract as the nine-phase def. TF_MVP_RUN_ID=unknown-run is
+    // TEMPORARY until run-id binding lands with group 3 / P3 `.4`.
     hooks: {
       onFail: [{
         type: "command",

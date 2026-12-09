@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { validateInvocationArgs, validateTaskflow } from "taskflow-core/schema";
 import { verifyTaskflow } from "taskflow-core/verify";
 
-import { buildAgileFocusWorktreeDef } from "../docs/plans/taskflow-pilot/agile-focus-worktree.ts";
+import { buildAgileFocusWorktreeDef, buildWorktreeFocusDef } from "../docs/plans/taskflow-pilot/agile-focus-worktree.ts";
 
 const repo = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const slash = (value) => value.replaceAll("\\", "/");
@@ -140,4 +142,127 @@ test("source agile-focus.json parses and verifies for the nested composition", (
   assert.deepEqual(parsed.phases.map((entry) => entry.id), BASE_IDS);
   const result = verifyTaskflow(parsed, { resolveFlow: (name) => name === "agile-focus" ? parsed : undefined });
   assert.deepEqual({ ok: result.ok, issues: result.issues }, { ok: true, issues: [] });
+});
+
+const focusInput = {
+  issue: sampleInput.issue,
+  repoCwd: sampleInput.repoCwd,
+  worktreeCwd: sampleInput.worktreeCwd,
+  blockerDir: sampleInput.blockerDir,
+  gateCommand: sampleInput.gateCommand,
+  planSeed: sampleInput.planSeed,
+  openspecSlug: sampleInput.openspecSlug,
+  taskText: sampleInput.taskText,
+  flowSource: sampleInput.flowSource,
+};
+const focusDef = buildWorktreeFocusDef(focusInput);
+const focusPhase = (id) => focusDef.phases.find((candidate) => candidate.id === id);
+const FOCUS_IDS = ["worktree-prepare", "focus", "cleanup"];
+const BANNED_FOCUS_TOKENS = [
+  "merge-agent", "focus-merge", "post-merge-gate", "br-owner", "br-export", "report",
+  "TF_MVP_MERGE_LOCK", "mergeModel", "merge", "push", "br close", "--no-ff", "commit",
+];
+
+test("focus-only def has exactly three chained phases and no merge or product commands", () => {
+  assert.equal(focusDef.name, "agile-focus-worktree-focus-only");
+  assert.equal(focusDef.version, 1);
+  assert.equal(focusDef.concurrency, 1);
+  assert.equal(focusDef.strictInterpolation, true);
+  assert.deepEqual(focusDef.phases.map((entry) => entry.id), FOCUS_IDS);
+  for (const [index, id] of FOCUS_IDS.entries()) {
+    const expected = index === 0 ? [] : [FOCUS_IDS[index - 1]];
+    assert.deepEqual(focusPhase(id).dependsOn, expected, `${id}: chained dependency`);
+  }
+  assert.deepEqual(Object.keys(focusDef.args).sort(), Object.keys(focusInput).sort());
+  assert.deepEqual(FOCUS_IDS.filter((id) => BASE_IDS.includes(id)), [], "no base phase id was copied");
+  const serialized = JSON.stringify(focusDef).toLowerCase();
+  for (const token of BANNED_FOCUS_TOKENS) {
+    assert.ok(!serialized.includes(token.toLowerCase()), `focus-only def must not contain ${token}`);
+  }
+});
+
+test("focus-only prepare, nested focus and cleanup reuse the group 1/group 2 contracts", () => {
+  const prepare = focusPhase("worktree-prepare");
+  assert.equal(prepare.type, "script");
+  assert.equal(prepare.cwd, slash(focusInput.repoCwd));
+  assert.deepEqual(prepare.run, [
+    "node", phaseRunner, "workspace-prepare",
+    "TF_MVP_TASK_ID={args.issue}",
+    "TF_MVP_REPO={args.repoCwd}",
+    "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+    `TF_MVP_BRANCH=tf-focus/${focusInput.issue}`,
+    "TF_MVP_BLOCKER_DIR={args.blockerDir}",
+  ]);
+  const focus = focusPhase("focus");
+  assert.equal(focus.type, "flow");
+  assert.equal(focus.use, "agile-focus");
+  assert.deepEqual(focus.with, EXPECTED_WITH);
+  assert.equal(focus.cwd, slash(focusInput.worktreeCwd));
+  assert.equal(focus.output, "json");
+  assert.ok(!("def" in focus), "composition is by reference, not an inline def");
+  assert.ok(!("task" in focus), "no copied base task text");
+  const materialized = Object.fromEntries(Object.entries(focus.with).map(([key, value]) => {
+    const match = /^\{args\.([a-zA-Z0-9_-]+)\}$/.exec(value);
+    assert.ok(match, `${key}: nested value is a single arg binding`);
+    return [key, focusInput[match[1]]];
+  }));
+  assert.deepEqual(validateInvocationArgs(baseFlow, materialized), []);
+  const cleanup = focusPhase("cleanup");
+  assert.equal(cleanup.type, "script");
+  assert.equal(cleanup.cwd, slash(focusInput.repoCwd));
+  assert.deepEqual(cleanup.run, [
+    "node", phaseRunner, "cleanup",
+    "TF_MVP_TASK_ID={args.issue}",
+    "TF_MVP_REPO={args.repoCwd}",
+    "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
+    `TF_MVP_BRANCH=tf-focus/${focusInput.issue}`,
+  ]);
+});
+
+test("focus-only strict validation and verify are clean except for the saved-flow advisory", () => {
+  const result = validateTaskflow(focusDef, { strict: true, args: focusInput });
+  const residual = result.errors.filter((error) => !error.startsWith("[effects]") && !error.startsWith("Strict interpolation: [effects]"));
+  assert.deepEqual(residual, [], "no missing refs or other strict errors");
+  const clone = structuredClone(focusDef);
+  clone.phases.find((entry) => entry.type === "flow").with.issue = "{args.unboundRef}";
+  const broken = validateTaskflow(clone, { strict: true, args: focusInput });
+  assert.ok(broken.errors.some((error) => error.includes("unboundRef")), "unbound nested ref fails strict validation");
+  const verified = verifyTaskflow(focusDef, {
+    resolveFlow: (name) => name === "agile-focus" ? baseFlow : undefined,
+  });
+  console.log(`TASKFLOW_VERIFY ${JSON.stringify({ ok: verified.ok, issues: verified.issues })}`);
+  assert.deepEqual({ ok: verified.ok, issues: verified.issues }, { ok: true, issues: [] });
+});
+
+test("focus-only failure hook keeps the 60 s retention contract and marks the run id temporary", () => {
+  assert.deepEqual(focusDef.hooks, def.hooks, "failure hook copied verbatim from the nine-phase def");
+  const hook = focusDef.hooks.onFail[0];
+  assert.equal(hook.type, "command");
+  assert.equal(hook.timeoutMs, 60000);
+  assert.deepEqual(hook.run.slice(0, 3), ["node", phaseRunner, "cleanup"]);
+  assert.ok(hook.run.includes("TF_MVP_KEEP_WORKTREE=1"));
+  assert.ok(hook.run.includes("TF_MVP_RUN_ID=unknown-run"));
+  const source = readFileSync(new URL("../docs/plans/taskflow-pilot/agile-focus-worktree.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("TEMPORARY until run-id binding lands with group 3 / P3 `.4`"), "temporary run id is marked in source");
+});
+
+test("design.md pinned node -e export writes JSON equal to the direct focus-only builder call", () => {
+  const exportScript = "import { readFileSync, writeFileSync } from 'node:fs'; import { buildWorktreeFocusDef } from './docs/plans/taskflow-pilot/agile-focus-worktree.ts'; const input = JSON.parse(readFileSync(process.argv[1], 'utf8')); writeFileSync(process.argv[2], JSON.stringify(buildWorktreeFocusDef(input), null, 2));";
+  const design = readFileSync(new URL("../openspec/changes/agile-focus-worktree/design.md", import.meta.url), "utf8");
+  assert.ok(design.includes(`node --input-type=module -e "${exportScript}"`), "exact pinned export script from design.md");
+  const dir = mkdtempSync(path.join(tmpdir(), "agile-focus-export-"));
+  try {
+    const inputPath = path.join(dir, "focus-only-input.json");
+    const outputPath = path.join(dir, "agile-focus-worktree-focus-only.json");
+    writeFileSync(inputPath, JSON.stringify(focusInput, null, 2));
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", exportScript, inputPath, outputPath],
+      { cwd: repo, encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(outputPath, "utf8")), buildWorktreeFocusDef(focusInput));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

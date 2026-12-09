@@ -45,6 +45,34 @@ The nested `flow { use: 'agile-focus' }` binds exactly the seven args declared b
 
 Cwd mapping: `focus`, `merge-agent` and `focus-merge` run with `worktreeCwd`; `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup` run with `repoCwd` while receiving the worktree path through env. The outer phases do not share one cwd: the pre-merge gate reads the worktree, the post-merge gate and its `gateCommand` read the base repo at the verified master SHA, and the br/report phases operate on master. The base flow's inherited `D:/tmp` log example is a known, unchanged detail and is not covered by the no-new-hardcoded-path rule.
 
+## Focus-only launch amendment (current leaf)
+
+Owner decision for this leaf, verbatim: "Owner approved a focus-only worktree launch mode now so remaining groups can be developed in parallel. Implement only this leaf. Do not start groups 3-7. Keep the full nine-phase def and the base agile-focus flow unchanged. Use taskflow action=run with detach:true for the wrapper. Parent handles commit, push and br close."
+
+Owner decisions carried into this change: keep the base `agile-focus` flow unchanged; add an additive outer def for isolated worktree runs; no human approval phase; planner and reviewer agreement on the OpenSpec change is authoritative; preserve the six base phases; no commit, push or close inside either flow.
+
+The full nine-phase builder is not launchable while `focus-merge.mjs` and `post-merge-gate.mjs` are absent. The focus-only mode is therefore an **additive named export** `buildWorktreeFocusDef(input)` in `docs/plans/taskflow-pilot/agile-focus-worktree.ts`. It does not add a mode argument to `buildAgileFocusWorktreeDef`, does not edit that function's returned nine-phase contract, and does not edit `docs/plans/taskflow-pilot/agile-focus.json`. The input has exactly `issue`, `repoCwd`, `worktreeCwd`, `blockerDir`, `gateCommand`, `planSeed`, `openspecSlug`, `taskText` and `flowSource`; `mergeModel` and `push` are absent because no merge or publication phase exists. The returned def is named `agile-focus-worktree-focus-only`, version 1, `concurrency: 1`, `strictInterpolation: true`.
+
+Phase contract (exactly three, chained by `dependsOn`):
+
+1. `worktree-prepare`: `script` phase with `cwd = repoCwd`, invoking `node <phaseRunner> workspace-prepare` with `TF_MVP_TASK_ID={args.issue}`, `TF_MVP_REPO={args.repoCwd}`, `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`, `TF_MVP_BRANCH=tf-focus/<issue>` and `TF_MVP_BLOCKER_DIR={args.blockerDir}`. This is the group 1/group 2 contract unchanged; no merge lock is bound.
+2. `focus`: `flow { use: "agile-focus" }` with `cwd = worktreeCwd`, `output: "json"`, `dependsOn: ["worktree-prepare"]`, and exactly the seven current bindings `taskText`, `issueCwd` from `worktreeCwd`, `blockerDir`, `gateCommand`, `openspecSlug`, `flowSource`, `planSeed`. It is composition by reference: no inline `def`, no copied base phase text, no issue id in `with`.
+3. `cleanup`: `script` phase with `cwd = repoCwd`, `dependsOn: ["focus"]`, invoking `node <phaseRunner> cleanup` with `TF_MVP_TASK_ID`, `TF_MVP_REPO`, `TF_MVP_WORKTREE_CWD` and `TF_MVP_BRANCH` only.
+
+Forbidden in this mode: `merge-agent`, `focus-merge`, `post-merge-gate`, `br-owner`, `br-export`, `report`, `TF_MVP_MERGE_LOCK`, commit, push, `br close`, `--no-ff` and any merge-model argument. Only `cleanup` may remove the worktree on success; no phase mutates master.
+
+Failure containment reuses the full def's hook verbatim: `hooks.onFail[0]` is a `command` with `timeoutMs: 60000`, running `node <phaseRunner> cleanup` with `TF_MVP_REPO={args.repoCwd}` (the hook itself has no `cwd` field) and `TF_MVP_KEEP_WORKTREE=1`. `TF_MVP_RUN_ID=unknown-run` is **temporary** until run-id binding lands with group 3/P3 `.4`; the source comment and worker report must say so explicitly. The hook does not merge, close or push.
+
+Parent-to-JSON handoff: the builder input is supplied as a JSON file, and this pinned command writes the full definition to a file for `taskflow action=run` with `detach: true` (no phase copying):
+
+```bash
+cd D:/Documents/Repositories/pi-agile && node --input-type=module -e "import { readFileSync, writeFileSync } from 'node:fs'; import { buildWorktreeFocusDef } from './docs/plans/taskflow-pilot/agile-focus-worktree.ts'; const input = JSON.parse(readFileSync(process.argv[1], 'utf8')); writeFileSync(process.argv[2], JSON.stringify(buildWorktreeFocusDef(input), null, 2));" D:/tmp/focus-only-input.json D:/tmp/agile-focus-worktree-focus-only.json
+```
+
+The parent then calls `taskflow({ action: "run", defineFile: "D:/tmp/agile-focus-worktree-focus-only.json", args: <same nine-value input object>, detach: true })`; `define` with the emitted object is the equivalent inline form. `defineFile` avoids manually pasting phases. The contract test pins the exact `-e` script from this command, executes it with a temporary input file, and requires deep equality with a direct `buildWorktreeFocusDef` call.
+
+Verification for this leaf: `tests/agile-focus-worktree-contract.test.mjs` asserts exactly three phase ids and dependencies, exactly seven nested `with` bindings, cwd split, `strictInterpolation` (including an unbound-ref failure), `validateTaskflow` with only the known saved-flow advisory, `verifyTaskflow` with `ok: true, issues: []`, absence of every banned phase/command, the retention hook and its 60 s cap, and the JSON export command. Targeted tests plus `npm run test:unit` and strict OpenSpec validation are the gates. Alternative rejected: an explicit `mode: "focus-only"` flag on the nine-phase builder — it would widen that builder's contract and require the missing phases to be skipped conditionally.
+
 ## Decisions
 
 Owner decisions for this implementation round, verbatim: "Owner decisions fixed: implement only OpenSpec tasks 2.1-2.4 for worktree ownership and safety. Base agile-focus stays six-phase, text-only and unchanged; no human approval; planner/reviewer PASS agreement authorizes work. Merge stays local with opt-in push, merge agent owns conflicts, master mutation only in locked script phases. Do not start groups 3-7. Widen files only with a concrete call site or gate requirement. Parent handles commit, push, release sync and br close."

@@ -8,9 +8,18 @@
 
 Owner decisions fixed: implement only OpenSpec tasks 2.1-2.4 for worktree ownership and safety. Base agile-focus stays six-phase, text-only and unchanged; no human approval; planner/reviewer PASS agreement authorizes work. Merge stays local with opt-in push, merge agent owns conflicts, master mutation only in locked script phases. Do not start groups 3-7. Widen files only with a concrete call site or gate requirement. Parent handles commit, push, release sync and br close.
 
+## Focus-only launch amendment (current round)
+
+Owner decision for this leaf, verbatim: "Owner approved a focus-only worktree launch mode now so remaining groups can be developed in parallel. Implement only this leaf. Do not start groups 3-7. Keep the full nine-phase def and the base agile-focus flow unchanged. Use taskflow action=run with detach:true for the wrapper. Parent handles commit, push and br close."
+
+Owner decisions carried into this change: keep the base `agile-focus` flow unchanged; add an additive outer def for isolated worktree runs; no human approval phase; planner and reviewer agreement on the OpenSpec change is authoritative; preserve the six base phases; no commit, push or close inside either flow.
+
+The full nine-phase definition cannot be launched yet because `focus-merge.mjs` and `post-merge-gate.mjs` do not exist. An additive focus-only definition makes the worktree wrapper useful now: it reuses the group 1/group 2 prepare and nested focus contracts, ends in repo-cwd cleanup, and performs no merge, br, commit, push or issue close. It is emitted as JSON for a detached `taskflow action=run` call; the full nine-phase definition remains the future merge path.
+
 ## What Changes
 
 - Adds an outer flow `agile-focus-worktree` with phases: `worktree-prepare`, `focus`, `merge-agent`, `focus-merge`, `post-merge-gate`, `br-owner`, `br-export`, `report` and `cleanup`. The base flow and its six phases are not copied or edited.
+- Adds an additive focus-only export of the same worktree wrapper: a three-phase `worktree-prepare → focus → cleanup` definition that is runnable today through a detached Taskflow run. The full nine-phase definition, base `agile-focus` and groups 3–7 are untouched.
 - The merge agent resolves every textual and semantic conflict inside the worktree and records each decision with evidence. It does not mutate master directly or spawn raw `br`; it may use `intercom` to consult the launching session but does not have to wait.
 - `focus-merge.mjs` applies the agent's decisions under the existing per-repository merge lock, refuses to apply when master moved after the decision, creates a real two-parent `--no-ff` merge commit and writes the commit handoff for `br-owner.mjs`.
 - `post-merge-gate.mjs` reruns the full gate on the verified master commit under the same merge lock, so the verdict is tied to one SHA. `br-owner.mjs` then closes the issue and `br-export.mjs` handles publication.
