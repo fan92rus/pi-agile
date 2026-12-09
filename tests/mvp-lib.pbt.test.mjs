@@ -53,6 +53,14 @@ test('scoped files are always inside the hint, and the verdict matches the bucke
   ), { numRuns: RUNS });
 });
 
+test('a repo-root hint covers dot paths and normalized roots', () => {
+  assert.equal(inScope('.', ['./']), true, 'dot path is inside a repo-root hint');
+  assert.equal(inScope('src/a.mjs', ['./']), true, 'repo-root hint covers every path');
+  assert.equal(inScope('src/a.mjs', ['.']), true, 'a dot hint is the repo root');
+  assert.equal(inScope('a.mjs', ['']), false, 'a literal empty hint still matches nothing');
+  assert.deepEqual(classifyChanges({ changed: ['.'], hints: ['./'] }).scoped, ['.']);
+});
+
 test('pipeline metadata is bucketed by role, whatever the hint says', () => {
   fc.assert(fc.property(
     fc.constantFrom(...PIPELINE_IGNORED),

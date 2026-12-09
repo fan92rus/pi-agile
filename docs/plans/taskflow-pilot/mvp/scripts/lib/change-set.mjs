@@ -28,8 +28,11 @@ const sameRawPrefix = (file, prefix) => file === prefix || file.startsWith(prefi
 export function inScope(file, hints) {
   const target = comparePath(normalizePath(file));
   return hints.some((hint) => {
-    const clean = comparePath(normalizePath(hint).replace(/\/$/, ''));
-    if (!clean) return false;
+    const normalizedHint = normalizePath(hint);
+    const clean = comparePath(normalizedHint.replace(/\/$/, ''));
+    // `./`, `/` and `.` mean the repo root; a literal empty hint matches nothing.
+    if (!clean && normalizedHint === '') return String(hint) !== '';
+    if (clean === '.') return true;
     return sameOrPrefix(target, clean);
   });
 }
