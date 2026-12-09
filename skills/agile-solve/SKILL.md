@@ -2,12 +2,13 @@
 name: agile-solve
 description: >-
   Run a br leaf campaign via agile_run action=start, or a two-cycle
-  plan/work review flow for one br issue via the agile-focus taskflow.
+  plan/work review flow for one br issue via agile-focus or its focus-only worktree wrapper.
 when_to_use: >-
   Several br code leaves with a shared test gate, isolated worktrees,
   independent reviews, automatic merges and br close. For one issue that
   needs plan-review and work-review without campaign infrastructure, use
-  agile-focus instead.
+  agile-focus instead; for the same cycle inside an isolated worktree,
+  use the focus-only wrapper.
 when_not_to_use: >-
   A single gate-driven ceremony (ledger-solve), a trivial point fix, or a
   campaign requiring dynamic slot planning or per-task engine choice.
@@ -85,7 +86,7 @@ worker-review проверяет результат и гейты. Это два
 теперь они явно перечислены в `tools` фаз, а `phase.tools` имеет приоритет над
 frontmatter агента.
 
-Решение владельца: меняется сам `agile-focus`, отдельный флоу не создаётся.
+Решение владельца: базовый `agile-focus` остаётся шестифазным и без worktree; для изоляции есть аддитивная обёртка.
 `plan-author` работает через OpenSpec: `openspec list --json`, при необходимости
 `openspec init --tools pi --no-copilot-cloud --no-animation --force`, затем
 `openspec new change <slug> --schema spec-driven --json` и артефакты
@@ -160,7 +161,11 @@ taskflow({
 `taskText`, `issueCwd`, `blockerDir`, `gateCommand` и `flowSource` передаются
 абсолютными путями и значениями; `taskText`, `issueCwd` и `flowSource`
 обязательны и не имеют machine-specific default. Не опирайся на `cwd` рана:
-detached-ран может остаться привязанным к pi-agile. Перед work-review флоу
+detached-ран может остаться привязанным к pi-agile.
+
+Worktree-вариант — `buildWorktreeFocusDef` из `docs/plans/taskflow-pilot/agile-focus-worktree.ts`: три фазы `worktree-prepare → focus → cleanup` и тот же базовый флоу через `flow { use }`. Запуск — `taskflow action="run"` с `defineFile` и `detach: true`; полный 9-фазный def пока не трогать. Коммит, push, `br close` и merge остаются за родителем.
+
+Перед work-review флоу
 выполняет детерминированный `git -C {args.issueCwd} diff --check`, а reviewer
 смотрит diff через `git -C {args.issueCwd} diff`. Пределы: `retry.max: 3` на
 каждый цикл, `budget.maxUSD: 5`, явные `timeout` на фазы.
