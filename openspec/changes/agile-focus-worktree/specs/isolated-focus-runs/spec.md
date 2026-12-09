@@ -306,3 +306,27 @@ The system MUST remove only the exact `taskId`/`runId` marker block from the sha
 
 - **WHEN** cleanup runs without any bound run id in a non-detached call
 - **THEN** the documented unknown-run/legacy fallback behavior is preserved and no new error is introduced
+
+### Requirement: Focus-only success retains the worktree for parent integration
+
+The system MUST keep the worktree after a successful focus-only run: its success cleanup phase binds `TF_MVP_KEEP_WORKTREE=1` with reason `focus-success-pending-integration`, reusing the keep mode that skips workspace release; the retained-worktree pointer names the real run id and the leaf's uncommitted diff stays readable until the parent integrates.
+
+#### Scenario: Successful focus-only run retains the worktree
+
+- **WHEN** a code-changing focus-only run succeeds and its success cleanup runs
+- **THEN** the worktree and its branch still exist, no workspace release ran, and the retained-worktree pointer names the worktree, branch, task id, the real run id and reason `focus-success-pending-integration`
+
+#### Scenario: Uncommitted diff survives and stays readable
+
+- **WHEN** the nested text-only focus stage leaves uncommitted changes in the worktree
+- **THEN** the retained worktree still shows those changes through git status and git diff, and the flow performed no commit, push or issue close
+
+#### Scenario: The merge path keeps releasing on success
+
+- **WHEN** the nine-phase definition is built
+- **THEN** its success cleanup phase binds neither retention variable, because its merge phases commit the leaf work to master before cleanup runs
+
+#### Scenario: Run id comes from the detached derivation
+
+- **WHEN** the success cleanup phase runs inside a detached control session carrying `TASKFLOW_DETACHED_CONTROL_RUN_ID` with no explicit run id bound
+- **THEN** the pointer's run id equals that detached control run id, and a non-detached call keeps the documented fallback

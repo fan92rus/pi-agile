@@ -5,6 +5,8 @@
 // A4: the seven nested bindings, cwd split, verbatim gate commands and no in-flow commit/push/br.
 // Group 10: run-scoped prepare exclusions — two retained runs clean independently; legacyBlocks
 // is an explicit named option with per-block evidence, never the default.
+// Group 11: focus success retention — the success keep cleanup retains the worktree with a
+// readable uncommitted diff; the pointer names the run id derived from the detached env.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -268,6 +270,58 @@ test('legacyBlocks removes older same-task blocks with evidence; the default is 
     const afterLegacy = fs.readFileSync(file, 'utf8');
     assert.equal(markerLines(afterLegacy), 0, 'every block of the task is gone under the named option');
     assert.match(afterLegacy, /^# operator line$/m, 'operator lines survive');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Group 11 A2/A3: a successful code-changing focus-only run keeps its worktree - the def's
+// success cleanup binds TF_MVP_KEEP_WORKTREE=1 with the pending-integration reason, and the run
+// id is the one phase-runner derives from TASKFLOW_DETACHED_CONTROL_RUN_ID in the spawn env.
+test('success keep cleanup retains the worktree with a readable uncommitted diff', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afw-success-keep-'));
+  try {
+    const repo = makeRepo(dir);
+    const worktree = path.join(dir, 'leaf');
+    const blockerDir = path.join(worktree, '.pi', 'agile-focus-blockers', 'leaf-7');
+    const prepared = prepareWorkspace({ repo, worktree, branch: 'tf-focus/leaf-7', taskId: 'leaf-7', runId: 'run-7', blockerDir });
+    assert.equal(prepared.mode, 'created');
+    // The nested text-only focus stage leaves an uncommitted tracked-file change (no commit).
+    fs.appendFileSync(path.join(worktree, 'README.md'), 'leaf work\n');
+    const baseHead = git(['rev-parse', 'HEAD'], repo);
+
+    // The def's success-cleanup env shape plus the detached control run id in the spawn env; the
+    // phase-runner derivation binds it as TF_MVP_RUN_ID (no explicit run-id pair is passed).
+    const cleanupResult = spawnSync(process.execPath, [phaseRunner, 'cleanup',
+      `TF_MVP_REPO=${repo}`, `TF_MVP_WORKTREE_CWD=${worktree}`, 'TF_MVP_BRANCH=tf-focus/leaf-7',
+      'TF_MVP_TASK_ID=leaf-7', 'TF_MVP_KEEP_WORKTREE=1', 'TF_MVP_KEEP_REASON=focus-success-pending-integration'],
+      { cwd: repo, encoding: 'utf8', env: { ...process.env, TASKFLOW_DETACHED_CONTROL_RUN_ID: 'run-7' } });
+    const text = cleanupResult.stdout + cleanupResult.stderr;
+    assert.equal(cleanupResult.status, 0, text);
+    assert.ok(text.includes('CLEANUP: worktree retained'), `keep mode logged the retention: ${text}`);
+    assert.ok(!text.includes('unlinked the worktree node_modules link'), 'keep mode never releases');
+    assert.ok(!text.includes('base dependency tree intact'), 'the release branch never ran');
+
+    // A2: the worktree and its branch exist and the uncommitted diff stays readable.
+    assert.equal(fs.existsSync(worktree), true, 'the retained worktree still exists');
+    assert.equal(git(['rev-parse', '--verify', 'refs/heads/tf-focus/leaf-7'], repo), git(['rev-parse', 'HEAD'], worktree), 'the branch is retained');
+    const status = git(['status', '--porcelain'], worktree);
+    // The git() helper trims stdout, so the first line loses its leading index-space; match both.
+    assert.match(status, /^ ?M README\.md$/m, `the uncommitted change is visible in git status: ${status}`);
+    const diff = git(['diff'], worktree);
+    assert.ok(diff.includes('leaf work'), 'the uncommitted diff content is readable via git diff');
+    assert.equal(git(['rev-parse', 'HEAD'], repo), baseHead, 'master is untouched');
+
+    // A3: the pointer names the worktree, branch, task id, the derived real run id and the reason.
+    const pointer = JSON.parse(fs.readFileSync(path.join(repo, '.pi', 'taskflows', 'results', 'leaf-7.retained-worktree.json'), 'utf8'));
+    assert.deepEqual(pointer, {
+      worktree, branch: 'tf-focus/leaf-7', taskId: 'leaf-7', runId: 'run-7', reason: 'focus-success-pending-integration',
+    });
+
+    // Only this run's exclusion block is removed; the operator line survives.
+    const excluded = fs.readFileSync(excludeFile(repo, worktree), 'utf8');
+    assert.match(excluded, /^# operator line$/m, 'operator lines survive');
+    assert.equal(markerLines(excluded), 0, 'keep cleanup removes its marker block before the pointer');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

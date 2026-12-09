@@ -223,11 +223,18 @@ export function buildWorktreeFocusDef(input: WorktreeFocusDefInput) {
         output: "json",
         dependsOn: ["worktree-prepare"],
       },
+      // Focus success retention (agile-focus-worktree 11.1, owner decision 2026-12-09): a
+      // code-changing focus-only run must not lose its uncommitted diff to releaseWorkspace, so
+      // success cleanup keeps the worktree with reason focus-success-pending-integration; the
+      // parent integrates, then runs cleanup explicitly. Like the failure hook below, no run id
+      // is bound here: detached runs take TF_MVP_RUN_ID from the phase-runner derivation.
       script("cleanup", "cleanup", repoCwd, [
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
         `TF_MVP_BRANCH=${branch}`,
+        "TF_MVP_KEEP_WORKTREE=1",
+        "TF_MVP_KEEP_REASON=focus-success-pending-integration",
       ]),
     ].map((phase, index, phases) => index === 0
       ? { ...phase, dependsOn: [] }

@@ -106,6 +106,11 @@ test("script phases use the existing phase-runner and carry the merge lock where
   for (const id of ["focus-merge", "post-merge-gate"]) {
     assert.ok(phase(id).run.some((part) => part.startsWith("TF_MVP_MERGE_LOCK=")), `${id}: merge lock bound`);
   }
+  // Focus success retention (11.2): the nine-phase def keeps releasing on success - its merge
+  // phases commit the leaf work to master before cleanup - so its cleanup binds neither
+  // retention variable.
+  assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_WORKTREE=")), "nine-phase cleanup binds no retention variable");
+  assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_REASON=")), "nine-phase cleanup binds no retention reason");
   assert.equal(phase("merge-agent").model, sampleInput.mergeModel, "merge agent uses mergeModel");
   assert.deepEqual(phase("merge-agent").tools, ["bash", "read", "write", "edit", "intercom", "contact_supervisor"]);
 });
@@ -210,12 +215,16 @@ test("focus-only prepare, nested focus and cleanup reuse the group 1/group 2 con
   const cleanup = focusPhase("cleanup");
   assert.equal(cleanup.type, "script");
   assert.equal(cleanup.cwd, slash(focusInput.repoCwd));
+  // Focus success retention (11.1): the success cleanup keeps the worktree until the parent
+  // integrates the uncommitted diff, and the pointer reason names that pending state.
   assert.deepEqual(cleanup.run, [
     "node", phaseRunner, "cleanup",
     "TF_MVP_TASK_ID={args.issue}",
     "TF_MVP_REPO={args.repoCwd}",
     "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
     `TF_MVP_BRANCH=tf-focus/${focusInput.issue}`,
+    "TF_MVP_KEEP_WORKTREE=1",
+    "TF_MVP_KEEP_REASON=focus-success-pending-integration",
   ]);
 });
 
