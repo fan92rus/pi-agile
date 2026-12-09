@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const preflight = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'preflight.mjs');
-const { acquireWorkspace, worktreeAddTimeoutMs, WORKTREE_ADD_TIMEOUT_DEFAULT_MS } = await import(pathToFileURL(preflight));
+const { acquireWorkspace, worktreeAddTimeoutMs, WORKTREE_ADD_TIMEOUT_DEFAULT_MS, GIT_CALL_TIMEOUT_MS } = await import(pathToFileURL(preflight));
 
 test('matching resume checkpoint is refused for a foreign common dir', () => {
   assertResumeIdentityRefused('foreign');
@@ -194,11 +194,12 @@ const restoreTimeoutEnv = (previous) => {
   else process.env.TF_MVP_WORKTREE_TIMEOUT_MS = previous;
 };
 
-test('T1 worktreeAddTimeoutMs: default 30000 ms, env override, invalid values throw naming the variable', () => {
-  assert.equal(WORKTREE_ADD_TIMEOUT_DEFAULT_MS, 30000);
-  assert.equal(worktreeAddTimeoutMs({}), 30000);
-  assert.equal(worktreeAddTimeoutMs({ TF_MVP_WORKTREE_TIMEOUT_MS: '' }), 30000, 'an empty value keeps the default');
-  assert.equal(worktreeAddTimeoutMs({ TF_MVP_WORKTREE_TIMEOUT_MS: '120000' }), 120000);
+test('T1 worktreeAddTimeoutMs: default 120000 ms, env override, invalid values throw naming the variable', () => {
+  assert.equal(WORKTREE_ADD_TIMEOUT_DEFAULT_MS, 120000);
+  assert.equal(worktreeAddTimeoutMs({}), 120000);
+  assert.equal(worktreeAddTimeoutMs({ TF_MVP_WORKTREE_TIMEOUT_MS: '' }), 120000, 'an empty value keeps the default');
+  assert.equal(GIT_CALL_TIMEOUT_MS, 30000, 'ordinary git calls keep the 30 s deadline');
+  assert.equal(worktreeAddTimeoutMs({ TF_MVP_WORKTREE_TIMEOUT_MS: '180000' }), 180000);
   for (const bad of ['abc', '0', '-5', '1.5']) {
     assert.throws(() => worktreeAddTimeoutMs({ TF_MVP_WORKTREE_TIMEOUT_MS: bad }),
       (error) => error.message.includes('TF_MVP_WORKTREE_TIMEOUT_MS'),
@@ -226,21 +227,21 @@ test('T2 the worktree-add call receives the timeout as its third git argument', 
       assert.deepEqual(addCalls, [expectedTimeout], `the add call must carry timeout ${expectedTimeout}`);
     };
     delete process.env.TF_MVP_WORKTREE_TIMEOUT_MS;
-    record(30000);
-    process.env.TF_MVP_WORKTREE_TIMEOUT_MS = '120000';
     record(120000);
+    process.env.TF_MVP_WORKTREE_TIMEOUT_MS = '180000';
+    record(180000);
   } finally {
     restoreTimeoutEnv(previous);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('T3 the preflight source documents TF_MVP_WORKTREE_TIMEOUT_MS and its 30 s default', () => {
+test('T3 the preflight source documents TF_MVP_WORKTREE_TIMEOUT_MS and its 120 s default', () => {
   const source = fs.readFileSync(preflight, 'utf8');
-  assert.match(source, /WORKTREE_ADD_TIMEOUT_DEFAULT_MS = 30_000/);
+  assert.match(source, /WORKTREE_ADD_TIMEOUT_DEFAULT_MS = 120_000/);
   const commentLine = source.split(/\r?\n/).find((line) => line.includes('TF_MVP_WORKTREE_TIMEOUT_MS') && line.trimStart().startsWith('//'));
   assert.ok(commentLine, 'a comment must document TF_MVP_WORKTREE_TIMEOUT_MS');
-  assert.match(commentLine, /30/, 'the documenting comment must state the 30 s default');
+  assert.match(commentLine, /120 s/, 'the documenting comment must state the 120 s default');
 });
 
 test('T4 a healthy pre-created worktree is reused without any worktree-add call', () => {

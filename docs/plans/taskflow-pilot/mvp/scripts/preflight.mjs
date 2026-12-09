@@ -136,11 +136,16 @@ export const WORKTREE_ADD_ATTEMPTS = 3;
 // 100% with zero changes minutes later.
 export const WORKTREE_ADD_BACKOFF_MS = [500, 2_000, 5_000];
 
-// The per-call timeout (ms) for `git worktree add`, default 30 s. TF_MVP_WORKTREE_TIMEOUT_MS
-// overrides it (positive integer, milliseconds) for slow mounts (network drives, antivirus
-// scans) where 30 s is too tight; unset or empty keeps the historical 30 s behavior. The variable
-// applies ONLY to `git worktree add`; every other git call keeps the default timeout.
-export const WORKTREE_ADD_TIMEOUT_DEFAULT_MS = 30_000;
+// Ordinary git calls keep their historical 30 s deadline. Only `git worktree add` gets the
+// longer deadline below: a detached focus-only campaign hit the old 30 s add timeout at 64-76%
+// of a 1415-file/~114 MB checkout (four prepares racing on one base repo). Serializing prepares
+// removes the race; the larger add deadline also covers slow mounts and antivirus scans.
+export const GIT_CALL_TIMEOUT_MS = 30_000;
+
+// The per-call timeout (ms) for `git worktree add`, default 120 s. TF_MVP_WORKTREE_TIMEOUT_MS
+// overrides it (positive integer, milliseconds) for slower mounts; unset or empty keeps 120 s.
+// The variable applies ONLY to `git worktree add` - every other git call keeps GIT_CALL_TIMEOUT_MS.
+export const WORKTREE_ADD_TIMEOUT_DEFAULT_MS = 120_000;
 
 export function worktreeAddTimeoutMs(env = process.env) {
   const raw = env?.TF_MVP_WORKTREE_TIMEOUT_MS;
@@ -152,7 +157,7 @@ export function worktreeAddTimeoutMs(env = process.env) {
   return value;
 }
 
-export const spawnGit = (cwd, args, timeoutMs = WORKTREE_ADD_TIMEOUT_DEFAULT_MS) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
+export const spawnGit = (cwd, args, timeoutMs = GIT_CALL_TIMEOUT_MS) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
@@ -392,7 +397,7 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, re
  * A stale LOCKED worktree is unlocked and removed; an existing branch checked out nowhere is
  * deleted; a branch checked out in ANOTHER worktree is refused with the owning path; the fresh
  * `git worktree add` retries transient failures (2-3 attempts, 0.5/2/5 s backoff) while recording
- * full git stderr + exit code per attempt, under TF_MVP_WORKTREE_TIMEOUT_MS (default 30 s) - the
+ * full git stderr + exit code per attempt, under TF_MVP_WORKTREE_TIMEOUT_MS (default 120 s) - the
  * variable is read once per acquisition and applies ONLY to the `git worktree add` call. Returns
  * { mode: 'created' | 'reused' } so the caller can release only what it created on a fatal step.
  */

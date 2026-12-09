@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const repo = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
+const slash = (value) => value.replaceAll('\\', '/');
+const phaseRunner = slash(fileURLToPath(new URL('../docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs', import.meta.url)));
+
+function initFixture(dir) {
+  const fixture = path.join(dir, 'repo');
+  fs.mkdirSync(fixture, { recursive: true });
+  const git = (args, cwd = fixture) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  assert.equal(git(['init', '-q']).status, 0);
+  git(['config', 'user.email', 'lock@example.com']);
+  git(['config', 'user.name', 'Lock Test']);
+  fs.writeFileSync(path.join(fixture, 'base.txt'), 'base\n');
+  assert.equal(git(['add', '.']).status, 0);
+  assert.equal(git(['commit', '-qm', 'base']).status, 0);
+  // git worktree add runs post-checkout in the NEW worktree. The hook stamps every
+  // add, so the log proves mutual exclusion rather than trusting a total duration.
+  const log = slash(path.join(dir, 'adds.log'));
+  const hook = path.join(fixture, '.git', 'hooks', 'post-checkout');
+  fs.writeFileSync(hook, [
+    '#!/bin/sh',
+    `echo "S $(date +%s%3N)" >> "${log}"`,
+    'sleep 1',
+    `echo "E $(date +%s%3N)" >> "${log}"`,
+    '',
+  ].join('\n'), 'utf8');
+  fs.chmodSync(hook, 0o755);
+  return { fixture, git, log };
+}
+
+function runPrepare(fixture, taskId, worktree = path.join(fixture, `wt-${taskId}`)) {
+  const args = [
+    phaseRunner, 'workspace-prepare',
+    `TF_MVP_TASK_ID=${taskId}`,
+    `TF_MVP_REPO=${slash(fixture)}`,
+    `TF_MVP_WORKTREE_CWD=${slash(worktree)}`,
+    `TF_MVP_BRANCH=tf-focus/${taskId}`,
+  ];
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, args, { cwd: fixture, encoding: 'utf8', windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+function cleanup(dir, fixture, git) {
+  for (const entry of String(git(['worktree', 'list', '--porcelain']).stdout || '').split(/\r?\n/)) {
+    const target = entry.startsWith('worktree ') ? entry.slice('worktree '.length) : '';
+    if (target && slash(target) !== slash(fixture)) git(['worktree', 'remove', '--force', target]);
+  }
+  git(['worktree', 'prune']);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+test('four concurrent workspace-prepare phases never overlap git worktree add', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-prepare-lock-'));
+  let fixture;
+  let git;
+  let log;
+  try {
+    ({ fixture, git, log } = initFixture(dir));
+    const results = await Promise.all([1, 2, 3, 4].map((n) => runPrepare(fixture, `t${n}`)));
+    for (const [index, result] of results.entries()) {
+      assert.equal(result.code, 0, `prepare ${index + 1} failed: ${result.stderr}\n${result.stdout}`);
+    }
+    const events = fs.readFileSync(log, 'utf8').trim().split(/\r?\n/).map((line) => {
+      const [kind, stamp] = line.trim().split(/\s+/);
+      return { kind, stamp: Number(stamp) };
+    });
+    assert.equal(events.length, 8, 'one start and one end stamp per worktree add');
+    for (let index = 0; index < 4; index += 1) {
+      const start = events[index * 2];
+      const end = events[index * 2 + 1];
+      assert.equal(start.kind, 'S', `event ${index * 2} must be a start`);
+      assert.equal(end.kind, 'E', `event ${index * 2 + 1} must be the matching end`);
+      assert.ok(end.stamp >= start.stamp, 'the hook must end after it starts');
+      if (index > 0) {
+        assert.ok(start.stamp >= events[index * 2 - 1].stamp, `add ${index + 1} overlapped add ${index}`);
+      }
+    }
+    assert.equal(fs.existsSync(path.join(fixture, '.git', 'tf-workspace-prepare.lock')), false,
+      'the prepare lock must be released after success');
+    const list = String(git(['worktree', 'list', '--porcelain']).stdout || '');
+    assert.equal((list.match(/^worktree /gm) || []).length, 5, 'all four worktrees must be registered');
+  } finally {
+    if (fixture) cleanup(dir, fixture, git);
+    else fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a fatal prepare releases the lock for the next run', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-prepare-fatal-'));
+  let fixture;
+  let git;
+  try {
+    ({ fixture, git } = initFixture(dir));
+    const blocker = path.join(dir, 'not-a-worktree');
+    fs.mkdirSync(blocker, { recursive: true });
+    const failed = await runPrepare(fixture, 'bad', blocker);
+    assert.equal(failed.code, 1, 'a plain directory at the worktree path must be refused');
+    assert.match(failed.stderr, /not a registered git worktree/);
+    assert.equal(fs.existsSync(path.join(fixture, '.git', 'tf-workspace-prepare.lock')), false,
+      'the prepare lock must be released on process.exit(1)');
+    const ok = await runPrepare(fixture, 'good');
+    assert.equal(ok.code, 0, `next prepare must succeed: ${ok.stderr}`);
+  } finally {
+    if (fixture) cleanup(dir, fixture, git);
+    else fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

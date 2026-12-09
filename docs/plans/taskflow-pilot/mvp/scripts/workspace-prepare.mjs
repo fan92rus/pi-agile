@@ -1,6 +1,10 @@
 // Entry for the agile-focus-worktree `worktree-prepare` phase. phase-runner.mjs maps the phase
 // name to this file and applies TF_MVP_* assignments from the def before importing it.
-// The workspace boundary lives in preflight.mjs; this adapter only supplies the env contract.
+// The workspace boundary lives in preflight.mjs; this adapter supplies the env contract and
+// serializes acquisition: four detached focus-only runs share one base repo, and racing
+// `git worktree add` processes starve each other (the 2026-12-09 30 s timeouts at 64-76%).
+import path from 'node:path';
+import { withLock } from './merge-lock.mjs';
 import { prepareWorkspace, releaseWorkspace } from './preflight.mjs';
 
 const env = process.env;
@@ -11,28 +15,33 @@ if (missing.length) {
   process.exit(1);
 }
 
-let created = false;
-try {
-  const prepared = prepareWorkspace({
-    repo: env.TF_MVP_REPO,
-    worktree: env.TF_MVP_WORKTREE_CWD,
-    branch: env.TF_MVP_BRANCH,
-    taskId: env.TF_MVP_TASK_ID,
-    runId: env.TF_MVP_RUN_ID || 'unknown-run',
-    resumeRunId: env.TF_MVP_RESUME_RUN_ID || '',
-    blockerDir: env.TF_MVP_BLOCKER_DIR,
-    onAcquired: (mode) => { created = mode === 'created'; },
-    log: (message) => console.log(message),
-  });
-  console.log(`WORKSPACE PREPARE OK mode=${prepared.mode} baseSha=${prepared.baseSha}`);
-} catch (error) {
-  if (created) {
-    try {
-      releaseWorkspace({ repo: env.TF_MVP_REPO, worktree: env.TF_MVP_WORKTREE_CWD, branch: env.TF_MVP_BRANCH });
-    } catch (releaseError) {
-      console.error(`WORKSPACE PREPARE FAIL: release after the fatal step failed: ${releaseError.message}`);
+// Derived from the base repo, never from the def: both focus-only and nine-phase wrappers
+// share this lock without adding a token to the pinned worktree-prepare env contract.
+const prepareLock = path.join(env.TF_MVP_REPO, '.git', 'tf-workspace-prepare.lock');
+await withLock(prepareLock, async () => {
+  let created = false;
+  try {
+    const prepared = prepareWorkspace({
+      repo: env.TF_MVP_REPO,
+      worktree: env.TF_MVP_WORKTREE_CWD,
+      branch: env.TF_MVP_BRANCH,
+      taskId: env.TF_MVP_TASK_ID,
+      runId: env.TF_MVP_RUN_ID || 'unknown-run',
+      resumeRunId: env.TF_MVP_RESUME_RUN_ID || '',
+      blockerDir: env.TF_MVP_BLOCKER_DIR,
+      onAcquired: (mode) => { created = mode === 'created'; },
+      log: (message) => console.log(message),
+    });
+    console.log(`WORKSPACE PREPARE OK mode=${prepared.mode} baseSha=${prepared.baseSha}`);
+  } catch (error) {
+    if (created) {
+      try {
+        releaseWorkspace({ repo: env.TF_MVP_REPO, worktree: env.TF_MVP_WORKTREE_CWD, branch: env.TF_MVP_BRANCH });
+      } catch (releaseError) {
+        console.error(`WORKSPACE PREPARE FAIL: release after the fatal step failed: ${releaseError.message}`);
+      }
     }
+    console.error(`WORKSPACE PREPARE FAIL: ${error.message}`);
+    process.exit(1);
   }
-  console.error(`WORKSPACE PREPARE FAIL: ${error.message}`);
-  process.exit(1);
-}
+});
