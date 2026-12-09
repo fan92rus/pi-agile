@@ -57,6 +57,10 @@ when_not_to_use: >-
 
 Для одной br-задачи, когда не нужны worktree, sprint-очередь, merge-gate и
 автоматическое закрытие issue, используй `agile-focus` вместо `agile_run`.
+Флоу сохраняет все шесть фаз (`plan-author`, `plan-review`, `work-author`,
+`work-gates`, `work-review`, `final`) и работает по OpenSpec-циклу: planner
+создаёт change и отпечаток, review замораживает содержимое, worker реализует
+только замороженный spec, worker-review проверяет, что spec не изменился.
 Это два последовательных цикла: `plan-author → plan-review` и
 `work-author → work-review`. У author-фаз включён `session.key`; при
 `onBlock: "retry"` taskflow переоткрывает ту же сохранённую сессию, поэтому
@@ -64,7 +68,7 @@ when_not_to_use: >-
 проверяющий запуск свежий. Основной канал блокеров — `ctx_write` / `ctx_read`
 per-run blackboard: reviewer первым делом пишет ключ `plan-blockers` или
 `work-blockers`, author при повторном входе первым делом его читает. Файл-зеркало
-`D:/tmp/agile-focus-blockers/<issue>.plan.json` или `.work.json` пишется тем же
+`{args.blockerDir}/plan.json` или `{args.blockerDir}/work.json` пишется тем же
 reviewer через `write` и читается как fallback; он нужен для postmortem и на
 случай недоступности `ctx_*`. Адрес файла — `{args.blockerDir}/plan.json` или
 `{args.blockerDir}/work.json`, где `blockerDir` — абсолютный каталог конкретной
@@ -78,6 +82,30 @@ reviewer через `write` и читается как fallback; он нужен
 они явно перечислены в `tools` фаз, а `phase.tools` имеет приоритет над
 frontmatter агента.
 
+Решение владельца: меняется сам `agile-focus`, отдельный флоу не создаётся.
+`plan-author` работает через OpenSpec: `openspec list --json`, при необходимости
+`openspec init --tools pi --no-copilot-cloud --no-animation --force`, затем
+`openspec new change <slug> --schema spec-driven --json` и артефакты
+`proposal.md`, `specs/<capability>/spec.md`, `design.md`, `tasks.md` по шаблонам
+`openspec instructions <artifact> --change <slug> --json` (id артефакта — `specs`).
+Он прогоняет `openspec validate --all --strict --no-interactive --json` и печатает
+`FROZEN SPEC: slug=<slug> sha256=<hex> files=<sorted relative paths>`; продуктивный
+код planner не пишет. Отпечаток считает абсолютный helper `{args.freezeScript}` —
+`docs/plans/taskflow-pilot/openspec-freeze.mjs`, он же проверяет SHA до и после работы.
+
+`plan-review` независимо прогоняет strict validation и status, проверяет покрытие
+требований/сценариев и решений владельца и только на PASS пишет заморозку
+`openspec-freeze` / `freeze.json` (`valid`, `slug`, `sha256`, `files`, `repo`,
+`recordedBy`). Человеческой фазы одобрения нет, и её отсутствие не бывает
+блокером: freeze агента авторитетен. Человеческое одобрение не добавляется.
+`work-author` читает freeze, сверяет его с
+результатом planner-review, выполняет `openspec instructions apply`, не пишет под
+`openspec/changes/<slug>/` и не отмечает чекбоксы в `tasks.md` — замороженный SHA
+обязан остаться побайтово равным. `work-review` сравнивает SHA до и после,
+проверяет `git diff --name-only` и `git status --porcelain --untracked-files=all`
+для change-директории, заново гонит полный гейт и strict validation, сопоставляет
+каждый task с доказательствами и сравнивает сохранённый флоу с исходником.
+
 В search-фазах флоу явно разрешены `ctx_grep`, `ctx_search`, `ffgrep`, `fffind`;
 `grep` / `find` / `ls` из shell-команд не используются.
 
@@ -90,6 +118,13 @@ taskflow({ action: "save", name: "agile-focus",
   scope: "user" })
 ```
 
+Внутри самого флоу вызовы save/verify делает фаза `work-author`: `taskflow`
+добавлен в её `tools`. После правки исходного флоу и skill она вызывает
+`taskflow({ action: "save", name: "agile-focus", defineFile: "<repo>/docs/plans/taskflow-pilot/agile-focus.json", scope: "user" })`
+и `taskflow({ action: "verify", name: "agile-focus" })`; verify должен вернуть
+0 issues. `work-review` сравнивает сохранённый JSON с исходником и запускает
+локальный `verifyTaskflow` через bash — сам `taskflow` ему не нужен.
+
 Запуск из текущей live-сессии:
 
 ```text
@@ -100,6 +135,7 @@ taskflow({
     issueCwd: "<абсолютный repo где читается br>",
     blockerDir: "<абсолютный repo с кодом>/.pi/agile-focus-blockers/<br-issue-id>",
     gateCommand: "<полный гейт с абсолютными путями>",
+    freezeScript: "<абсолютный путь>/docs/plans/taskflow-pilot/openspec-freeze.mjs",
     planSeed: "<обязательные правки после прошлого review + owner-run pending>
   }
 })
@@ -119,7 +155,7 @@ node D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/reset-blockers
 потому что reviewer следующих проходов проверяет только прошлые блокеры.
 Пункты, которые не могут выполняться внутри флоу (живой `agile_run`,
 полный `npm test`/`test:serial`, push), помечай как `owner-run/pending` с точной
-командой и владельцем; они не are блокерами work-цикла.
+командой и владельцем; они не являются блокерами work-цикла.
 
 Не опирайся на `cwd` рана: detached-ран может остаться привязанным к pi-agile.
 `issueCwd` — абсолютный путь, где `br show` находит issue (например, для
@@ -131,7 +167,9 @@ node D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/reset-blockers
 commit, push и br close: после `VERDICT: PASS` оркестратор сам смотрит diff,
 прогоняет гейт при необходимости, делает точечный коммит и закрывает issue.
 Внутри флоу можно править installed hot paths, но для pi-agile после интеграции
-всё равно нужен `release.ps1 -Sync`.
+всё равно нужен `release.ps1 -Sync`. Unit-тест проверяет только контракт
+исходного skill; равенство установленной копии доказывает owner-run
+`release.ps1 -Sync -SkipTests` (layer 4) после коммита, а не тест внутри флоу.
 
 ## Prelaunch plan review (обязательный prolog)
 
