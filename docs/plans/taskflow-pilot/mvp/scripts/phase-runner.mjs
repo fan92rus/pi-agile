@@ -17,11 +17,18 @@ for (const pair of pairs) {
   if (idx <= 0) continue;
   process.env[pair.slice(0, idx)] = pair.slice(idx + 1);
 }
+// Owner decision 2026-12-09 (agile-focus-worktree group 3): a detached control session exposes its
+// run id as TASKFLOW_DETACHED_CONTROL_RUN_ID; bind it as TF_MVP_RUN_ID so tail artifacts are
+// run-scoped. An explicit TF_MVP_RUN_ID (def binding, caller pair or the failure hook's
+// unknown-run) always wins; non-detached calls keep the scripts' unknown-run/legacy fallback.
+if (!process.env.TF_MVP_RUN_ID && process.env.TASKFLOW_DETACHED_CONTROL_RUN_ID) {
+  process.env.TF_MVP_RUN_ID = process.env.TASKFLOW_DETACHED_CONTROL_RUN_ID;
+}
 const here = dirname(fileURLToPath(import.meta.url));
 const scriptPath = join(here, `${phase}.mjs`);
 // Make the imported script see the same argv layout as a direct `node <script>` call.
 process.argv.splice(1, 2, scriptPath);
-const BASE_REPO_PHASES = new Set(['preflight', 'merge-gate', 'merge', 'br-owner', 'br-export', 'cleanup']);
+const BASE_REPO_PHASES = new Set(['preflight', 'merge-gate', 'merge', 'focus-merge', 'post-merge-gate', 'br-owner', 'br-export', 'cleanup']);
 const runPhase = () => import(pathToFileURL(scriptPath).href);
 if (BASE_REPO_PHASES.has(phase) && process.env.TF_MVP_MERGE_LOCK) {
   await withLock(process.env.TF_MVP_MERGE_LOCK, runPhase);

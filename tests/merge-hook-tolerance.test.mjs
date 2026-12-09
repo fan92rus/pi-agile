@@ -202,3 +202,10 @@ test('the union-resolved merge commit lands and reports the failing hook by name
   assert.match(content, /main/);
   assert.match(git(fx.repo, ['log', '--merges', '--oneline']).stdout, /Merge branch/);
 });
+
+test('the hook-isolated commit helpers are named exports of merge.mjs', async () => {
+  // Group 3 (agile-focus-worktree 3.1): focus-merge lands its commits through commitInternal.
+  const merge = await import(new URL('../docs/plans/taskflow-pilot/mvp/scripts/merge.mjs', import.meta.url).href);
+  assert.equal(typeof merge.runWithHookIsolation, 'function');
+  assert.equal(typeof merge.commitInternal, 'function');
+});

@@ -72,6 +72,13 @@ test('merge proceeds with uncommitted operator WIP and restores it afterwards', 
   assert.equal(git(fx.repo, ['stash', 'list']).stdout.trim(), '', 'the stash is fully restored, nothing left behind');
 });
 
+test('the operator-WIP stash helpers are named exports of merge.mjs', async () => {
+  // Group 3 (agile-focus-worktree 3.1): focus-merge reuses the same stash window helpers.
+  const merge = await import(new URL('../docs/plans/taskflow-pilot/mvp/scripts/merge.mjs', import.meta.url).href);
+  assert.equal(typeof merge.stashOperatorWip, 'function');
+  assert.equal(typeof merge.restoreOperatorWip, 'function');
+});
+
 test('a failed merge still restores the operator WIP from the stash', (t) => {
   const fx = fixture(t);
   fs.writeFileSync(path.join(fx.repo, 'operator.txt'), 'my wip\n');

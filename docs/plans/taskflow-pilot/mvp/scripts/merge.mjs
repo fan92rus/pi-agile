@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, 
 import os from 'node:os';
 import { delimiter, extname, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { hasConflictMarkers, resolveUnionConflicts } from './merge-resolution.mjs';
 import { withLock, parseLockWaitMs } from './merge-lock.mjs';
 import { classifyChanges, describeChangeSetProblem } from './lib/change-set.mjs';
@@ -109,7 +110,7 @@ function failedRepoHook(cwd, first) {
 // Commit for the merge pipeline itself. A failing repo-local hook is reported (name, exit
 // code, first output line) and skipped via --no-verify; every other failure keeps the old
 // behavior: throw with the raw git output.
-function runWithHookIsolation(args, cwd, label, retryArgs = []) {
+export function runWithHookIsolation(args, cwd, label, retryArgs = []) {
   const first = runAllow(args, cwd);
   if (first.status === 0) return first;
   const hook = failedRepoHook(cwd, first);
@@ -119,7 +120,7 @@ function runWithHookIsolation(args, cwd, label, retryArgs = []) {
   return runAllow(['-c', `core.hooksPath=${noHooksDir}`, ...args, ...retryArgs], cwd);
 }
 
-function commitInternal(args, cwd, label) {
+export function commitInternal(args, cwd, label) {
   const result = runWithHookIsolation(['commit', ...args], cwd, label, ['--no-verify']);
   if (result.status !== 0) {
     const output = (result.stderr || result.stdout || '').trim();
@@ -134,6 +135,84 @@ function commitInternal(args, cwd, label) {
   }
   return result;
 }
+
+// === Additive named exports for the locked focus-merge phase (agile-focus-worktree group 3) ===
+// focus-merge.mjs imports ONLY these helpers. The legacy body below stays behind the
+// direct-run guard, so importing this module never runs the legacy merge.
+
+/** Dependency-tree fingerprint for phases that run git/npm around a linked worktree. */
+export function fingerprintDependencyTree(dir) {
+  return dependencyTreeEntries(dir);
+}
+
+/** Assert the base dependency tree survived a phase that ran git/npm around the worktree link. */
+export function assertDependencyTreeIntactAfter({ dir, before, phase }) {
+  assertDependencyTreeIntact({ dir, before, phase });
+}
+
+/**
+ * Restore .beads artifacts in the worktree so br re-exports never block a commit or a rebase.
+ * br re-exports .beads/issues.jsonl on every invocation, including the plan phase's reads. That
+ * is pipeline side effect, not leaf work: restore it so it never blocks a commit or a rebase
+ * (measured 2026-12-01: a leaf died at gates on "forbidden changed file: .beads/issues.jsonl").
+ * Returns the tracked change list with .beads/** removed.
+ */
+export function restoreBeadsArtifacts({ worktree, baseSha }) {
+  const trackedRaw = run(['diff', '--name-only', baseSha, '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
+  const tracked = trackedRaw.filter((file) => !file.replaceAll('\\', '/').startsWith('.beads/'));
+  if (trackedRaw.length !== tracked.length) runAllow(['checkout', '--', '.beads/'], worktree);
+  return tracked;
+}
+
+/**
+ * Stash the operator's WIP away for a merge window. Operator WIP is not leaf work: a few
+ * uncommitted operator edits used to fail a whole campaign with 'MERGE GATE FAIL: base repo is
+ * not clean' (measured 2026-12-02, run mx69lx4x — an hour of leaf work lost to unrelated dirt).
+ * The stash is created and popped around the merge window only; if the pop conflicts (the merge
+ * touched the same files), the WIP stays in the stash and the operator gets an explicit pointer
+ * artifact. Returns { stashed, wip }; wip is the porcelain snapshot taken before the stash.
+ */
+export function stashOperatorWip(repo, branch) {
+  const operatorDirt = run(['status', '--porcelain'], repo).trim();
+  if (!operatorDirt) return { stashed: false, wip: '' };
+  const stashed = runAllow(['stash', 'push', '--include-untracked', '-m', `taskflow operator WIP before merge of ${branch}`], repo);
+  if (stashed.status !== 0) {
+    throw new Error(`base repo is dirty and the WIP cannot be stashed: ${(stashed.stderr || stashed.stdout).trim()}`);
+  }
+  const postStashDirt = run(['status', '--porcelain'], repo).trim();
+  if (postStashDirt) throw new Error(`stash left the base repo dirty: ${postStashDirt.split('\n').slice(0, 5).join('; ')}`);
+  return { stashed: true, wip: operatorDirt };
+}
+
+/**
+ * Restore the operator's WIP after the merge window, whatever the merge outcome. A conflicted
+ * pop keeps the WIP in the stash and resets the tree to the merged state: a conflicted pop leaves
+ * UU (unmerged) entries behind, which would poison every later phase running in the base repo.
+ * Returns the pop error, or '' when there was no stash or the pop was clean.
+ */
+export function restoreOperatorWip(repo, stashed, wip) {
+  if (!stashed) return '';
+  const popped = runAllow(['stash', 'pop'], repo);
+  if (popped.status === 0) return '';
+  const popError = (popped.stderr || popped.stdout || 'stash pop failed').trim() || `git stash pop exited ${popped.status}`;
+  runAllow(['reset', '--mixed', '-q'], repo);
+  const cleaned = runAllow(['checkout', '--', '.'], repo);
+  const leftDirt = run(['status', '--porcelain'], repo).trim();
+  if (cleaned.status === 0 && !leftDirt) {
+    console.error(`MERGE: operator WIP conflicts with the merged files; it remains in git stash (${wip.split('\n').filter(Boolean).length} paths)`);
+    return popError;
+  }
+  const error = `stash pop conflicted and the tree could not be cleaned: ${leftDirt.split('\n').slice(0, 5).join('; ')}`;
+  console.error(`MERGE: ${error}`);
+  return error;
+}
+
+// Direct-run guard (group 3): `node merge.mjs` and the phase-runner entry (which splices argv[1]
+// to this script's path) run the legacy merge below; importing the module as a library never does.
+function isDirectRun() {
+  return Boolean(process.argv[1]) && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+}
+if (isDirectRun()) {
 try {
   // Validate the shared suite-lock wait before anything else (audit 2026-12-04, leaf
   // pi-agile-7c6.2): 'abc' used to become a NaN deadline and withLock waited on
@@ -152,12 +231,7 @@ try {
   // repository its dependencies (pi-agile-1vm.2: five unmet packages turned 480 of 524 tests into
   // anonymous ERR_MODULE_NOT_FOUND lines).
   const baseDependencies = dependencyTreeEntries(repo);
-  const trackedRaw = run(['diff', '--name-only', baseSha, '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
-  // br re-exports .beads/issues.jsonl on every invocation, including the plan phase's reads. That
-  // is pipeline side effect, not leaf work: restore it so it never blocks a commit or a rebase
-  // (measured 2026-12-01: a leaf died at gates on "forbidden changed file: .beads/issues.jsonl").
-  const tracked = trackedRaw.filter((file) => !file.replaceAll('\\', '/').startsWith('.beads/'));
-  if (trackedRaw.length !== tracked.length) runAllow(['checkout', '--', '.beads/'], worktree);
+  const tracked = restoreBeadsArtifacts({ worktree, baseSha });
   const untracked = run(['ls-files', '--others', '--exclude-standard', '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
   const hints = (process.env.TF_MVP_FILES_HINT || '').split(',').map((file) => file.trim().replaceAll('\\', '/')).filter(Boolean);
   if (!hints.length) throw new Error('TF_MVP_FILES_HINT is empty');
@@ -230,24 +304,8 @@ try {
     run(['add', '--', '.beads/issues.jsonl'], repo);
     commitInternal(['-m', 'chore(br): export issues before merge'], repo, 'br sync --flush-only commit');
   }
-  // Operator WIP is not leaf work: stash it away for the merge window and restore it right after.
-  // Measured 2026-12-02 (run mx69lx4x): a few uncommitted operator edits failed the whole campaign
-  // with 'MERGE GATE FAIL: base repo is not clean' — an hour of leaf work lost to unrelated dirt.
-  // The stash is created and popped around the merge only; if the pop conflicts (merge touched the
-  // same files), the WIP stays in the stash and the operator gets an explicit pointer artifact.
-  let operatorStash = false;
-  let operatorWip = '';
-  const operatorDirt = run(['status', '--porcelain'], repo).trim();
-  if (operatorDirt) {
-    operatorWip = operatorDirt;
-    const stashed = runAllow(['stash', 'push', '--include-untracked', '-m', `taskflow operator WIP before merge of ${branch}`], repo);
-    if (stashed.status !== 0) {
-      throw new Error(`base repo is dirty and the WIP cannot be stashed: ${(stashed.stderr || stashed.stdout).trim()}`);
-    }
-    operatorStash = true;
-    const postStashDirt = run(['status', '--porcelain'], repo).trim();
-    if (postStashDirt) throw new Error(`stash left the base repo dirty: ${postStashDirt.split('\n').slice(0, 5).join('; ')}`);
-  }
+  // stashOperatorWip/restoreOperatorWip own the stash window around the merge (see their docs).
+  const { stashed: operatorStash, wip: operatorWip } = stashOperatorWip(repo, branch);
   let popError;
   let sha = '';
   try {
@@ -317,25 +375,9 @@ try {
   }
   sha = run(['rev-parse', 'HEAD'], repo);
   } finally {
-    // Restore the operator's WIP whatever the merge outcome; a conflicted pop keeps it in the
-    // stash (the artifact below says exactly where) and resets the tree to the merged state:
-    // a conflicted pop leaves UU (unmerged) entries behind, which would poison every later
-    // phase running in the base repo.
-    if (operatorStash) {
-      const popped = runAllow(['stash', 'pop'], repo);
-      if (popped.status !== 0) {
-        popError = (popped.stderr || popped.stdout || 'stash pop failed').trim() || `git stash pop exited ${popped.status}`;
-        runAllow(['reset', '--mixed', '-q'], repo);
-        const cleaned = runAllow(['checkout', '--', '.'], repo);
-        const leftDirt = run(['status', '--porcelain'], repo).trim();
-        if (cleaned.status === 0 && !leftDirt) {
-          console.error(`MERGE: operator WIP conflicts with the merged files; it remains in git stash (${operatorWip.split('\n').filter(Boolean).length} paths)`);
-        } else {
-          popError = `stash pop conflicted and the tree could not be cleaned: ${leftDirt.split('\n').slice(0, 5).join('; ')}`;
-          console.error(`MERGE: ${popError}`);
-        }
-      }
-    }
+    // restoreOperatorWip owns the restore; a conflicted pop keeps the WIP in the stash (the
+    // artifact below says exactly where) and returns the reason.
+    popError = restoreOperatorWip(repo, operatorStash, operatorWip);
   }
   if (popError && operatorStash) {
     const artifactDir = join(worktree, '.taskflow-mvp');
@@ -400,3 +442,4 @@ try {
   process.env.TF_MVP_COMMIT = sha;
   console.log(`MERGE OK ${sha}`);
 } catch (e) { console.error(`MERGE FAIL: ${e.message}`); process.exit(1); }
+}

@@ -175,3 +175,13 @@ test('merge ignores import-like text in strings, comments, and regex literals', 
     fs.rmSync(fixture.dir, { recursive: true, force: true });
   }
 });
+
+test('merge.mjs exposes the additive named exports without running the legacy merge', async () => {
+  // Group 3 (agile-focus-worktree 3.1): the helper groups are named exports; importing the
+  // module as a library never runs the legacy merge body (direct-run guard in merge.mjs).
+  const merge = await import(new URL('../docs/plans/taskflow-pilot/mvp/scripts/merge.mjs', import.meta.url).href);
+  for (const name of ['assertDependencyTreeIntactAfter', 'commitInternal', 'fingerprintDependencyTree', 'restoreBeadsArtifacts', 'restoreOperatorWip', 'runWithHookIsolation', 'stashOperatorWip']) {
+    assert.equal(typeof merge[name], 'function', `${name} is a named export`);
+  }
+  assert.equal(merge.default, undefined, 'no default export');
+});

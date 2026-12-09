@@ -151,6 +151,25 @@ The system MUST apply the agent's decisions to master in a locked merge phase th
 - **WHEN** the merge produced a rebase or fast-forward commit instead of a merge commit
 - **THEN** the run fails before issue close and the commit hash is retained in the artifacts
 
+### Requirement: Run-scoped artifacts are bound to the detached run id
+
+The system MUST derive `TF_MVP_RUN_ID` from `TASKFLOW_DETACHED_CONTROL_RUN_ID` in `phase-runner.mjs` when no explicit `TF_MVP_RUN_ID` was passed, MUST NOT add a run-id argument to the def arg table, and MUST keep the existing unknown-run/legacy fallback for non-detached calls.
+
+#### Scenario: Detached run derives the run id
+
+- **WHEN** a script phase runs inside a detached control session whose environment carries `TASKFLOW_DETACHED_CONTROL_RUN_ID` and no explicit `TF_MVP_RUN_ID` is passed
+- **THEN** the phase sees `TF_MVP_RUN_ID` equal to the detached control run id and its artifacts are run-scoped
+
+#### Scenario: Explicit binding wins
+
+- **WHEN** the def or the caller passes `TF_MVP_RUN_ID` explicitly, including the failure hook's `TF_MVP_RUN_ID=unknown-run`
+- **THEN** the derivation is skipped and the explicit value is used unchanged
+
+#### Scenario: Non-detached call keeps the fallback
+
+- **WHEN** neither a detached control run id nor an explicit `TF_MVP_RUN_ID` is present
+- **THEN** the phase keeps the existing unknown-run/legacy fallback and no new error is introduced
+
 ### Requirement: Post-merge gate is SHA-bound
 
 The system MUST rerun the full gate on the exact merged master SHA in a locked gate phase before br close.

@@ -1,0 +1,153 @@
+// The locked application phase of agile-focus-worktree group 3: apply the merge agent's recorded
+// decisions to master under the repository merge lock (phase-runner wraps this phase in
+// withLock(process.env.TF_MVP_MERGE_LOCK, ...)), creating a real --no-ff two-parent merge commit
+// and writing the commit handoff the br boundary consumes. Conflict decisions belong to the
+// agent: this script imports ONLY the named helper exports from merge.mjs and never uses
+// the legacy files-hint or union-conflict policy.
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import process from 'node:process';
+import {
+  assertDependencyTreeIntactAfter,
+  commitInternal,
+  fingerprintDependencyTree,
+  restoreBeadsArtifacts,
+  restoreOperatorWip,
+  stashOperatorWip,
+} from './merge.mjs';
+
+function run(args, cwd) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error((r.stderr || r.stdout || `git exited ${r.status}`).trim());
+  return r.stdout.trim();
+}
+function runAllow(args, cwd) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  if (r.error) throw r.error;
+  return r;
+}
+
+/**
+ * The merge agent's decision artifact. A missing, unparseable or malformed artifact fails the
+ * phase BEFORE any mutation: the locked merge never applies an unverifiable decision.
+ */
+function readDecisions(worktree) {
+  const file = join(worktree, '.taskflow-mvp', 'focus-merge-decisions.json');
+  if (!existsSync(file)) throw new Error(`focus-merge-decisions.json is missing at ${file}; the merge agent did not record its decisions`);
+  let parsed;
+  try { parsed = JSON.parse(readFileSync(file, 'utf8')); }
+  catch (error) { throw new Error(`focus-merge-decisions.json is not valid JSON: ${error.message}`); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('focus-merge-decisions.json must be a JSON object');
+  if (typeof parsed.verdict !== 'string' || !parsed.verdict.trim()) throw new Error('focus-merge-decisions.json verdict must be a non-empty string');
+  if (!Array.isArray(parsed.decisions)) throw new Error('focus-merge-decisions.json decisions must be an array');
+  for (const [index, decision] of parsed.decisions.entries()) {
+    if (!decision || typeof decision !== 'object' || Array.isArray(decision)) throw new Error(`focus-merge-decisions.json decisions[${index}] must be an object`);
+    if (typeof decision.file !== 'string' || !decision.file.trim()) throw new Error(`focus-merge-decisions.json decisions[${index}].file must be a non-empty string`);
+    if (typeof decision.evidence !== 'string' || !decision.evidence.trim()) throw new Error(`focus-merge-decisions.json decisions[${index}].evidence must be a non-empty string`);
+  }
+  return parsed;
+}
+
+/** Bookkeeping never rides into the leaf branch: prepare excludes it, but this filter is
+ * deterministic even for a worktree prepared without exclusion markers. */
+function isBookkeeping(file) {
+  const normalized = file.replaceAll('\\', '/');
+  return normalized.startsWith('.taskflow-mvp/') || normalized.startsWith('.pi/agile-focus-blockers/');
+}
+
+try {
+  const repo = process.env.TF_MVP_REPO;
+  const worktree = process.env.TF_MVP_WORKTREE_CWD;
+  if (!repo || !worktree) throw new Error('TF_MVP_REPO and TF_MVP_WORKTREE_CWD are required');
+  const taskId = process.env.TF_MVP_TASK_ID || 'leaf';
+  const runId = String(process.env.TF_MVP_RUN_ID || '');
+  const stamp = /^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {};
+  // 1. The decision artifact first: an invalid shape fails before any mutation.
+  const decisions = readDecisions(worktree);
+  // 2. The base SHA: master must still equal the recorded base, else base-moved before any
+  // mutation — master untouched, the worktree with its decision artifact retained.
+  const baseFile = join(worktree, '.taskflow-mvp', 'base-sha.txt');
+  if (!existsSync(baseFile)) throw new Error('base-sha.txt is missing; cannot verify the base');
+  const baseSha = readFileSync(baseFile, 'utf8').trim();
+  if (!baseSha) throw new Error('saved base SHA is empty');
+  const baseBranch = run(['branch', '--show-current'], repo);
+  if (!baseBranch) throw new Error('base repo is in detached HEAD state');
+  const masterSha = run(['rev-parse', `refs/heads/${baseBranch}`], repo);
+  if (masterSha !== baseSha) {
+    throw new Error(`base-moved: ${baseBranch} moved from ${baseSha} to ${masterSha} after the decision; master untouched, worktree retained`);
+  }
+  // 3. Apply the agent's recorded resolutions inside the worktree ONLY.
+  const baseDependencies = fingerprintDependencyTree(repo);
+  const tracked = restoreBeadsArtifacts({ worktree, baseSha });
+  const untracked = run(['ls-files', '--others', '--exclude-standard', '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
+  const changed = [...new Set([...tracked, ...untracked])].filter((file) => !isBookkeeping(file));
+  const leafBranch = run(['branch', '--show-current'], worktree);
+  if (!leafBranch) throw new Error('worktree is in detached HEAD state');
+  if (changed.length) {
+    run(['add', '--', ...changed], worktree);
+    // Only commit when the add actually staged something: already-committed leaf work leaves an
+    // empty index, and git's "nothing added to commit but untracked files present" message is not
+    // the empty-index case commitInternal tolerates.
+    if (runAllow(['diff', '--cached', '--quiet'], worktree).status !== 0) {
+      commitInternal(['-m', `taskflow focus: ${taskId} conflict resolutions`], worktree, 'focus resolution commit');
+    }
+  }
+  // 4. The locked merge window: operator WIP is stashed around it (the same helpers the legacy
+  // merge uses), then a real --no-ff two-parent merge commit lands on master.
+  const { stashed: operatorStash, wip: operatorWip } = stashOperatorWip(repo, leafBranch);
+  let popError = '';
+  let sha = '';
+  try {
+    const merged = runAllow(['merge', '--no-edit', '--no-ff', leafBranch], repo);
+    if (merged.status !== 0) {
+      const mergeHead = runAllow(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], repo);
+      if (mergeHead.status === 0) {
+        // A hook can kill `git merge` after it has already staged the merge and left MERGE_HEAD
+        // (the pi-agile-xa0.5 class): completing with an isolated internal commit is the retry.
+        try {
+          commitInternal(['--no-edit'], repo, 'focus merge commit');
+        } catch (error) {
+          runAllow(['merge', '--abort'], repo);
+          throw error;
+        }
+      } else {
+        // Unreachable while master equals the recorded base (the leaf contains it), but a
+        // conflict here means the decision did not cover the merge: name the files and abort.
+        const conflicts = runAllow(['diff', '--name-only', '--diff-filter=U'], repo).stdout.split(/\r?\n/).filter(Boolean);
+        if (conflicts.length) {
+          mkdirSync(join(worktree, '.taskflow-mvp'), { recursive: true });
+          writeFileSync(join(worktree, '.taskflow-mvp', 'merge-conflict.json'), `${JSON.stringify({ ...stamp, status: 'conflict', files: conflicts, branch: leafBranch }, null, 2)}\n`, 'utf8');
+          runAllow(['merge', '--abort'], repo);
+          throw new Error(`unresolved merge conflict in ${conflicts.join(', ')}; the recorded decision did not cover the merge`);
+        }
+        throw new Error((merged.stderr || merged.stdout || `git merge exited ${merged.status}`).trim());
+      }
+    }
+    sha = run(['rev-parse', 'HEAD'], repo);
+  } finally {
+    popError = restoreOperatorWip(repo, operatorStash, operatorWip);
+  }
+  if (popError && operatorStash) {
+    // Same containment as the legacy merge: the WIP stays in the stash with an explicit pointer.
+    try {
+      mkdirSync(join(worktree, '.taskflow-mvp'), { recursive: true });
+      writeFileSync(join(worktree, '.taskflow-mvp', 'operator-stash.json'), `${JSON.stringify({
+        ...stamp,
+        status: 'stash-retained',
+        reason: popError,
+        wip: operatorWip.split(/\r?\n/).filter(Boolean),
+        recover: `git -C ${repo} stash pop  # conflicts: resolve, then git stash drop`,
+      }, null, 2)}\n`, 'utf8');
+    } catch { /* diagnostics must never mask the merge result */ }
+  }
+  assertDependencyTreeIntactAfter({ dir: repo, before: baseDependencies, phase: 'focus-merge' });
+  // 5. The commit handoff: post-merge-gate and br-owner read exactly this file.
+  mkdirSync(join(worktree, '.taskflow-mvp'), { recursive: true });
+  writeFileSync(join(worktree, '.taskflow-mvp', 'merge-commit.txt'), `${sha}\n`, 'utf8');
+  if (operatorStash) {
+    console.log(`FOCUS MERGE: operator WIP ${popError ? 'RETAINED IN STASH (see .taskflow-mvp/operator-stash.json)' : 'restored from stash'}`);
+  }
+  console.log(`FOCUS MERGE OK ${sha} verdict=${decisions.verdict} decisions=${decisions.decisions.length}`);
+} catch (e) { console.error(`FOCUS MERGE FAIL: ${e.message}`); process.exit(1); }

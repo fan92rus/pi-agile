@@ -101,7 +101,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         timeout: 1800000,
         output: "json",
         dependsOn: ["focus"],
-        task: "You decide every textual and semantic conflict for issue {args.issue} inside {args.worktreeCwd}. Inspect the focus result at {steps.focus.output}, write each resolution with its evidence to .taskflow-mvp/focus-merge-decisions.json, and return a JSON verdict. Never mutate master, never call br directly, and never push. You may consult the launching session with intercom, but you must not wait for an answer or delegate the verdict: record your own decision with evidence even if no answer arrives. The gate command {args.gateCommand} runs later on the verified master commit, not by you.",
+        task: "You decide every textual and semantic conflict for issue {args.issue} inside {args.worktreeCwd}. Inspect the focus result at {steps.focus.output}, write each resolution with its evidence to .taskflow-mvp/focus-merge-decisions.json, and return a JSON verdict with exactly these keys: verdict, decisions, commit, conflicts, gates, pushed. Never mutate master, never call br directly, and never push. You may consult the launching session with intercom, but you must not wait for an answer or delegate the verdict: record your own decision with evidence even if no answer arrives. The gate command {args.gateCommand} runs later on the verified master commit, not by you.",
       },
       script("focus-merge", "focus-merge", worktreeCwd, [
         `TF_MVP_TASK_ID={args.issue}`,
