@@ -92,8 +92,11 @@ master before cleanup runs.
 
 Prerequisites: clean base repo; saved and verified `agile-focus` user flow
 (`taskflow({ action: "verify", name: "agile-focus" })` reports 0 issues); one disposable br issue
-with `Files:`/`Acceptance:`; `mergeModel` resolvable in the live registry
-(`subagent({ action: "models" })`); this flow's code integrated and Pi restarted (or
+with `Files:`/`Acceptance:`; `mergeModel` resolvable — check the `models.json` provider block plus
+the `settings.json` model-filter allowlist (pi's settings docs call that allowlist `enabledModels`),
+worked example `vllm-router/qwen4-35b-a3b`; do NOT check with `subagent({ action: "models" })`: it
+truncates at 433+ entries and misses custom providers; this flow's code integrated and Pi
+restarted (or
 `release.ps1 -Sync`) so the extension loads the launch entry; no concurrent campaign in the same
 cwd; a fast, deterministic gate command (`npm run test:unit` for this repo).
 
@@ -105,12 +108,32 @@ cwd; a fast, deterministic gate command (`npm run test:unit` for this repo).
    ```
 
    The input carries the eleven fields above (`push: false` unless publication is opted in).
-2. Verify and save as a user-scope flow:
 
-   ```text
-   taskflow({ action: "verify", defineFile: <def.json> })
-   taskflow({ action: "save", name: "agile-focus-worktree", defineFile: <def.json>, scope: "user" })
-   ```
+   Literal-cwd contract: a phase `cwd` is valid only as a literal absolute path. The taskflow
+   validator rejects `{args.repoCwd}`/`{args.worktreeCwd}` interpolation with
+   `cwd argument must be declared with type relative-path` — incident `pi-agile-2nqh` hit it 9×
+   (the full message reads `Phase '<id>': cwd argument '<arg>' must be declared with type
+   'relative-path'`, taskflow-core `dist/schema.js:1005`); an argument-driven `cwd` is accepted
+   only when the referenced arg is declared `type: "relative-path"`, which the builder's plain
+   `repoCwd`/`worktreeCwd` string args are not. The builder's literal absolute cwds are the only
+   valid form for this def.
+2. Save as a user-scope flow — the documented pair `taskflow({ action: "verify", defineFile:
+   <def.json> })` + `taskflow({ action: "save", name: "agile-focus-worktree", defineFile:
+   <def.json>, scope: "user" })` is `blocked-on-taskflow-r0p` (the flow-use advisory in the
+   taskflow fork; this def composes the base flow via `flow { use: "agile-focus" }`). Working
+   interim re-save procedure, no hand-edit of the store:
+
+   a. Rebuild the def from the input JSON with the pinned builder export — reuse step 1's
+      `node --input-type=module -e` command.
+   b. Write the user-scope flow store (`<agent-dir>/taskflows/agile-focus-worktree.json`, default
+      agent dir `~/.pi/agent`) through a temp file plus atomic rename: copy the current store file
+      to `agile-focus-worktree.json.bak` in the same directory first (the `.bak` backup keeps the
+      previous store recoverable), write the new def JSON to `agile-focus-worktree.json.tmp` in the
+      same directory, then rename the temp file over the store file.
+   c. Verify via `taskflow({ action: "list" })` — the flow appears under user scope — plus a launch
+      smoke (a short run that reaches the first phase).
+
+   Once `taskflow-r0p` lands, `verify`+`save` is the preferred path again.
 3. Launch from the live session — the run attaches to the live session, and a terminal failure
    names the failed phase:
 
