@@ -9,7 +9,7 @@ import { deliverLeafFailure, type WakeContext, type WakePi } from "./leaf-wake.t
 import { statusReport } from "./status.ts";
 import { installTaskflowAssets, packageRoot, readVersion } from "./taskflow-install.ts";
 import { formatRunStateDiagnostic } from "./run-state-diagnostic.ts";
-import { detachedViewKey, getTaskflowHost, restoreDetachedRuns, taskflowLaunchTool } from "./taskflow-launch.ts";
+import { detachedViewKey, formatTerminalFailureNotice, getTaskflowHost, isFocusWorktreeFlow, restoreDetachedRuns, taskflowLaunchTool } from "./taskflow-launch.ts";
 
 function textResult(text: string) {
   return { content: [{ type: "text" as const, text }] };
@@ -45,12 +45,11 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       try {
       if (event.type !== "run_terminal" || event.status === "completed") return;
       const state = host.status(event.runId);
-      const phases = (state?.phases ?? {}) as Record<string, { id?: string; status?: string; error?: string }>;
-      const leaf = Object.values(phases)
-        .filter((phase) => typeof phase.id === "string" && phase.id.startsWith("leaf-"))
-        .find((phase) => phase.status === "failed");
-      const errorLine = leaf?.error ?? event.error ?? event.diagnostics?.join("\n") ?? "leaf sub-flow failed";
-      const notice = `Campaign ${event.runId}: leaf phase failed\nPhase: ${leaf?.id ?? "unknown"}\nError: ${errorLine}`;
+      // Campaign runs keep the legacy leaf-failure notice byte-for-byte; direct runs (the
+      // worktree flows) name their own failed phase instead of an unknown leaf phase.
+      const notice = formatTerminalFailureNotice({
+        runId: event.runId, error: event.error, diagnostics: event.diagnostics, state,
+      });
       // Also publish through the host process log: unlike Pi session messages, this is visible
       // to the operator supervising a detached campaign without the launching session attached.
       console.error(`[pi-agile] ${notice}`);
@@ -183,6 +182,11 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       const result = await run(params);
       if (!result.ok) throw new Error(result.error.message);
       if ((params.action ?? "start") === "start" && params.ownership === "detached") {
+        // A direct worktree start gets the same terminal failure notice a campaign leaf gets:
+        // bind the watcher for the launch cwd before the dedupe record below (which stays
+        // byte-identical), so a failed phase of a direct run is noticed while restart restore
+        // still never stacks a second view.
+        if (isFocusWorktreeFlow(params.flow?.trim())) await bindFailureWatcher(runCwd(params.cwd, params.runId, ctx.cwd));
         // host.launch attaches the view itself when attachUi is set, so a detached start is
         // already attached: record it so session_start restore does not stack a second view.
         attachedViews.add(detachedViewKey(ctx.sessionManager.getSessionId(), result.result.runId));

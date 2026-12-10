@@ -150,6 +150,48 @@ export function isLiveCampaignRun(run: { status: string; flowName: string; detac
   return run.flowName.startsWith("agile-campaign-") && isLiveDetachedRun(run);
 }
 
+/** Flow-name prefix of the isolated worktree launches: the nine-phase `agile-focus-worktree` def
+ *  and its `agile-focus-worktree-focus-only` variant both carry it; the base `agile-focus` flow
+ *  never does, so a direct base launch stays distinguishable from a worktree launch. */
+export const FOCUS_WORKTREE_FLOW_PREFIX = "agile-focus-worktree";
+
+/** True for the saved worktree flows (both the nine-phase def and the focus-only variant). */
+export function isFocusWorktreeFlow(flowName: unknown): boolean {
+  return typeof flowName === "string" && flowName.startsWith(FOCUS_WORKTREE_FLOW_PREFIX);
+}
+
+/** The run-state fields the terminal failure notice reads; taskflow-core `RunState`
+ *  (`flowName` + `phases`) satisfies it structurally. */
+export interface TerminalFailureState {
+  flowName?: string;
+  phases?: Record<string, { id?: string; status?: string; error?: string }>;
+}
+
+/** Terminal failure notice for a finished run, built from the host's run state so it is testable
+ *  outside the extension closure. Campaign runs (`agile-campaign-*`) keep the legacy leaf-failure
+ *  notice byte-for-byte; every other (direct) run names its first failed phase of any id instead of
+ *  an unknown `leaf-*` phase. The fallback chain is unchanged: phase error, event error, joined
+ *  diagnostics, then a fixed line. */
+export function formatTerminalFailureNotice(input: {
+  runId: string;
+  error?: string;
+  diagnostics?: readonly string[];
+  state?: TerminalFailureState | null;
+}): string {
+  const { runId, error, diagnostics, state } = input;
+  const phases = Object.values(state?.phases ?? {});
+  if (state?.flowName?.startsWith("agile-campaign-")) {
+    const leaf = phases
+      .filter((phase) => typeof phase.id === "string" && phase.id.startsWith("leaf-"))
+      .find((phase) => phase.status === "failed");
+    const errorLine = leaf?.error ?? error ?? diagnostics?.join("\n") ?? "leaf sub-flow failed";
+    return `Campaign ${runId}: leaf phase failed\nPhase: ${leaf?.id ?? "unknown"}\nError: ${errorLine}`;
+  }
+  const failed = phases.find((phase) => phase.status === "failed");
+  const errorLine = failed?.error ?? error ?? diagnostics?.join("\n") ?? "phase failed";
+  return `Run ${runId}: ${state?.flowName ?? "unknown"} phase failed\nPhase: ${failed?.id ?? "unknown"}\nError: ${errorLine}`;
+}
+
 /** Candidate shape the restore selection reads: runId/cwd/status/detached/pid only. flowName is
  *  deliberately absent - restore covers every live detached run in cwd, not just agile-campaign-*. */
 export interface DetachedRunCandidate {

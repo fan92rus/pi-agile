@@ -163,7 +163,34 @@ taskflow({
 обязательны и не имеют machine-specific default. Не опирайся на `cwd` рана:
 detached-ран может остаться привязанным к pi-agile.
 
-Worktree-вариант — `buildWorktreeFocusDef` из `docs/plans/taskflow-pilot/agile-focus-worktree.ts`: три фазы `worktree-prepare → focus → cleanup` и тот же базовый флоу через `flow { use }`. Запуск — `taskflow action="run"` с `defineFile` и `detach: true`; полный 9-фазный def пока не трогать. Коммит, push, `br close` и merge остаются за родителем.
+Worktree-вариант — дефы из `docs/plans/taskflow-pilot/agile-focus-worktree.ts`: полный
+`agile-focus-worktree` (девять фаз) и `agile-focus-worktree-focus-only` (три фазы
+`worktree-prepare → focus → cleanup`, success-cleanup сохраняет worktree с причиной
+`focus-success-pending-integration`). Базовый `agile-focus` подключается через `flow { use }` и
+остаётся шестифазным и без worktree. Порядок фаз полного дефа:
+`worktree-prepare → focus → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`;
+`focus`, `merge-agent` и `focus-merge` работают в `worktreeCwd`, остальные шесть фаз (включая
+`worktree-prepare`) — в `repoCwd`. Контракт аргументов полного дефа (11):
+
+```text
+issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
+flowSource, planSeed, mergeModel, push
+```
+
+`taskText` — единственный источник требований и передаётся во вложенный флоу; `issue` нужен
+только внешнему учёту (merge/br/report) и во вложенный флоу не передаётся; `mergeModel`
+проверяется по живому реестру до создания worktree. Публикация — opt-in: `push` по умолчанию
+`false` и бьётся в `TF_MVP_PUSH=0`, `push: true` даёт `TF_MVP_PUSH=1`; в `br-export.mjs`
+отсутствующее значение сохраняет legacy-поведение, любое иное значение роняет фазу с именем
+переменной. Если master ушёл вперёд после решения merge-агента, рана падает с `base-moved`:
+master не трогается, worktree с артефактом решения сохраняется. Любой терминальный сбой
+запускает onFail-cleanup с `TF_MVP_KEEP_WORKTREE=1` под лимитом `timeoutMs: 60000`: worktree,
+артефакты блокеров и постоянный указатель `<repo>/.pi/taskflows/results/<taskId>.retained-worktree.json`
+сохраняются для разбора. Запуск — из live-сессии:
+`agile_taskflow({ flow: "agile-focus-worktree", ownership: "detached", args: <те же 11 полей> })`;
+host приклеивает ран к живой сессии, а терминальный сбой прямого рана сообщает имя упавшей фазы
+(кампанийный leaf-notice остаётся прежним). Коммит, push, `br close` и merge остаются за
+родителем; полный контракт — `docs/plans/taskflow-pilot/agile-focus-worktree.md`.
 
 Перед work-review флоу
 выполняет детерминированный `git -C {args.issueCwd} diff --check`, а reviewer

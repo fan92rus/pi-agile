@@ -351,3 +351,41 @@ The system MUST keep the worktree after a successful focus-only run: its success
 
 - **WHEN** the success cleanup phase runs inside a detached control session carrying `TASKFLOW_DETACHED_CONTROL_RUN_ID` with no explicit run id bound
 - **THEN** the pointer's run id equals that detached control run id, and a non-detached call keeps the documented fallback
+
+### Requirement: Detached worktree launch attaches to the live session and notices terminal failures
+
+The system MUST launch a detached `agile-focus-worktree` run through the existing `agile_taskflow` → `taskflowLaunchTool` → `launchTaskflow` host adapter without adding a second launch path, MUST attach the launched run to the live session, and MUST deliver a terminal failure notice that names the failed phase of a direct (non-campaign) run; the campaign leaf-failure notice MUST stay byte-identical.
+
+#### Scenario: Detached worktree launch attaches
+
+- **WHEN** a caller starts the saved `agile-focus-worktree` flow with detached ownership through `agile_taskflow`
+- **THEN** the launch carries the live UI so the host attaches the view to the live session, and the session records the run so restart restore never stacks a second view
+
+#### Scenario: Direct-run failure names the failed phase
+
+- **WHEN** a direct worktree run reaches a terminal failed state
+- **THEN** the notice names its first failed phase by its own id instead of an unknown `leaf-*` phase, and a campaign leaf-failure notice remains byte-identical to the previous text
+
+#### Scenario: Restart restore does not stack a second view
+
+- **WHEN** a live detached worktree run is still running when Pi restarts
+- **THEN** the existing flow-name-agnostic restore re-attaches exactly one view per (session, run) and records the dedupe key, exactly as `tests/detached-run-restore.test.mjs` pins
+
+#### Scenario: Direct saved agile-focus launch stays unchanged
+
+- **WHEN** a direct saved `agile-focus` launch is started without the worktree option
+- **THEN** it runs with no worktree, no commit, no push and no issue close, including its inherited log example, and the launch forwards only the saved flow name, the caller args and the live UI
+
+### Requirement: Worktree contract documentation is pinned to the tested def builder
+
+The system MUST document the worktree argument contract, the nine-phase order, the `TF_MVP_PUSH` default, the base-moved policy and failure retention in `skills/agile-solve/SKILL.md`, `docs/CAMPAIGN.md` and `docs/plans/taskflow-pilot/agile-focus-worktree.md`, and the documented examples MUST match the tested def builder.
+
+#### Scenario: Documentation matches the builder
+
+- **WHEN** the docs test builds the def from representative input
+- **THEN** the documented phase order equals the builder's phase ids, the documented argument names equal the builder's arg keys, and the documented push default equals the builder's bake (absent or false → `TF_MVP_PUSH=0`, true → `1`)
+
+#### Scenario: No stale scope and no new hardcoded temp path
+
+- **WHEN** the three documentation files are scanned
+- **THEN** the stale statement that the full nine-phase def must not be touched is gone, and no document contains a new hardcoded `D:/tmp` example; the inherited base-flow log example lives in `agile-focus.json` and is untouched

@@ -10,6 +10,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
+// Group 5 (task 5.1) additions: the detached worktree launch entry, the terminal failure notice
+// builder and the base-flow invariants. Fixture pattern stays tests/launch-via-host.test.mjs.
+import { FOCUS_WORKTREE_FLOW_PREFIX, formatTerminalFailureNotice, isFocusWorktreeFlow, taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
 
 // A detached launch resolves the Pi CLI entry before spawning (br pi-agile-tn2). Inside `node --test`
 // argv[1] is this test file, so pin the entry (same pin as tests/launch-via-host.test.mjs).
@@ -106,4 +109,119 @@ test("the agile_run schema registers mergeModel beside workModels/reviewModels",
   const merge = source.indexOf("mergeModel: Type.Optional");
   assert.ok(work >= 0 && review >= 0 && merge >= 0, "all three schema fields are registered");
   assert.ok(merge > review, "mergeModel sits beside workModels/reviewModels");
+});
+
+// --- group 5 (task 5.1): detached worktree launch entry, terminal failure notice, base flow ---
+
+// Saved-flow launch through the existing adapter: host.launch records the request it receives.
+function launchToolFixture() {
+  const launches = [];
+  const ui = { setWidget() {}, setStatus() {} };
+  const host = {
+    listRuns() { return []; },
+    async launch(request) {
+      launches.push(request);
+      return { runId: "run-wt-1", state: { runId: "run-wt-1", status: "running" } };
+    },
+    async attach() { return { attached: true }; },
+    status(runId) { return { runId, status: "running" }; },
+  };
+  const run = taskflowLaunchTool("pi-facade", { cwd: process.cwd(), ui }, () => host);
+  return { launches, ui, run };
+}
+
+test("a detached agile-focus-worktree launch forwards the saved flow, args, ownership and the live UI", async () => {
+  const { launches, ui, run } = launchToolFixture();
+  const args = { issue: "pi-agile-worktree-impl-k2eg.10", taskText: "one task", push: false };
+  const result = await run({ flow: "agile-focus-worktree", args, ownership: "detached" });
+  assert.equal(result.ok, true);
+  assert.equal(launches.length, 1, "exactly one host launch");
+  assert.deepEqual(launches[0], { flow: "agile-focus-worktree", args, ownership: "detached", attachUi: ui });
+  assert.deepEqual(Object.keys(launches[0]).sort(), ["args", "attachUi", "flow", "ownership"],
+    "no worktree bindings and no inline define are forwarded");
+  assert.ok(!("define" in launches[0]) && !("defineFile" in launches[0]), "the saved flow is launched by name only");
+});
+
+test("isFocusWorktreeFlow matches both worktree flow names and never the base flow", () => {
+  assert.equal(FOCUS_WORKTREE_FLOW_PREFIX, "agile-focus-worktree");
+  assert.equal(isFocusWorktreeFlow("agile-focus-worktree"), true);
+  assert.equal(isFocusWorktreeFlow("agile-focus-worktree-focus-only"), true);
+  assert.equal(isFocusWorktreeFlow("agile-focus"), false);
+  assert.equal(isFocusWorktreeFlow("agile-campaign-E1"), false);
+  assert.equal(isFocusWorktreeFlow(undefined), false);
+});
+
+test("the terminal failure notice keeps the campaign leaf text byte-identical", () => {
+  const notice = formatTerminalFailureNotice({
+    runId: "campaign-run-42",
+    state: { flowName: "agile-campaign-E1", phases: { "leaf-A": { id: "leaf-A", status: "failed", error: "gate red" } } },
+  });
+  assert.equal(notice, "Campaign campaign-run-42: leaf phase failed\nPhase: leaf-A\nError: gate red");
+  const noLeaf = formatTerminalFailureNotice({
+    runId: "campaign-run-9", error: "runner died",
+    state: { flowName: "agile-campaign-E2", phases: { plan: { id: "plan", status: "completed" } } },
+  });
+  assert.equal(noLeaf, "Campaign campaign-run-9: leaf phase failed\nPhase: unknown\nError: runner died");
+});
+
+test("the terminal failure notice names the first failed phase of a direct run", () => {
+  const notice = formatTerminalFailureNotice({
+    runId: "run-wt-7",
+    state: {
+      flowName: "agile-focus-worktree",
+      phases: {
+        "worktree-prepare": { id: "worktree-prepare", status: "completed" },
+        focus: { id: "focus", status: "failed", error: "blocked by plan-review" },
+        cleanup: { id: "cleanup", status: "pending" },
+      },
+    },
+  });
+  assert.equal(notice, "Run run-wt-7: agile-focus-worktree phase failed\nPhase: focus\nError: blocked by plan-review");
+});
+
+test("the terminal failure notice degrades to unknown without a failed phase", () => {
+  const empty = formatTerminalFailureNotice({ runId: "run-x", state: { flowName: "agile-focus-worktree", phases: {} } });
+  assert.equal(empty, "Run run-x: agile-focus-worktree phase failed\nPhase: unknown\nError: phase failed");
+  const withDiagnostics = formatTerminalFailureNotice({
+    runId: "run-y", diagnostics: ["line one", "line two"],
+    state: { flowName: "agile-focus-worktree-focus-only", phases: {} },
+  });
+  assert.equal(withDiagnostics, "Run run-y: agile-focus-worktree-focus-only phase failed\nPhase: unknown\nError: line one\nline two");
+});
+
+test("agile_taskflow binds the failure watcher for detached worktree starts before the dedupe record", () => {
+  const source = fs.readFileSync(path.join(repoRoot, "extensions", "pi-agile", "index.ts"), "utf8");
+  const bindIdx = source.indexOf("await bindFailureWatcher(runCwd(params.cwd, params.runId, ctx.cwd))");
+  const dedupeIdx = source.indexOf("attachedViews.add(detachedViewKey(ctx.sessionManager.getSessionId(), result.result.runId))");
+  assert.ok(bindIdx !== -1, "the watcher bind for worktree starts exists");
+  assert.ok(dedupeIdx !== -1 && bindIdx < dedupeIdx, "the watcher bind precedes the pinned dedupe record");
+  assert.match(source, /if \(isFocusWorktreeFlow\(params\.flow\?\.trim\(\)\)\) await bindFailureWatcher/);
+  assert.match(source, /const notice = formatTerminalFailureNotice\(\{/);
+  assert.equal(source.includes("Campaign ${event.runId}: leaf phase failed"), false, "the inline campaign notice is gone");
+  const launch = fs.readFileSync(path.join(repoRoot, "extensions", "pi-agile", "taskflow-launch.ts"), "utf8");
+  assert.match(launch, /export const FOCUS_WORKTREE_FLOW_PREFIX = "agile-focus-worktree"/);
+  assert.match(launch, /export function isFocusWorktreeFlow\(/);
+  assert.match(launch, /export function formatTerminalFailureNotice\(/);
+});
+
+test("a direct saved agile-focus launch forwards only flow, args, ownership and the live UI", async () => {
+  const { launches, ui, run } = launchToolFixture();
+  const result = await run({ flow: "agile-focus", args: { taskText: "one task" }, ownership: "detached" });
+  assert.equal(result.ok, true);
+  assert.equal(launches.length, 1);
+  assert.deepEqual(launches[0], { flow: "agile-focus", args: { taskText: "one task" }, ownership: "detached", attachUi: ui });
+  assert.equal(isFocusWorktreeFlow("agile-focus"), false, "the base flow is not a worktree flow");
+});
+
+test("the base agile-focus flow stays six-phase with its negative statement and inherited log example", () => {
+  const base = JSON.parse(fs.readFileSync(path.join(repoRoot, "docs", "plans", "taskflow-pilot", "agile-focus.json"), "utf8"));
+  assert.equal(base.name, "agile-focus");
+  assert.deepEqual(base.phases.map((entry) => entry.id),
+    ["plan-author", "plan-review", "work-author", "work-gates", "work-review", "final"],
+    "six phases: no worktree, no commit, no push, no issue close");
+  const workAuthor = base.phases.find((entry) => entry.id === "work-author");
+  assert.ok(workAuthor.task.includes("D:/tmp/<name>.log"), "the inherited log example stays in work-author");
+  const final = base.phases.find((entry) => entry.id === "final");
+  assert.ok(final.task.includes("no commit, push, `br close` or human approval was performed by the flow"),
+    "the final-phase negative statement is unchanged");
 });

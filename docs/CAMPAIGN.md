@@ -40,6 +40,26 @@ remote stays unchanged until publication is opted into explicitly with `push: tr
 remote-probe behavior (push only when a remote exists), `0` suppresses push, `1` pushes after the
 br boundary gate, and any other value fails the phase naming `TF_MVP_PUSH`.
 
+The worktree path is the saved `agile-focus-worktree` flow, built by `buildAgileFocusWorktreeDef`
+in `docs/plans/taskflow-pilot/agile-focus-worktree.ts`. Its locked phase order is
+`worktree-prepare → focus → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`,
+with `focus`, `merge-agent` and `focus-merge` running in `worktreeCwd` and the other six phases
+(`worktree-prepare` included) running in `repoCwd`. Its eleven arguments are:
+
+```text
+issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
+flowSource, planSeed, mergeModel, push
+```
+
+`push` defaults to `false`, baking `TF_MVP_PUSH=0`; only `push: true` bakes `TF_MVP_PUSH=1`. A run
+whose base moved after the merge agent decided fails with `base-moved`, leaving master untouched
+and the worktree retained with its decision artifact. Any terminal failure runs the `onFail`
+cleanup hook with `TF_MVP_KEEP_WORKTREE=1` under the `timeoutMs: 60000` cap, keeping the worktree,
+the blocker artifacts and the durable pointer under `repo/.pi/taskflows/results/`. Direct launches
+go through `agile_taskflow({ flow: "agile-focus-worktree", ownership: "detached", args: <the same
+eleven fields> })`, which attaches the run to the live session; the base six-phase `agile-focus`
+flow stays unchanged. Full reference: `docs/plans/taskflow-pilot/agile-focus-worktree.md`.
+
 ### Windows: the Pi CLI entry
 
 A detached campaign runs `detached-runner.js`, not `pi`, so Taskflow cannot infer the CLI from its
