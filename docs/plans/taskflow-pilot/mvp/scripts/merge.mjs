@@ -20,7 +20,7 @@ const stamp = /^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {};
 function run(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
   if (r.error) throw r.error;
-  if (r.status !== 0) throw new Error((r.stderr || r.stdout || `git exited ${r.status}`).trim());
+  if (r.status !== 0) throw new Error(gitFailureDetail(r, cwd));
   return r.stdout.trim();
 }
 function runAllow(args, cwd) {
@@ -46,6 +46,26 @@ function test(command, cwd) {
     const detail = failed.length ? `\nfailing tests:\n${failed.join('\n')}` : '';
     throw new Error(`testCommand failed (${r.status})${detail}\nlog: .taskflow-mvp/merge-test.log`);
   }
+}
+
+// Build a diagnostic for a failed git command: the child exit code, whether stderr/stdout were
+// empty, and whether .git/index.lock is present. A stale zero-byte lock from a killed git process
+// blocks index writes and surfaces as "exit 1, empty stderr" (the phnm incident-2 shape, run
+// mxh8xk6a) - naming the lock turns that opaque failure into an actionable pointer.
+function gitFailureDetail(result, cwd) {
+  const detail = `${result.stderr || ''}${result.stdout || ''}`.trim();
+  const parts = [`git exited ${result.status}`];
+  if (!detail) parts.push('empty stderr and stdout');
+  let lockPath = '';
+  try { lockPath = runAllow(['rev-parse', '--git-path', 'index.lock'], cwd).stdout.trim(); } catch { lockPath = ''; }
+  // rev-parse --git-path returns a cwd-relative path; resolve it against the repo being merged,
+  // not process.cwd() (existsSync would otherwise probe the wrong tree).
+  const resolvedLock = lockPath ? resolve(cwd, lockPath) : '';
+  if (resolvedLock && existsSync(resolvedLock)) {
+    parts.push(`${resolvedLock} is present (a stale lock from a killed git process blocks index writes)`);
+  }
+  if (detail) parts.push(`output: ${detail.split(/\r?\n/)[0]}`);
+  return parts.join('; ');
 }
 
 // Internal merge commits must not be at the mercy of repository-local git hooks
@@ -177,7 +197,7 @@ export function stashOperatorWip(repo, branch) {
   if (!operatorDirt) return { stashed: false, wip: '' };
   const stashed = runAllow(['stash', 'push', '--include-untracked', '-m', `taskflow operator WIP before merge of ${branch}`], repo);
   if (stashed.status !== 0) {
-    throw new Error(`base repo is dirty and the WIP cannot be stashed: ${(stashed.stderr || stashed.stdout).trim()}`);
+    throw new Error(`base repo is dirty and the WIP cannot be stashed: ${gitFailureDetail(stashed, repo)}`);
   }
   const postStashDirt = run(['status', '--porcelain'], repo).trim();
   if (postStashDirt) throw new Error(`stash left the base repo dirty: ${postStashDirt.split('\n').slice(0, 5).join('; ')}`);
@@ -194,7 +214,7 @@ export function restoreOperatorWip(repo, stashed, wip) {
   if (!stashed) return '';
   const popped = runAllow(['stash', 'pop'], repo);
   if (popped.status === 0) return '';
-  const popError = (popped.stderr || popped.stdout || 'stash pop failed').trim() || `git stash pop exited ${popped.status}`;
+  const popError = gitFailureDetail(popped, repo);
   runAllow(['reset', '--mixed', '-q'], repo);
   const cleaned = runAllow(['checkout', '--', '.'], repo);
   const leftDirt = run(['status', '--porcelain'], repo).trim();
@@ -362,7 +382,7 @@ try {
       // Re-running `git merge` would fail with "not concluded"; completing the same merge with
       // an isolated internal commit is the only safe retry.
       const hook = failedRepoHook(repo, merged);
-      if (!hook) throw new Error((merged.stderr || merged.stdout || `git merge exited ${merged.status}`).trim());
+      if (!hook) throw new Error(gitFailureDetail(merged, repo));
       const detail = hook.output ? `: ${hook.output.split(/\r?\n/)[0]}` : '';
       console.error(`MERGE: merge: repo-local hook '${hook.name}' exited ${hook.code}${detail}; completing the merge without repo-local hooks`);
       try {
@@ -425,10 +445,10 @@ try {
     const dirty = status.stdout.trim().length > 0;
     if (dirty) {
       const stashed = runAllow(['stash', 'push', '--include-untracked', '-m', `taskflow sibling rebase ${sha}`], sibling);
-      if (stashed.status !== 0) throw new Error(`cannot stash surviving sibling ${siblingBranch}: ${(stashed.stderr || stashed.stdout).trim()}`);
+      if (stashed.status !== 0) throw new Error(`cannot stash surviving sibling ${siblingBranch}: ${gitFailureDetail(stashed, sibling)}`);
     }
     const checkout = runAllow(['checkout', '-B', siblingBranch, baseBranch], sibling);
-    if (checkout.status !== 0) throw new Error(`cannot reset surviving sibling ${siblingBranch}: ${(checkout.stderr || checkout.stdout).trim()}`);
+    if (checkout.status !== 0) throw new Error(`cannot reset surviving sibling ${siblingBranch}: ${gitFailureDetail(checkout, sibling)}`);
     if (dirty) {
       const pop = runAllow(['stash', 'pop'], sibling);
       if (pop.status !== 0) throw new Error(`campaign bug: stash pop conflicted while rebasing sibling ${siblingBranch}; resolve its worktree manually`);
