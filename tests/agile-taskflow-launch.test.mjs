@@ -281,8 +281,10 @@ test("campaign start sends the trusted inline definition directly to host.launch
   assert.equal(result.attached, true);
   assert.equal(request.define.name, "agile-campaign-EPIC");
   const leaves = request.define.phases.filter((phase) => phase.type === "flow");
-  assert.deepEqual(leaves.map((phase) => phase.def.args.taskId.default), result.leafIds);
+  assert.deepEqual(leaves.map((phase) => phase.def.args.issue.default), result.leafIds);
   assert.ok(leaves.every((phase) => phase.defTrusted === true && !phase.use));
+  assert.ok(leaves.every((phase) => phase.def.phases.some((child) => child.id === "focus" && child.use === "agile-focus")),
+    "each leaf is an agile-focus-worktree outer def composing the nested focus flow by reference");
 });
 
 test("run-control actions require runId and return a structured error", async () => {

@@ -90,7 +90,7 @@ test("start launches a detached in-memory campaign and its runId is usable by th
     assert.equal(phase.defTrusted, true);
     assert.ok(phase.def.phases.length);
   }
-  assert.equal(a.def.args.brBin.default, "br", "brBin defaults to plain br without an override");
+  assert.equal(a.def.phases.find((phase) => phase.id === "focus").use, "agile-focus", "each leaf is an agile-focus-worktree outer def");
   assert.deepEqual(b.dependsOn, ["leaf-A"]);
   assert.deepEqual(result.leafIds, ["A", "B"]);
   assert.equal(result.runId, state.runId);
@@ -112,13 +112,15 @@ test("start accepts the same model for work and review", async () => {
   assert.ok(launches[0].define.phases.length > 0);
 });
 
-test("start forwards brBin to every leaf def for repos without their own beads database", async () => {
+test("start accepts brBin but the worktree leaf def does not bake it", async () => {
   const { launches, opts } = fixture();
   const brBin = "C:/tools/br.exe --db D:/x/.beads/x.db";
   await runLaunch({ ...base, action: "start", brBin }, opts);
   const [a, b] = launches[0].define.phases;
-  assert.equal(a.def.args.brBin.default, brBin);
-  assert.equal(b.def.args.brBin.default, brBin);
+  for (const leaf of [a, b]) {
+    assert.equal(leaf.def.args.brBin, undefined, "the worktree def declares no brBin arg");
+    assert.ok(leaf.def.phases.every((phase) => !(phase.run ?? []).some((entry) => entry.includes("TF_MVP_BR_BIN"))), "no phase binds brBin");
+  }
 });
 
 test("runLaunch skips dead detached campaigns but rejects live and non-detached duplicates", async () => {

@@ -105,12 +105,19 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
       tokens: leafTokens,
     });
   }
-  // Integration ran after every leaf merged (see campaign/integration.mjs): it never fails the
-  // campaign, but a green summary over a red integration suite would be a lie by omission.
+  // Integration ran after every leaf merged (see campaign/integration.mjs). A red or skipped
+  // integration makes the campaign status non-merged and is named in the summary: a green summary
+  // over a red integration suite would be a lie by omission. An empty runId cannot bind the
+  // integration to this run (leaf results fall back to legacy <taskId>.json and the newest
+  // run-state file), so integration is forced ok:false and the campaign cannot be merged.
   const integrationFile = path.join(resultsDir, 'campaign-integration.json');
   let integration = null;
   try { integration = JSON.parse(fs.readFileSync(integrationFile, 'utf8')); } catch { integration = null; }
   const integrationPhase = runState?.phases?.['campaign-integration'];
+  // The fold applies only to campaigns that actually carry a campaign-integration phase in their
+  // run state (the buildCampaignDef path). The legacy queue path (dynamic-report) has no such phase
+  // and is left unfaild; the condition is the phase's presence, not a runId heuristic.
+  const hasIntegrationPhase = Boolean(integrationPhase);
   const integrationRan = integrationPhase?.status === 'done'
     && Boolean(runId)
     && integration?.runId === runId;
@@ -122,14 +129,24 @@ export function writeCampaignReport({ repo, taskIds, campaignName, flowRoot, usa
         : 'campaign-integration artifact does not belong to the current run',
     };
   }
+  const integrationFailed = hasIntegrationPhase && Boolean(integration) && integration.ok === false;
+  if (integrationFailed) failed = true;
   // Operator WIP retained in a stash by a leaf merge (conflicted pop) must surface at the top:
   // the campaign can be 'merged' while the operator's own edits sit unrecovered in git stash.
   const operatorStashes = rows
     .filter((row) => row.operatorStash)
     .map((row) => ({ taskId: row.taskId, ...row.operatorStash }));
+  const warnings = [];
+  if (operatorStashes.length) {
+    warnings.push(`${operatorStashes.length} leaf merge(s) could not restore operator WIP: it remains in the base repo's git stash (details in operatorStashes)`);
+  }
+  if (integrationFailed) {
+    warnings.push(`integration did not pass in this run: ${integration.reason ?? 'see the integration field'}`);
+  }
   const summary = {
     status: failed ? 'failed' : 'merged',
-    ...(operatorStashes.length ? { operatorStashes, warning: `${operatorStashes.length} leaf merge(s) could not restore operator WIP: it remains in the base repo's git stash (details in operatorStashes)` } : {}),
+    ...(operatorStashes.length ? { operatorStashes } : {}),
+    ...(warnings.length ? { warning: warnings.join(' | ') } : {}),
     tasks: rows, tokens, integration,
   };
   const output = JSON.stringify(summary, null, 2);

@@ -73,7 +73,10 @@ const integrationScript = path.join(packageRoot(), "docs", "plans", "taskflow-pi
 function frozenDef(launches) {
   const def = launches[0].define;
   const integration = def.phases.find((phase) => phase.id === "campaign-integration");
-  const tailRunId = def.phases.find((phase) => phase.type === "flow").def.args.tailRunId.default;
+  // The campaign run id is baked into the leaf's artifact phases (not a def arg on the worktree path).
+  const leaf = def.phases.find((phase) => phase.type === "flow");
+  const report = leaf.def.phases.find((phase) => phase.id === "report");
+  const tailRunId = (report.run ?? []).find((entry) => entry.startsWith("TF_MVP_RUN_ID=")).slice("TF_MVP_RUN_ID=".length);
   return { integration, tailRunId };
 }
 

@@ -61,42 +61,25 @@ async function seedResume(worktree, { runId = 'run-1', base = 'abc12345', stampe
 const phaseIds = (leaf) => leaf.def.phases.map((phase) => phase.id);
 const phaseById = (leaf, id) => leaf.def.phases.find((phase) => phase.id === id);
 
-test('a stamped checkpoint on the current base emits a truncated resume def', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'campaign-resume-ok-'));
+test('the worktree path binds the campaign run id to leaf artifact phases and skips legacy resume', async () => {
+  const worktreePhases = ['worktree-prepare', 'focus', 'merge-agent', 'focus-merge', 'post-merge-gate', 'br-owner', 'br-export', 'report', 'cleanup'];
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'campaign-runid-'));
   try {
+    // A stamped checkpoint must NOT truncate the new path: resume is a legacy inline-leaf feature.
     await seedResume(path.join(root, 'T-a'));
-    const fx = fixture([row('T-a')]);
+    const fx = fixture([row('T-a', { description: 'Files: a.ts\nAcceptance: implement T-a' })]);
     const { def, notes } = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345', diffSha256: () => RESUME_DIFF });
     const leaf = leaves(def)[0];
-    assert.ok(!phaseIds(leaf).includes('work'), 'agent phases are skipped');
-    assert.ok(!phaseIds(leaf).includes('review-correctness'));
-    for (const id of ['gates', 'gates-retry', 'recheck', 'merge-gate', 'merge', 'report']) {
-      assert.ok(phaseIds(leaf).includes(id), `${id} remains in the resumed def`);
+    assert.deepEqual(phaseIds(leaf), worktreePhases, 'all nine worktree phases remain even with a stamped checkpoint');
+    assert.ok(!notes.some((note) => /resumed T-a/.test(note)), 'resume notes are not produced on the worktree path');
+    // The campaign run id is bound to every artifact-writing phase and the failure hook, so
+    // campaign-report finds each leaf's result.<tailRunId>.json.
+    const runIdOf = (id) => (phaseById(leaf, id)?.run ?? []).find((entry) => entry.startsWith('TF_MVP_RUN_ID='));
+    for (const id of ['worktree-prepare', 'report', 'br-export', 'cleanup']) {
+      assert.match(runIdOf(id) ?? '', /^TF_MVP_RUN_ID=[a-f0-9]{32}$/, `${id} binds the campaign run id`);
     }
-    assert.ok(notes.some((note) => /resumed T-a at gates/.test(note)));
-    assert.ok(phaseById(leaf, 'preflight').run.includes('TF_MVP_RESUME_RUN_ID=run-1'));
-    assert.ok(phaseById(leaf, 'report').run.includes('TF_MVP_RESUMED_FROM=gates'));
-    const mergeGate = phaseById(leaf, 'merge-gate').run;
-    assert.ok(mergeGate.some((entry) => entry.includes('"runId":"run-1"')));
-  } finally { await fs.rm(root, { recursive: true, force: true }); }
-});
-
-test('a moved base or absent stamps degrades to a full def', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'campaign-resume-full-'));
-  try {
-    await seedResume(path.join(root, 'T-a'), { base: 'oldbase00' });
-    const fx = fixture([row('T-a')]);
-    const moved = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'newbase00', diffSha256: () => RESUME_DIFF });
-    assert.ok(phaseIds(leaves(moved.def)[0]).includes('work'));
-    assert.ok(!moved.notes.some((note) => /resumed T-a/.test(note)));
-    await seedResume(path.join(root, 'T-a'), { stamped: false });
-    const unstamped = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345', diffSha256: () => RESUME_DIFF });
-    assert.ok(phaseIds(leaves(unstamped.def)[0]).includes('work'));
-    assert.ok(!unstamped.notes.some((note) => /resumed T-a/.test(note)));
-    await seedResume(path.join(root, 'T-a'));
-    const changedDiff = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345', diffSha256: () => 'b'.repeat(64) });
-    assert.ok(phaseIds(leaves(changedDiff.def)[0]).includes('work'), 'a changed reviewed diff forces full work');
-    assert.ok(!changedDiff.notes.some((note) => /resumed T-a/.test(note)));
+    const hook = leaf.def.hooks?.onFail?.[0];
+    assert.ok(hook?.run.some((entry) => /^TF_MVP_RUN_ID=[a-f0-9]{32}$/.test(entry)), 'the failure hook binds the campaign run id');
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 
@@ -122,16 +105,21 @@ test('epic selects open code leaves in dependency order and wires only blocking 
   assert.ok(!notes.some((note) => note.includes('T-no-files')));
 });
 
-test('campaign builds get distinct tail run ids even under a frozen clock', async () => {
+test('campaign builds get distinct campaign run ids even under a frozen clock', async () => {
   const fx = fixture([row('T-a')]);
   const now = Date.now;
   Date.now = () => 1_700_000_000_000;
   try {
+    const runIdOf = (def) => {
+      const leaf = def.phases.find((phase) => phase.type === 'flow');
+      const report = leaf.def.phases.find((phase) => phase.id === 'report');
+      return (report.run ?? []).find((entry) => entry.startsWith('TF_MVP_RUN_ID='));
+    };
     const a = await fx.build({ tasks: ['T-a'] });
     const b = await fx.build({ tasks: ['T-a'] });
-    const idA = a.def.phases.find((phase) => phase.type === 'flow').def.args.tailRunId.default;
-    const idB = b.def.phases.find((phase) => phase.type === 'flow').def.args.tailRunId.default;
-    assert.match(idA, /^[a-f0-9]{32}$/);
+    const idA = runIdOf(a.def);
+    const idB = runIdOf(b.def);
+    assert.match(idA ?? '', /^TF_MVP_RUN_ID=[a-f0-9]{32}$/);
     assert.notEqual(idA, idB);
   } finally {
     Date.now = now;
@@ -149,23 +137,15 @@ test('agent phases in both leaf templates have no engine JSON output contract', 
   }
 });
 
-test('reviewer phases stay text-bound so fenced JSON reaches the shared parser', async () => {
+test('the campaign leaf delegates review to the nested agile-focus flow, not inline reviewer phases', async () => {
   const fx = fixture([row('T-a')]);
   const { def } = await fx.build({ tasks: ['T-a'] });
   const leaf = leaves(def)[0];
-  for (const id of ['review-correctness', 'review-guardrails']) {
-    const phase = leaf.def.phases.find((candidate) => candidate.id === id);
-    assert.equal(phase.output, undefined, `${id} must not validate raw agent output`);
-    assert.equal(phase.expect, undefined, `${id} must not declare an expect contract`);
-  }
-  const gate = leaf.def.phases.find((phase) => phase.id === 'review-gate');
-  assert.ok(gate.run.includes('TF_MVP_REVIEW_CORRECTNESS_JSON={steps.review-correctness.output}'));
-  const finalCyclePath = fileURLToPath(new URL('../docs/plans/taskflow-pilot/mvp/final-cycle.json', import.meta.url));
-  const finalCycle = JSON.parse(await fs.readFile(finalCyclePath, 'utf8'));
-  for (const phase of finalCycle.phases) {
-    if (!phase.id.startsWith('review-')) continue;
-    assert.equal(phase.output, undefined, `${phase.id} must not validate raw agent output`);
-    assert.equal(phase.expect, undefined, `${phase.id} must not declare an expect contract`);
+  const focus = leaf.def.phases.find((phase) => phase.id === 'focus');
+  assert.equal(focus.use, 'agile-focus', 'review is composed by reference, not inlined');
+  assert.equal(focus.def, undefined, 'the nested flow carries no inline def on the campaign path');
+  for (const id of ['review-correctness', 'review-guardrails', 'review-gate']) {
+    assert.equal(leaf.def.phases.some((phase) => phase.id === id), false, `${id} is not an inline phase`);
   }
 });
 
@@ -282,28 +262,29 @@ test('empty and all-ineligible epics are clear errors', async () => {
   }
 });
 
-test('builds trusted inline leaf and repair defs from plugin assets without writing files', async (t) => {
-  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-inline-campaign-'));
+test('builds trusted worktree leaf defs from plugin assets without writing files', async (t) => {
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-worktree-campaign-'));
   t.after(() => fs.rm(repo, { recursive: true, force: true }));
   const fx = fixture([row('T-a'), row('T-b')], {}, repo);
-  const { def } = await fx.build({ tasks: ['T-a', 'T-b'] });
+  const { def } = await fx.build({ tasks: ['T-a', 'T-b'] }, { mergeModel: 'merge/a' });
   assert.deepEqual(await fs.readdir(repo), []);
   const [a, b] = leaves(def);
-  assert.equal(a.def.phases.find((phase) => phase.id === 'work').model, 'worker/a');
-  assert.equal(b.def.phases.find((phase) => phase.id === 'work').model, 'worker/b');
-  assert.equal(a.def.phases.find((phase) => phase.id === 'review-correctness').model, 'reviewer/a');
-  assert.equal(a.def.args.testCommand.default, 'npm run gate');
-  assert.equal(path.normalize(a.def.args.mergeLock.default), path.join(os.tmpdir(), 'campaign-builder-fixture.lock'));
-  assert.equal(path.normalize(a.def.args.worktreeCwd.default), path.join(os.tmpdir(), 'campaign-builder-fixture-worktrees', 'T-a'));
+  assert.equal(a.id, 'leaf-T-a');
+  assert.equal(b.id, 'leaf-T-b');
+  assert.equal(a.defTrusted, true);
+  assert.deepEqual(phaseIds(a), WORKTREE_PHASE_IDS);
+  assert.equal(a.def.phases.find((phase) => phase.id === 'merge-agent').model, 'merge/a');
+  assert.equal(b.def.phases.find((phase) => phase.id === 'merge-agent').model, 'merge/a');
 
   function inspect(flow) {
     for (const phase of flow.phases) {
       if (phase.type === 'flow') {
-        assert.equal(phase.defTrusted, true);
-        assert.equal(phase.use, undefined);
-        assert.equal(typeof phase.def, 'object');
-        inspect(phase.def);
-      } else if (phase.type === 'script' && !['campaign-report', 'campaign-integration', 'campaign-guard', 'prepare-packet'].includes(phase.id)) {
+        // Only inline-def flow phases carry defTrusted; reference-composed flows (use) do not.
+        if (phase.def) {
+          assert.equal(phase.defTrusted, true);
+          inspect(phase.def);
+        }
+      } else if (phase.type === 'script' && !['campaign-report', 'campaign-integration', 'campaign-guard'].includes(phase.id)) {
         assert.equal(path.normalize(phase.run[1]), runner);
         assert.ok(path.isAbsolute(phase.cwd));
       }
@@ -314,77 +295,63 @@ test('builds trusted inline leaf and repair defs from plugin assets without writ
   assert.equal(path.normalize(reportPhase.run[1]), report);
   const integrationPhase = def.phases.find((phase) => phase.id === 'campaign-integration');
   assert.ok(integrationPhase, 'integration is its own phase, not a side effect of the report');
-  const tailRunId = def.phases.find((phase) => phase.type === 'flow').def.args.tailRunId.default;
-  assert.ok(
-    integrationPhase.run.includes(`TF_MVP_RUN_ID=${tailRunId}`),
-    'the integration artifact must be stamped with this campaign run id, not legacy',
-  );
+  const tailRunId = (phaseById(a, 'report').run ?? []).find((entry) => entry.startsWith('TF_MVP_RUN_ID=')).slice('TF_MVP_RUN_ID='.length);
+  assert.ok(integrationPhase.run.includes(`TF_MVP_RUN_ID=${tailRunId}`), 'the integration artifact must be stamped with this campaign run id, not legacy');
   assert.deepEqual(integrationPhase.dependsOn, [a.id, b.id]);
   assert.equal(integrationPhase.join, 'any', 'a failed leaf must not hide the integration result');
   const guardPhase = def.phases.find((phase) => phase.id === 'campaign-guard');
   assert.ok(guardPhase, 'the summary needs a dependency that always holds');
   assert.equal(reportPhase.join, 'any');
   assert.deepEqual(reportPhase.dependsOn, [a.id, b.id, integrationPhase.id, guardPhase.id]);
-  const finalCycles = a.def.phases.find((phase) => phase.id === 'final-cycles');
-  assert.equal(finalCycles.def.phases[0].repeat.max, 10);
-  // No hardcoded repo roots in ARGUMENT DEFAULTS (script paths legitimately derive
-  // from the plugin location and are asserted equal to runner/report above).
+  // No hardcoded repo roots in ARGUMENT DEFAULTS, except the plugin-derived flowSource (the same
+  // category as the runner/report script paths, which legitimately derive from the plugin location).
+  const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+  const flowSourcePath = repoRoot.split(path.sep).join('/') + '/docs/plans/taskflow-pilot/agile-focus.json';
   const argDefaults = JSON.stringify([
     def.args ?? {},
     ...leaves(def).map((phase) => phase.def.args ?? {}),
-  ]);
+  ]).replaceAll(flowSourcePath, '');
   assert.doesNotMatch(argDefaults, /D:\/Documents\/Repositories\/pi-agile|D:\/tmp\/tf-leaf-mvp-/);
 });
 
-test('brBin opt-in reaches every leaf def args and stays off by default', async (t) => {
+test('brBin input is accepted but not baked into the worktree leaf def', async (t) => {
   const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-brbin-campaign-'));
   t.after(() => fs.rm(repo, { recursive: true, force: true }));
-  const rows = [row('T-a'), row('T-b')];
-  const off = await fixture(rows, {}, repo).build({ tasks: ['T-a', 'T-b'] });
-  for (const leaf of leaves(off.def)) assert.equal(leaf.def.args.brBin.default, 'br');
   const brBin = 'C:/tools/br.exe --db D:/x/.beads/x.db';
-  const on = await fixture(rows, {}, repo).build({ tasks: ['T-a', 'T-b'], brBin });
-  const leafArgs = leaves(on.def).map((leaf) => leaf.def.args.brBin.default);
-  assert.deepEqual(leafArgs, [brBin, brBin]);
+  const { def } = await fixture([row('T-a')], {}, repo).build({ tasks: ['T-a'], brBin });
+  for (const leaf of leaves(def)) {
+    assert.equal(leaf.def.args.brBin, undefined, 'the worktree def declares no brBin arg');
+    for (const phase of leaf.def.phases) {
+      assert.equal((phase.run ?? []).some((entry) => entry.includes('TF_MVP_BR_BIN')), false, `${phase.id} does not bind brBin`);
+    }
+  }
 });
 
-test('runtime packet phase materializes the snapshotted criteria only when executed', async (t) => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-campaign-packet-'));
-  t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));
-  // One Files field only: two different field lines are a launch failure now (no silent
-  // last-wins, pi-agile-7c6.1 item 4) - the old 'Файлы: ignored.ts' + 'Files: a.ts; b.ts.' pair
-  // pinned last-wins and would fail the launch as a duplicate.
-  const description = 'Files: a.ts; b.ts.\nAcceptance: preserve {args.example} and \"quotes\"\nМетод измерения: npm test';
-  const fx = fixture([row('T-a', { description })]);
+test('the worktree leaf def carries no legacy inline-leaf phases', async (t) => {
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-no-legacy-'));
+  t.after(() => fs.rm(repo, { recursive: true, force: true }));
+  const fx = fixture([row('T-a', { description: 'Files: a.ts\nAcceptance: implement T-a' })], {}, repo);
   const { def } = await fx.build({ tasks: ['T-a'] });
-  const leaf = leaves(def)[0].def;
-  const phase = leaf.phases.find((item) => item.id === 'prepare-packet');
-  assert.deepEqual(leaf.phases.find((item) => item.id === 'preflight').dependsOn, [phase.id]);
-  assert.equal(leaf.args.filesHint.default, 'a.ts,b.ts');
-  const [node, ...args] = phase.run;
-  const result = spawnSync(node, args.map((arg) => arg.replace(/\{args\.(acceptanceFile|criteriaFile)\}/g,
-    (_, key) => path.join(tmpDir, `${key}.md`))), { cwd: tmpDir, input: phase.input, encoding: 'utf8', timeout: 10000 });
-  assert.equal(result.status, 0, result.stderr || result.error?.message);
-  assert.match(await fs.readFile(path.join(tmpDir, 'acceptanceFile.md'), 'utf8'), /preserve \{args.example\} and "quotes"/);
-  assert.match(await fs.readFile(path.join(tmpDir, 'criteriaFile.md'), 'utf8'), /Files outside the planned hint must be justified/);
+  const ids = leaves(def)[0].def.phases.map((phase) => phase.id);
+  for (const legacy of ['prepare-packet', 'preflight', 'work', 'gates', 'gates-retry', 'recheck', 'merge-gate', 'merge', 'review-correctness', 'review-guardrails', 'review-gate', 'final-cycles']) {
+    assert.equal(ids.includes(legacy), false, `${legacy} is not inlined on the worktree path`);
+  }
 });
 
-test('literal backslash-n in br descriptions does not leak into filesHint', async () => {
+test('literal backslash-n in br descriptions does not leak into the baked Files line', async () => {
   // Real defect (pi-agile-vc3 runs mx66j3qn/mx66mrdx/mx67akjt): an issue description created with
-  // escaped newlines made codeFields yield filesHint "docs/CAMPAIGN.md\\n"; trim() keeps the literal
-  // two-char sequence, gates compared the changed file against the suffixed hint and failed the
-  // leaf's own field as "file outside filesHint". The field parser must unescape literal \n.
+  // escaped newlines made codeFields yield filesHint "docs/CAMPAIGN.md\n"; the parser must unescape
+  // the literal two-char sequence. On the worktree path the unescaped hint lands in the baked
+  // taskText Files line (the last segment), never with a trailing literal \n.
   const description = 'The gates path needs evidence.\\n\\nФайлы: docs/CAMPAIGN.md\\nFiles: docs/CAMPAIGN.md\\nAcceptance: one run is recorded where a gate goes red and the leaf merges.';
   const fx = fixture([row('T-a', { description })]);
   const { def } = await fx.build({ tasks: ['T-a'] });
-  const leaf = leaves(def)[0].def;
-  assert.equal(leaf.args.filesHint.default, 'docs/CAMPAIGN.md');
-  const packet = JSON.parse(Buffer.from(leaf.phases.find((item) => item.id === 'prepare-packet').input, 'base64').toString('utf8'));
-  assert.match(packet.acceptance, /- Acceptance: one run is recorded where a gate goes red/);
-  assert.match(packet.criteria, /Files outside the planned hint must be justified/);
+  const taskText = leaves(def)[0].def.args.taskText.default;
+  assert.ok(taskText.endsWith('Files: docs/CAMPAIGN.md'), 'the baked Files line is the unescaped normalized path');
+  assert.match(taskText, /Acceptance: one run is recorded where a gate goes red and the leaf merges/);
 });
 
-test('Files: brace groups, markdown lists and quoted tokens normalize to literal paths', async () => {
+test('Files: brace groups, markdown lists and quoted tokens normalize to a literal CSV in the leaf taskText', async () => {
   const description = [
     'Implement a leaf.',
     'Files: docs/{preflight,merge-gate}.mjs,`tests/`; "extensions/other/index.ts"',
@@ -392,8 +359,9 @@ test('Files: brace groups, markdown lists and quoted tokens normalize to literal
   ].join('\n');
   const fx = fixture([row('T-brace', { description })]);
   const { def } = await fx.build({ tasks: ['T-brace'] });
-  assert.equal(leaves(def)[0].def.args.filesHint.default,
-    'docs/preflight.mjs,docs/merge-gate.mjs,tests/,extensions/other/index.ts');
+  const taskText = leaves(def)[0].def.args.taskText.default;
+  assert.ok(taskText.endsWith('Files: docs/preflight.mjs,docs/merge-gate.mjs,tests/,extensions/other/index.ts'),
+    'the baked Files line is the normalized literal CSV');
 });
 
 test('Files: prose that cannot be a path fails the launch, not the leaf gates', async () => {
@@ -509,6 +477,13 @@ test('writeCampaignReport reads the exported leaf artifact with its four fields 
   const cleaned = runPhase('cleanup', fx,
     [`TF_MVP_BRANCH=${fx.branch}`, `TF_MVP_RUN_ID=${runId}`], fx.repo, GROUP4_BASE_ENV);
   assert.equal(cleaned.status, 0, cleaned.stderr || cleaned.stdout);
+  // Group 6.2: a green integration is required for the campaign to stay merged.
+  const g4Results = path.join(fx.repo, '.pi', 'taskflows', 'results');
+  fsSync.mkdirSync(g4Results, { recursive: true });
+  fsSync.writeFileSync(path.join(g4Results, 'campaign-integration.json'), JSON.stringify({ runId, ok: true }));
+  const g4Runs = path.join(fx.repo, '.pi', 'taskflows', 'runs', 'group4-publication');
+  fsSync.mkdirSync(g4Runs, { recursive: true });
+  fsSync.writeFileSync(path.join(g4Runs, `${runId}.json`), JSON.stringify({ phases: { 'campaign-integration': { status: 'done' } } }));
   const { summary, failed } = writeCampaignReport({ repo: fx.repo, taskIds: fx.taskId, campaignName: 'group4-publication', runId });
   assert.equal(failed, false);
   assert.equal(summary.status, 'merged');
@@ -520,4 +495,58 @@ test('writeCampaignReport reads the exported leaf artifact with its four fields 
   assert.equal(row.commit, sha);
   assert.equal(row.tokens.fresh, 150);
   assert.equal(row.tokens.cacheRead, 25);
+});
+
+// === Group 6.1 (k2eg.11): each campaign leaf is an agile-focus-worktree outer def. The legacy
+// inline-leaf engine is no longer called by buildCampaignDef (its removal is task 7.2). The four
+// invariants the migration must preserve: leaf-* phase ids, notes, dependency order, result fields.
+
+const WORKTREE_PHASE_IDS = [
+  'worktree-prepare', 'focus', 'merge-agent', 'focus-merge',
+  'post-merge-gate', 'br-owner', 'br-export', 'report', 'cleanup',
+];
+
+test('each campaign leaf is an agile-focus-worktree outer def with the nine worktree phases', async () => {
+  const fx = fixture([row('T-a', { description: 'Files: a.ts\nAcceptance: implement T-a' })]);
+  const { def } = await fx.build({ tasks: ['T-a'] }, { mergeModel: 'merge/a' });
+  const leaf = leaves(def)[0];
+  assert.equal(leaf.id, 'leaf-T-a');
+  assert.equal(leaf.type, 'flow');
+  assert.equal(leaf.defTrusted, true);
+  assert.deepEqual(leaf.def.phases.map((phase) => phase.id), WORKTREE_PHASE_IDS);
+  const focus = leaf.def.phases.find((phase) => phase.id === 'focus');
+  assert.equal(focus.use, 'agile-focus', 'the nested focus flow is composed by reference');
+  const mergeAgent = leaf.def.phases.find((phase) => phase.id === 'merge-agent');
+  assert.equal(mergeAgent.model, 'merge/a', 'mergeModel reaches the merge-agent phase');
+  // The campaign bakes the leaf requirement into the def's taskText arg default (no launch args).
+  const taskText = leaf.def.args.taskText.default;
+  assert.match(taskText, /T-a/);
+  assert.match(taskText, /Acceptance: implement T-a/);
+  assert.match(taskText, /Files: a\.ts/);
+});
+
+test('campaign leaves bake the owner-decided merge model when none is supplied', async () => {
+  const fx = fixture([row('T-a')]);
+  const { def } = await fx.build({ tasks: ['T-a'] });
+  const leaf = leaves(def)[0];
+  const mergeAgent = leaf.def.phases.find((phase) => phase.id === 'merge-agent');
+  assert.equal(mergeAgent.model, 'vllm-router/qwen4-35b-a3b');
+});
+
+test('the worktree path keeps epic snapshot, notes, dependency order and the campaign tail phases', async () => {
+  const fx = fixture([
+    row('E'),
+    row('T-first', { description: 'Files: a.ts\nAcceptance: first' }),
+    row('T-later', { dependencies: [dependency('T-first')], description: 'Files: b.ts\nAcceptance: later' }),
+  ], { E: ['T-first', 'T-later'] });
+  const { def, leafIds, notes } = await fx.build({ epic: 'E' }, { mergeModel: 'merge/a' });
+  assert.deepEqual(leafIds, ['T-first', 'T-later']);
+  assert.deepEqual(leaves(def).map((phase) => phase.id), ['leaf-T-first', 'leaf-T-later']);
+  assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['leaf-T-first']);
+  for (const id of ['campaign-integration', 'campaign-guard', 'campaign-report']) {
+    assert.ok(def.phases.some((phase) => phase.id === id), `${id} phase preserved`);
+  }
+  const report = def.phases.find((phase) => phase.id === 'campaign-report');
+  assert.equal(report.final, true);
+  assert.ok(notes.every((note) => typeof note === 'string'));
 });

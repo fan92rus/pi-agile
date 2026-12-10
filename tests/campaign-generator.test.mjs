@@ -32,7 +32,7 @@ function fixture(t) {
   return { repo, build: (selection) => buildCampaignDef({ repo, testCommand: 'npm test', ...selection }, { run }) };
 }
 
-test('deduplicates explicit tasks and wires the report to the unique inline leaf', async (t) => {
+test('deduplicates explicit tasks and wires the report to the unique worktree leaf', async (t) => {
   const { build, repo } = fixture(t);
   const { def, leafIds } = await build({ tasks: ['T-A', 'T-A'] });
   assert.deepEqual(leafIds, ['T-A']);
@@ -40,7 +40,7 @@ test('deduplicates explicit tasks and wires the report to the unique inline leaf
   assert.equal(leaf.type, 'flow');
   assert.equal(leaf.defTrusted, true);
   assert.equal(leaf.use, undefined);
-  assert.equal(leaf.def.args.taskId.default, 'T-A');
+  assert.equal(leaf.def.args.issue.default, 'T-A');
   // Integration runs after the leaves merged and before the report, which surfaces its outcome.
   assert.equal(integration.id, 'campaign-integration');
   assert.deepEqual(integration.dependsOn, [leaf.id]);
@@ -61,29 +61,9 @@ test('epic selects both marker spellings without writing a campaign or leaf copy
   const { build, repo } = fixture(t);
   const { def, leafIds } = await build({ epic: 'E-1' });
   assert.deepEqual(leafIds, ['T-A', 'T-RU']);
-  assert.equal(def.phases.find((phase) => phase.id === 'leaf-T-RU').def.args.filesHint.default, 'b.mjs');
+  // Both Files:/Файлы: spellings parse into the same normalized hint, baked into the leaf taskText.
+  assert.ok(def.phases.find((phase) => phase.id === 'leaf-T-RU').def.args.taskText.default.endsWith('Files: b.mjs'));
   assert.deepEqual(fs.readdirSync(repo), []);
-});
-
-test('inline leaf uses fresh reviewers and skips clean final cycles', async (t) => {
-  const { build } = fixture(t);
-  const { def } = await build({ tasks: ['T-A'] });
-  const leaf = def.phases[0].def;
-  assert.ok(leaf.phases.find((phase) => phase.id === 'review-gate'));
-  assert.equal(leaf.phases.find((phase) => phase.id === 'fix').when, '{steps.review-gate.json.needsFix} == true');
-  const finalCycles = leaf.phases.find((phase) => phase.id === 'final-cycles');
-  assert.equal(finalCycles.when, '{steps.review-gate.json.finalCycleNeeded} == true');
-  const cycle = finalCycles.def.phases[0].def;
-  for (const flow of [leaf, cycle]) {
-    const reviewers = flow.phases.filter((phase) => phase.type === 'agent' && phase.id.startsWith('review-'));
-    assert.equal(reviewers.length, 2);
-    for (const phase of reviewers) {
-      assert.equal(phase.model, 'openai-codex/gpt-6-luna');
-      assert.equal(phase.session, undefined);
-      assert.equal(phase.cache.scope, 'cross-run');
-      assert.deepEqual(phase.cache.fingerprint, ['file:.taskflow-mvp/review-fingerprint.txt']);
-    }
-  }
 });
 
 test('fails closed on broken epic children JSON or no eligible leaves', async (t) => {

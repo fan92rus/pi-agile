@@ -374,20 +374,24 @@ test('the campaign wires the fatal leaf path to the same cleanup entry as the su
     const hook = hooks.onFail[0];
     assert.equal(hook.type, 'command');
     assert.equal(hook.run[0], 'node');
-    assert.equal(path.normalize(hook.run[1]), path.normalize(runnerScript),
-      'the hook must run the same phase-runner entry as the script phases');
+    const cleanupPhase = leaf.def.phases.find((phase) => phase.id === 'cleanup');
+    // The fatal path reuses the SAME phase-runner cleanup entry as the success-path cleanup phase.
+    assert.equal(path.normalize(hook.run[1]), path.normalize(cleanupPhase.run[1]),
+      'the hook must run the same phase-runner entry as the success path');
     assert.equal(hook.run[2], 'cleanup', 'the fatal path must reuse the cleanup phase script');
+    assert.equal(hook.run[2], cleanupPhase.run[2]);
     const env = Object.fromEntries(hook.run.slice(3).map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]));
-    assert.equal(path.normalize(env.TF_MVP_REPO), path.normalize(repo));
-    assert.equal(path.normalize(env.TF_MVP_WORKTREE_CWD), path.normalize(path.join(repo, 'wts', 'T-hook')));
-    assert.equal(env.TF_MVP_BRANCH, 'tf-campaign/T-hook');
-    assert.equal(env.TF_MVP_TASK_ID, 'T-hook');
+    // The worktree def interpolates repo/worktree/task from its args at runtime; the campaign binds
+    // the run id explicitly so tail artifacts stay run-scoped, and keeps the worktree on failure.
+    assert.equal(env.TF_MVP_REPO, '{args.repoCwd}');
+    assert.equal(env.TF_MVP_WORKTREE_CWD, '{args.worktreeCwd}');
+    assert.equal(env.TF_MVP_TASK_ID, '{args.issue}');
+    assert.equal(env.TF_MVP_BRANCH, 'tf-focus/T-hook');
     assert.match(env.TF_MVP_RUN_ID, /^[a-f0-9]{32}$/, 'the hook carries this campaign run id');
-    assert.equal(path.normalize(env.TF_MVP_MERGE_LOCK), path.normalize(path.join(repo, 'lock')));
+    assert.equal(env.TF_MVP_KEEP_WORKTREE, '1', 'a failed leaf keeps its worktree and blocker artifacts');
     // pi-agile-y0x.5: the fork kills a command hook at its 30 s default (DEFAULT_COMMAND_TIMEOUT_MS)
     // unless the action carries timeoutMs. A Windows AV/file-lock stall can keep releaseWorkspace
     // past 30 s - the exact pi-agile-9mm scenario - so the cleanup hook gets the 60 s validated cap.
-    // Removing `timeoutMs: 60000` from campaign.ts reddens the first assert.
     assert.equal(hook.timeoutMs, 60000, 'the cleanup hook must raise the fork 30 s command-hook default to 60 s');
     assert.ok(hook.timeoutMs <= 60000, 'no hook value may exceed the fork validated cap (100-60000 ms)');
   } finally {

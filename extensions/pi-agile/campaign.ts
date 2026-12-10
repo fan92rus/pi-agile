@@ -6,13 +6,14 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as inlineLeaf from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
-import type { LeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 import { installedHotPathScope } from "../../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs";
-import { parseResumeCheckpoint, resumePlan } from "../../docs/plans/taskflow-pilot/mvp/scripts/lib/resume-plan.mjs";
+import { buildAgileFocusWorktreeDef } from "../../docs/plans/taskflow-pilot/agile-focus-worktree.ts";
 import { listChildIds, readEpic, runBr, showIssues, type BrIssue, type BrRunner } from "./br.ts";
 import { packageRoot, readVersion } from "./taskflow-install.ts";
 
-const { buildLeaf, codeFields, loadTemplates, safeId } = inlineLeaf;
+// The legacy inline-leaf engine (buildLeaf/loadTemplates) is no longer called by buildCampaignDef;
+// its removal is task 7.2. codeFields/safeId still own the leaf field parsing and id validation.
+const { codeFields, safeId } = inlineLeaf;
 
 export { buildQueuedLeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 
@@ -21,6 +22,9 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
   testCommand: string;
   workModels?: string[];
   reviewerModel?: string;
+  /** Model id for each leaf's merge-agent phase (agile-focus-worktree 6.1). Validated at launch;
+   *  when absent the owner-decided DEFAULT_MERGE_MODEL is baked into the leaf def. */
+  mergeModel?: string;
   concurrency?: number;
   worktreeRoot?: string;
   mergeLock?: string;
@@ -33,6 +37,10 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
 const pilotDir = fileURLToPath(new URL("../../docs/plans/taskflow-pilot/", import.meta.url));
 const slash = (value: string) => value.replaceAll("\\", "/");
 const phaseRunnerScript = slash(path.join(pilotDir, "mvp", "scripts", "phase-runner.mjs"));
+
+// Owner decision (agile-focus-worktree design, 2026-12-09): the merge agent runs on
+// vllm-router/qwen4-35b-a3b. A campaign that does not pass an explicit mergeModel uses it.
+const DEFAULT_MERGE_MODEL = "vllm-router/qwen4-35b-a3b";
 
 type Leaf = Pick<BrIssue, "id" | "title"> & ReturnType<typeof codeFields>;
 
@@ -238,101 +246,60 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   // Tail diagnostics are keyed by campaign launch, so a later rerun cannot erase or
   // inherit an earlier run's failure artifact for the same br id.
   const tailRunId = randomUUID().replaceAll("-", "");
-  const mergeLock = slash(path.resolve(input.mergeLock ?? path.join(tmpdir(), `tf-leaf-mvp-merge-${repoKey}.lock`)));
-  const templates = await loadTemplates();
-  const currentDiffHash = (worktree: string) => {
-    if (diffSha256) return diffSha256();
-    const result = spawnSync("git", ["diff", "--binary", "HEAD"], { cwd: worktree, encoding: "utf8", shell: false, windowsHide: true });
-    if (result.status !== 0) return undefined;
-    return createHash("sha256").update(result.stdout).digest("hex");
-  };
-  const readResume = (worktree: string) => {
-    try {
-      const head = (headSha?.() ?? spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8", shell: false, windowsHide: true }).stdout.trim());
-      if (!head || !fs.existsSync(worktree)) return { verdict: "full", reason: "no worktree or main SHA" };
-      const meta = path.join(worktree, ".taskflow-mvp");
-      const read = (name: string) => fs.existsSync(path.join(meta, name)) ? fs.readFileSync(path.join(meta, name), "utf8") : null;
-      let reviewGate: unknown = null;
-      try { const raw = read("review-gate.json"); reviewGate = raw ? JSON.parse(raw) : null; } catch { reviewGate = null; }
-      const checkpoint = parseResumeCheckpoint(read("resume-checkpoint.json"));
-      const resume = resumePlan({
-        checkpoint,
-        gatesLog: read("gates.log") ?? "",
-        reviewGate,
-        mainSha: head,
-      });
-      if (resume.verdict.startsWith("resume at ") && checkpoint?.diffSha256) {
-        const current = currentDiffHash(worktree);
-        if (!current || current !== checkpoint.diffSha256) return { verdict: "full", reason: "checkpoint diff changed" };
-      }
-      return resume;
-    } catch {
-      // Hot launch path: a doubt about a resume artifact must degrade to an honest full restart.
-      return { verdict: "full", reason: "resume probe failed" };
-    }
-  };
+  // Group 6.1 (k2eg.11): each leaf is now an agile-focus-worktree outer def. The nested focus flow
+  // runs on its baked model; the merge agent uses the caller's mergeModel (owner-decided default when
+  // absent). The campaign's own mergeLock input and the resume/inline-leaf machinery are NOT used on
+  // this path: the outer def carries its own merge lock and failure hook. input.mergeLock and
+  // input.brBin remain on CampaignInput for the legacy inline path only (removal is task 7.2).
+  const mergeModel = input.mergeModel?.trim() || DEFAULT_MERGE_MODEL;
+  const flowSource = slash(path.join(pilotDir, "agile-focus.json"));
   const phaseId = (id: string) => `leaf-${id}`;
-  const phases: LeafDef["phases"] = ordered.map((leaf, index) => {
-    const model = workModels[index % workModels.length];
-    const packetDir = slash(path.join(tmpdir(), `pi-agile-packets-${repoKey}`, leaf.id));
-    const sessionId = `tf-leaf-mvp-${leaf.id}`;
+  // Run-scoped leaf artifacts (prepare exclusions, report/br-export/cleanup and the failure hook)
+  // stay keyed by this campaign's tailRunId, exactly as the legacy path baked it, so campaign-report
+  // finds each leaf's result.<tailRunId>.json. The outer def otherwise relies on phase-runner
+  // run-id derivation; this explicit binding wins and preserves the campaign-report contract.
+  const bindRunId = (run: string[] | undefined) => (run ? [...run, `TF_MVP_RUN_ID=${tailRunId}`] : run);
+  const phases: Array<Record<string, unknown>> = ordered.map((leaf) => {
     const worktreeCwd = slash(path.join(root, leaf.id));
-    const branch = `tf-campaign/${leaf.id}`;
-    const def = buildLeaf(leaf, templates, {
-      repo, mergeLock, taskId: leaf.id, filesHint: leaf.filesHint, runId: tailRunId,
-      ...(input.brBin?.trim() ? { brBin: input.brBin.trim() } : {}),
-      worktreeCwd, branch,
-      acceptanceFile: `${packetDir}/acceptance.md`, criteriaFile: `${packetDir}/criteria.md`,
-      testCommand: input.testCommand, sessionId: `${sessionId}-worker`, plannerSessionId: `${sessionId}-planner`,
-      queueParent: epic ?? "", plannerModel: model, flowProjectRoot: repo, tailRunId,
-    }, model, reviewerModel, false, input.debug === true);
-    const resume = readResume(worktreeCwd);
-    if (resume.verdict.startsWith("resume at ") && resume.runId) {
-      const kept = new Set(["prepare-packet", "preflight", "gates", "gates-retry", "recheck", "merge-gate", "merge", "br-owner", "br-export", "report", "cleanup"]);
-      def.phases = def.phases
-        .filter((phase) => kept.has(phase.id))
-        .map((phase) => ({ ...phase, dependsOn: (phase.dependsOn ?? []).filter((dependency: string) => kept.has(dependency)) }));
-      const override = (id: string, prefix: string, value: string) => {
-        const phase = def.phases.find((candidate) => candidate.id === id);
-        if (!phase?.run) return;
-        const index = phase.run.findIndex((entry: string) => entry.startsWith(prefix));
-        if (index === -1) phase.run.push(`${prefix}${value}`);
-        else phase.run[index] = `${prefix}${value}`;
-      };
-      override("preflight", "TF_MVP_RESUME_RUN_ID=", resume.runId);
-      override("merge-gate", "TF_MVP_REVIEW_GATE_JSON=", JSON.stringify(resume.reviewGate));
-      override("merge-gate", "TF_MVP_FINAL_CYCLE_JSON=", JSON.stringify({ done: true, blockers: [] }));
-      override("report", "TF_MVP_RESUMED_FROM=", resume.phase);
-      notes.push(`resumed ${leaf.id} at ${resume.phase} (checkpoint ${resume.runId})`);
-    }
-    // The engine's finally for a fatal leaf (pi-agile-y0x.1): a terminal onFail hook fires when
-    // the leaf run ends failed, and its command re-runs the SAME cleanup entry the success path
-    // uses (phase-runner -> cleanup.mjs -> releaseWorkspace), so a phase that dies mid-leaf can
-    // no longer leak a locked worktree + tf-campaign branch that kills the next run with
-    // 'branch already exists' (pi-agile-9mm / pi-agile-vae, 2026-12-04). Hook failures never change
-    // the run status, releaseWorkspace tolerates already-absent state, and when the success path
-    // already released, the second release is a no-op.
-    // timeoutMs: 60000 (pi-agile-y0x.5): command hooks default to a 30 s kill (fork hooks.ts,
-    // DEFAULT_COMMAND_TIMEOUT_MS), and a Windows AV/file-lock stall can keep releaseWorkspace past
-    // that — exactly the pi-agile-9mm scenario — so the cleanup gets the validated cap (100–60000 ms).
-    (def as LeafDef & { hooks?: { onFail: { type: "command"; run: string[]; timeoutMs?: number }[] } }).hooks = {
-      onFail: [{
-        type: "command",
-        timeoutMs: 60000,
-        run: [
-          "node", phaseRunnerScript, "cleanup",
-          `TF_MVP_REPO=${repo}`,
-          `TF_MVP_WORKTREE_CWD=${worktreeCwd}`,
-          `TF_MVP_BRANCH=${branch}`,
-          `TF_MVP_TASK_ID=${leaf.id}`,
-          `TF_MVP_RUN_ID=${tailRunId}`,
-          `TF_MVP_MERGE_LOCK=${mergeLock}`,
-          // A failed leaf keeps its worktree and blocker artifacts; cleanup removes its own
-          // prepare exclusions and writes the durable pointer instead of releasing the workspace.
-          'TF_MVP_KEEP_WORKTREE=1',
-        ],
-      }],
+    // The blocker mirror lives beside the worktree, never inside it: focus must not mutate its own
+    // worktree through the blocker mirror.
+    const blockerDir = slash(path.join(root, `${leaf.id}-blockers`));
+    const taskText = [
+      leaf.title,
+      leaf.description,
+      `Acceptance: ${leaf.acceptance}`,
+      leaf.filesHint ? `Files: ${leaf.filesHint}` : "",
+    ].filter(Boolean).join("\n\n");
+    const def = buildAgileFocusWorktreeDef({
+      issue: leaf.id,
+      repoCwd: repo,
+      worktreeCwd,
+      blockerDir,
+      gateCommand: input.testCommand.trim(),
+      planSeed: "",
+      openspecSlug: "",
+      taskText,
+      flowSource,
+      mergeModel,
+      push: false,
+    });
+    // The outer def declares its args but does not bake launch values into defaults (the direct
+    // launch passes them at runtime). The campaign embeds the def inline with no launch args, so the
+    // values are baked into the arg defaults here — the same mechanism the legacy buildLeaf used —
+    // letting resolveArgs fall back to them for every {args.*} token in the nested phases.
+    const baked: Record<string, unknown> = {
+      issue: leaf.id, repoCwd: repo, worktreeCwd, blockerDir,
+      gateCommand: input.testCommand.trim(), taskText, flowSource, mergeModel,
     };
+    for (const [key, value] of Object.entries(baked)) {
+      const spec = (def.args as Record<string, { default?: unknown }> | undefined)?.[key];
+      if (spec) spec.default = value;
+    }
+    for (const id of ["worktree-prepare", "report", "br-export", "cleanup"]) {
+      const phase = def.phases.find((candidate) => candidate.id === id);
+      if (phase?.run) phase.run = bindRunId(phase.run);
+    }
+    for (const hook of def.hooks?.onFail ?? []) hook.run = bindRunId(hook.run);
     return { id: phaseId(leaf.id), type: "flow", def, defTrusted: true, output: "json", dependsOn: blockers.get(leaf.id)!.map(phaseId) };
   });
   // Integration runs once, after every leaf merged: the RPC/live-campaign tests spawn real pi

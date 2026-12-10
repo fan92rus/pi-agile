@@ -91,7 +91,9 @@ test('a leaf without Files is accepted when the wave is serial', async () => {
   assert.equal(planResult.args.brTasks.find((t) => t.id === 'L-no-files').files_hint, '');
   const { def } = await campaignFixture({ 'L-no-files': leaf })({ concurrency: 1 });
   const leafDef = def.phases.find((phase) => phase.type === 'flow');
-  assert.equal(leafDef.def.args.filesHint.default, '');
+  // The worktree path bakes the leaf fields into the taskText arg (no separate filesHint arg).
+  assert.ok(!leafDef.def.args.taskText.default.includes('Files:'), 'a leaf without Files carries no Files line');
+  assert.ok(leafDef.def.args.taskText.default.includes('Acceptance: derive files from the call graph'));
   await assert.rejects(campaignFixture({ 'L-no-files': leaf })({ concurrency: 2 }),
     /no Files:\/Файлы: hint cannot run with maxParallel 2; use maxParallel 1/);
 });
@@ -188,12 +190,14 @@ test('campaign and launch produce identical filesHint/acceptance for the same de
     assert.equal(engineLeaf.files_hint, expected.filesHint, `form ${index} launch files_hint`);
     assert.equal(engineLeaf.acceptance, expected.acceptance, `form ${index} launch acceptance`);
     assert.equal(engineLeaf.measure, expected.measure, `form ${index} launch measure`);
-    // the campaign path (buildCampaignDef -> buildLeaf -> packet) reads the same values
+    // the campaign path (buildCampaignDef -> agile-focus-worktree outer def) bakes the same values
     const { def } = await campaignFixture({ [`L-id-${index}`]: leaf })();
     const flow = def.phases.find((phase) => phase.type === 'flow');
-    assert.equal(flow.def.args.filesHint.default, expected.filesHint, `form ${index} campaign filesHint`);
-    const packet = JSON.parse(Buffer.from(flow.def.phases.find((p) => p.id === 'prepare-packet').input, 'base64').toString('utf8'));
-    assert.ok(packet.acceptance.includes(`- Acceptance: ${expected.acceptance}`), `form ${index} campaign acceptance`);
+    const taskText = flow.def.args.taskText.default;
+    if (expected.filesHint) {
+      assert.ok(taskText.endsWith(`Files: ${expected.filesHint}`), `form ${index} campaign Files line`);
+    }
+    assert.ok(taskText.includes(`Acceptance: ${expected.acceptance}`), `form ${index} campaign acceptance`);
   }
 });
 

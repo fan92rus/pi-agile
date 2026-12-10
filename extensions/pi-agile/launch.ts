@@ -343,6 +343,7 @@ export async function runLaunch(
   try {
     const { def, leafIds, notes } = await buildCampaignDef({
       epic, repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel, concurrency: input.maxParallel,
+      ...(mergeModel ? { mergeModel } : {}),
       ...(input.brBin?.trim() ? { brBin: input.brBin.trim() } : {}),
       debug,
     }, { run: opts.run });

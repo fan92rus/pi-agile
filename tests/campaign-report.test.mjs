@@ -41,9 +41,13 @@ test('campaign report prints a merged summary and writes the campaign artifact',
   try {
     const results = path.join(repo, '.pi', 'taskflows', 'results');
     fs.mkdirSync(results, { recursive: true });
-    fs.writeFileSync(path.join(results, 'T-OK.json'), JSON.stringify(result('merged')));
+    fs.writeFileSync(path.join(results, 'T-OK.run-ok.json'), JSON.stringify(result('merged')));
+    fs.writeFileSync(path.join(results, 'campaign-integration.json'), JSON.stringify({ runId: 'run-ok', ok: true }));
+    const okRuns = path.join(repo, '.pi', 'taskflows', 'runs', 'wave-ok');
+    fs.mkdirSync(okRuns, { recursive: true });
+    fs.writeFileSync(path.join(okRuns, 'run-ok.json'), JSON.stringify({ phases: { 'campaign-integration': { status: 'done' } } }));
 
-    const runResult = run(repo, 'T-OK', 'wave-ok');
+    const runResult = run(repo, 'T-OK', 'wave-ok', undefined, 'run-ok');
     assert.equal(runResult.status, 0, runResult.stderr);
     const printed = JSON.parse(runResult.stdout);
     assert.equal(printed.status, 'merged');
@@ -68,6 +72,10 @@ test('campaign report reads the result stamped for this campaign only', () => {
     fs.writeFileSync(path.join(results, 'T.run-a.json'), JSON.stringify(result('failed')));
     fs.writeFileSync(path.join(results, 'T.run-b.json'), JSON.stringify(result('merged')));
     fs.writeFileSync(path.join(results, 'T.json'), JSON.stringify(result('failed')));
+    fs.writeFileSync(path.join(results, 'campaign-integration.json'), JSON.stringify({ runId: 'run-b', ok: true }));
+    const stampRuns = path.join(repo, '.pi', 'taskflows', 'runs', 'wave');
+    fs.mkdirSync(stampRuns, { recursive: true });
+    fs.writeFileSync(path.join(stampRuns, 'run-b.json'), JSON.stringify({ phases: { 'campaign-integration': { status: 'done' } } }));
 
     const b = run(repo, 'T', 'wave', undefined, 'run-b');
     assert.equal(b.status, 0, b.stderr);
@@ -90,15 +98,16 @@ test('campaign report backfills token usage from the run state', () => {
   try {
     const results = path.join(repo, '.pi', 'taskflows', 'results');
     fs.mkdirSync(results, { recursive: true });
-    const leafFile = path.join(results, 'T-OK.json');
+    const leafFile = path.join(results, 'T-OK.run-tok.json');
     fs.writeFileSync(leafFile, JSON.stringify({ ...result('merged'), freshTokens: 999, cacheReadTokens: 999 }));
+    fs.writeFileSync(path.join(results, 'campaign-integration.json'), JSON.stringify({ runId: 'run-tok', ok: true }));
     const runs = path.join(flowRoot, '.pi', 'taskflows', 'runs', 'wave-tokens');
     fs.mkdirSync(runs, { recursive: true });
-    fs.writeFileSync(path.join(runs, 'run.json'), JSON.stringify({
-      phases: { 'leaf-T-OK': { usage: { input: 100, output: 20, cacheRead: 300 } } },
+    fs.writeFileSync(path.join(runs, 'run-tok.json'), JSON.stringify({
+      phases: { 'leaf-T-OK': { usage: { input: 100, output: 20, cacheRead: 300 } }, 'campaign-integration': { status: 'done' } },
     }));
 
-    const runResult = run(repo, 'T-OK', 'wave-tokens', flowRoot);
+    const runResult = run(repo, 'T-OK', 'wave-tokens', flowRoot, 'run-tok');
     assert.equal(runResult.status, 0, runResult.stderr);
     const printed = JSON.parse(runResult.stdout);
     assert.deepEqual(printed.tokens, { fresh: 120, cacheRead: 300 });
@@ -118,15 +127,16 @@ test('campaign report overrides stale tokens even when actual usage is zero', ()
   try {
     const results = path.join(repo, '.pi', 'taskflows', 'results');
     fs.mkdirSync(results, { recursive: true });
-    const leafFile = path.join(results, 'T-ZERO.json');
+    const leafFile = path.join(results, 'T-ZERO.run-zero.json');
     fs.writeFileSync(leafFile, JSON.stringify({ ...result('merged'), freshTokens: 999, cacheReadTokens: 999 }));
+    fs.writeFileSync(path.join(results, 'campaign-integration.json'), JSON.stringify({ runId: 'run-zero', ok: true }));
     const runs = path.join(flowRoot, '.pi', 'taskflows', 'runs', 'wave-zero');
     fs.mkdirSync(runs, { recursive: true });
-    fs.writeFileSync(path.join(runs, 'run.json'), JSON.stringify({
-      phases: { 'leaf-T-ZERO': { usage: { input: 0, output: 0, cacheRead: 0 } } },
+    fs.writeFileSync(path.join(runs, 'run-zero.json'), JSON.stringify({
+      phases: { 'leaf-T-ZERO': { usage: { input: 0, output: 0, cacheRead: 0 } }, 'campaign-integration': { status: 'done' } },
     }));
 
-    const runResult = run(repo, 'T-ZERO', 'wave-zero', flowRoot);
+    const runResult = run(repo, 'T-ZERO', 'wave-zero', flowRoot, 'run-zero');
     assert.equal(runResult.status, 0, runResult.stderr);
     const printed = JSON.parse(runResult.stdout);
     assert.deepEqual(printed.tasks[0].tokens, { fresh: 0, cacheRead: 0 });
@@ -239,8 +249,11 @@ test('campaign report rejects stale integration evidence when current phase was 
     }));
 
     const output = run(repo, 'T-OK', 'wave-stale', flowRoot, 'run-current');
-    assert.equal(output.status, 0, output.stderr);
-    const integration = JSON.parse(output.stdout).integration;
+    // Group 6.2: a stale/skipped integration now folds into a failed campaign, not a merged one.
+    assert.equal(output.status, 1, output.stderr);
+    const printed = JSON.parse(output.stdout);
+    assert.equal(printed.status, 'failed');
+    const integration = printed.integration;
     assert.equal(integration.ok, false);
     assert.match(integration.reason, /did not complete successfully/);
     assert.doesNotMatch(JSON.stringify(integration), /3\/3 passing/);
@@ -310,10 +323,14 @@ test('campaign report surfaces operator WIP retained in a stash (2026-12-03)', (
     const results = path.join(repo, '.pi', 'taskflows', 'results');
     fs.mkdirSync(results, { recursive: true });
     const stash = { status: 'stash-retained', reason: 'conflict', wip: ['main.txt'], recover: 'git stash pop' };
-    fs.writeFileSync(path.join(results, 'T-STASH.json'), JSON.stringify({ ...result('merged'), operatorStash: stash }));
-    fs.writeFileSync(path.join(results, 'T-CLEAN.json'), JSON.stringify(result('merged')));
+    fs.writeFileSync(path.join(results, 'T-STASH.run-stash.json'), JSON.stringify({ ...result('merged'), operatorStash: stash }));
+    fs.writeFileSync(path.join(results, 'T-CLEAN.run-stash.json'), JSON.stringify(result('merged')));
+    fs.writeFileSync(path.join(results, 'campaign-integration.json'), JSON.stringify({ runId: 'run-stash', ok: true }));
+    const stashRuns = path.join(repo, '.pi', 'taskflows', 'runs', 'wave-stash');
+    fs.mkdirSync(stashRuns, { recursive: true });
+    fs.writeFileSync(path.join(stashRuns, 'run-stash.json'), JSON.stringify({ phases: { 'campaign-integration': { status: 'done' } } }));
 
-    const runResult = run(repo, 'T-STASH,T-CLEAN', 'wave-stash');
+    const runResult = run(repo, 'T-STASH,T-CLEAN', 'wave-stash', undefined, 'run-stash');
     assert.equal(runResult.status, 0, runResult.stderr);
     const printed = JSON.parse(runResult.stdout);
     assert.equal(printed.status, 'merged');
