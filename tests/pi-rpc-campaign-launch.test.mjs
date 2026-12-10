@@ -158,6 +158,35 @@ function fixtureReply({ model: id, messages, tools }) {
     reply = { summary: "no changes required", filesChanged: [], decisions: ["gate was green"] };
   } else if (id === "review" && /^Task: Fresh (adversarial correctness|guardrail) review/.test(content)) {
     reply = { verdict: "pass", blockers: [], evidence: [`${fixture.repo.file}:1`] };
+  } else if (id === "qwen4-35b-a3b") {
+    // The provisioned agile-focus def and the campaign DEFAULT_MERGE_MODEL bake
+    // vllm-router/qwen4-35b-a3b. Match against the whole history: follow-up turns
+    // carry a tool result as the last message, not the task text.
+    const history = messages
+      .map((m) => (typeof m.content === "string" ? m.content : m.content?.map((p) => p.text || "").join("\n") ?? ""))
+      .join("\n");
+    const toolTurns = messages.filter((m) => m.role === "tool").length;
+    if (history.includes("You are the retained PLANNER session")) {
+      reply = "Plan: update feature.txt to the fixture 'after' content, then run the gate. Files: feature.txt.";
+    } else if (/Fresh adversarial review\. Review this plan/.test(history)) {
+      reply = { verdict: "pass", blockers: [] };
+    } else if (history.includes("You are the retained WORK session")) {
+      // The nested worker applies the change in the worktree and runs the gate there
+      // (the campaign-report gate assertion pins the worktree cwd).
+      if (toolTurns === 0) return call("write", { path: fixture.repo.file, content: fixture.repo.after });
+      if (toolTurns === 1) return call("bash", { command: fixture.repo.testCommand });
+      reply = { summary: "Updated fixture feature", filesChanged: [fixture.repo.file], decisions: [] };
+    } else if (/Fresh adversarial review\. Requirements source/.test(history)) {
+      reply = { verdict: "pass", blockers: [] };
+    } else if (history.includes("Summarize the accepted focus run")) {
+      reply = "Focus run complete: plan and work reviews passed with no blockers; feature.txt updated and gated.";
+    } else if (history.includes("You decide every textual and semantic conflict")) {
+      // merge-agent: record the decisions focus-merge consumes, then hand back the JSON verdict.
+      if (toolTurns === 0) return call("write", { path: ".taskflow-mvp/focus-merge-decisions.json", content: JSON.stringify({ verdict: "pass", decisions: [] }) });
+      reply = { verdict: "pass", decisions: [], commit: "", conflicts: [], gates: [], pushed: false };
+    } else {
+      assert.fail(`Unexpected qwen4-35b-a3b request: ${content?.slice(0, 180)}`);
+    }
   } else {
     assert.fail(`Unexpected model request for ${id}: ${content?.slice(0, 180)}`);
   }
@@ -307,12 +336,35 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
   await Promise.all([noHooks, tmp, path.join(agentDir, "agents")].map((dir) => fs.mkdir(dir, { recursive: true })));
   await Promise.all(["executor-code", "worker", "reviewer"].map((name) => fs.writeFile(path.join(agentDir, "agents", `${name}.md`),
     `---\nname: ${name}\ndescription: Deterministic campaign test agent\n---\nUse the fixture model.\n`)));
+  // Provision the saved flow 'agile-focus' into the test's taskflow store so the campaign leaf's
+  // focus phase (use: "agile-focus") resolves at validation and runtime. Write into the
+  // TASKFLOW_AGENT_DIR user store (<agentDir>/taskflows/, cwd-independent) — never the machine's
+  // real ~/.pi/agent/taskflows, so the test passes on any machine. Def comes from the shipped
+  // docs/plans/taskflow-pilot/agile-focus.json; the meta is a store-format sidecar (optional for
+  // loading, written to match the on-disk format).
+  const focusDefRaw = await fs.readFile(path.join(repoRoot, "docs", "plans", "taskflow-pilot", "agile-focus.json"), "utf8");
+  const focusDef = JSON.parse(focusDefRaw);
+  const focusMeta = {
+    schemaVersion: 1,
+    phaseSignature: focusDef.phases.map((p) => p.type).join("\u2192"),
+    phaseCount: focusDef.phases.length,
+    agentUsage: [...new Set(focusDef.phases.map((p) => p.agent).filter(Boolean))].sort(),
+    generality: 0, reuseCount: 0, lastUsedAt: null, createdAt: Date.now(),
+    version: 1, embedding: null, embeddedAt: null,
+  };
+  await fs.mkdir(path.join(agentDir, "taskflows"), { recursive: true });
+  await fs.writeFile(path.join(agentDir, "taskflows", "agile-focus.json"), focusDefRaw);
+  await fs.writeFile(path.join(agentDir, "taskflows", "agile-focus.meta.json"), JSON.stringify(focusMeta, null, 2) + "\n");
   await Promise.all([
     fs.writeFile(preload, preloadSource(agentDir)),
     fs.writeFile(tracker, trackerSource),
     fs.writeFile(path.join(root, "gitconfig"), ""),
     fs.writeFile(path.join(agentDir, "models.json"), JSON.stringify({ providers: {
       "campaign-fixture": { baseUrl, api: "openai-completions", apiKey: "fixture", models: ["rpc", "work", "review"].map((id) => ({ id })) },
+      // The provisioned agile-focus def and the default merge model bake
+      // vllm-router/qwen4-35b-a3b; the fixture server answers any model, so the
+      // provider only needs to exist for runtime model resolution.
+      "vllm-router": { baseUrl, api: "openai-completions", apiKey: "fixture", models: [{ id: "qwen4-35b-a3b" }] },
     } })),
     fs.writeFile(path.join(agentDir, "settings.json"), JSON.stringify({ modelsAutoUpdate: false, retry: { enabled: false } })),
     // The bundle seeds main with .gitignore, feature.txt, and gate.cjs.
