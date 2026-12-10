@@ -112,7 +112,13 @@ test("script phases use the existing phase-runner and carry the merge lock where
   assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_WORKTREE=")), "nine-phase cleanup binds no retention variable");
   assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_REASON=")), "nine-phase cleanup binds no retention reason");
   assert.equal(phase("merge-agent").model, sampleInput.mergeModel, "merge agent uses mergeModel");
-  assert.deepEqual(phase("merge-agent").tools, ["bash", "read", "write", "edit", "intercom", "contact_supervisor"]);
+  assert.deepEqual(phase("merge-agent").tools, ["bash", "read", "write", "edit", "intercom", "contact_supervisor", "ctx_read", "ctx_grep", "ctx_find", "ctx_ls", "ctx_shell", "ffgrep", "fffind"]);
+  // The decisions schema must be pinned in the prompt: focus-merge rejects any decision
+  // without non-empty `file` and `evidence` (smoke campaign mxht3b70 died on an agent-invented
+  // decision shape without `file`).
+  assert.ok(phase("merge-agent").task.includes("non-empty string"), "merge-agent prompt must pin the decision schema");
+  assert.ok(phase("merge-agent").task.includes("`file`"), "merge-agent prompt must name the decision file key");
+  assert.ok(phase("merge-agent").task.includes("`evidence`"), "merge-agent prompt must name the decision evidence key");
 });
 
 test("cwd split keeps pre-merge phases in the worktree and post-merge phases in the repo", () => {
