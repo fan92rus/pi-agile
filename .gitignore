@@ -25,6 +25,10 @@ Thumbs.db
 .dolt/
 *.db
 .beads-credential-key
+.br-wal-index-*/
+.br_recovery/
+.br_history/
+*.tmp
 
 # Stryker sandboxes (npm run mutation)
 .stryker-tmp/

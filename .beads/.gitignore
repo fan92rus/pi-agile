@@ -53,6 +53,12 @@ dolt-server.activity
 # Corrupt backup directories (created by bd doctor --fix recovery)
 *.corrupt.backup/
 
+# br runtime hygiene (pi-agile-worktree-impl-k2eg.12): WAL index, recovery journals, history exports, temp files
+.br-wal-index-*/
+.br_recovery/
+.br_history/
+*.tmp
+
 # Backup data (auto-exported JSONL, local-only)
 backup/
 
