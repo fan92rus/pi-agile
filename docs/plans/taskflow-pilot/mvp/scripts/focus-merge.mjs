@@ -40,7 +40,9 @@ function readDecisions(worktree) {
   try { parsed = JSON.parse(readFileSync(file, 'utf8')); }
   catch (error) { throw new Error(`focus-merge-decisions.json is not valid JSON: ${error.message}`); }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('focus-merge-decisions.json must be a JSON object');
-  if (typeof parsed.verdict !== 'string' || !parsed.verdict.trim()) throw new Error('focus-merge-decisions.json verdict must be a non-empty string');
+  if (typeof parsed.verdict !== 'string' || !parsed.verdict.trim()) {
+    throw new Error(`focus-merge-decisions.json must be the merge agent's returned verdict object with top-level keys verdict, decisions, commit, conflicts, gates, pushed; got top-level keys: ${Object.keys(parsed).join(', ') || '(none)'}`);
+  }
   if (!Array.isArray(parsed.decisions)) throw new Error('focus-merge-decisions.json decisions must be an array');
   for (const [index, decision] of parsed.decisions.entries()) {
     if (!decision || typeof decision !== 'object' || Array.isArray(decision)) throw new Error(`focus-merge-decisions.json decisions[${index}] must be an object`);

@@ -119,6 +119,13 @@ test("script phases use the existing phase-runner and carry the merge lock where
   assert.ok(phase("merge-agent").task.includes("non-empty string"), "merge-agent prompt must pin the decision schema");
   assert.ok(phase("merge-agent").task.includes("`file`"), "merge-agent prompt must name the decision file key");
   assert.ok(phase("merge-agent").task.includes("`evidence`"), "merge-agent prompt must name the decision evidence key");
+  // Smoke campaign mxhwtx1x died a third time on the merge-agent file shape: the model wrote a
+  // rich object without top-level verdict. The phase now carries an expect schema plus retry so a
+  // malformed RETURN is caught at the phase boundary, and the prompt demands a verbatim copy.
+  assert.equal(phase("merge-agent").onBlock, "retry", "merge-agent retries on a contract violation");
+  assert.equal(phase("merge-agent").retry?.max, 3, "merge-agent retry cap is 3");
+  assert.deepEqual(phase("merge-agent").expect?.required, ["verdict", "decisions"], "merge-agent expect pins verdict+decisions");
+  assert.ok(phase("merge-agent").task.includes("verbatim"), "merge-agent prompt must demand a verbatim file copy");
 });
 
 test("cwd split keeps pre-merge phases in the worktree and post-merge phases in the repo", () => {
