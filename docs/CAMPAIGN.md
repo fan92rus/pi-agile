@@ -31,6 +31,15 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    Planners therefore return `ready` with empty `createdIds`; follow-ups are filed by the lead after
    the campaign.
 
+### Push is opt-in on the worktree path (`TF_MVP_PUSH`)
+
+Campaigns whose leaves run through the `agile-focus-worktree` path default to local. A migrated
+campaign without `push` bakes `TF_MVP_PUSH=0` into every leaf's br-export phase at build time: the
+remote stays unchanged until publication is opted into explicitly with `push: true`
+(`TF_MVP_PUSH=1`). The gate is a named env variable in `br-export.mjs`: absent keeps the legacy
+remote-probe behavior (push only when a remote exists), `0` suppresses push, `1` pushes after the
+br boundary gate, and any other value fails the phase naming `TF_MVP_PUSH`.
+
 ### Windows: the Pi CLI entry
 
 A detached campaign runs `detached-runner.js`, not `pi`, so Taskflow cannot infer the CLI from its

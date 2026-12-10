@@ -64,6 +64,26 @@ try {
     console.log(`CLEANUP: gates log absent; skipping copy (${gatesLog})`);
   }
 
+  // Evidence artifacts (agile-focus-worktree 4.2): the merge agent's decisions and the conflict
+  // artifacts must survive the worktree release. Absent files are skipped with a log line, never
+  // fatal — merge-resolution.json is written only by the legacy merge and merge-conflict.json only
+  // on the unresolved-conflict path, so their absence is normal. Exported BEFORE exclusion removal
+  // and release, so keep mode retains the pointer AND the evidence.
+  for (const name of ['focus-merge-decisions.json', 'merge-conflict.json', 'merge-resolution.json']) {
+    const source = path.join(worktree, '.taskflow-mvp', name);
+    if (!fs.existsSync(source)) {
+      console.log(`CLEANUP: evidence artifact absent; skipping copy (${source})`);
+      continue;
+    }
+    fs.mkdirSync(resultsDir, { recursive: true });
+    const destination = path.join(resultsDir, `${taskId}.${runId}.${name}`);
+    fs.copyFileSync(source, destination);
+    if (!fs.readFileSync(destination).equals(fs.readFileSync(source))) {
+      throw new Error(`evidence artifact copy verification failed: ${name}`);
+    }
+    console.log(`CLEANUP: evidence artifact exported (${destination})`);
+  }
+
   // Prepare wrote marker-bounded entries into the common info/exclude. Both the success path and
   // TF_MVP_KEEP_WORKTREE=1 remove ONLY those blocks first; operator lines and other tasks stay.
   // Run-scoped removal (agile-focus-worktree 10.2): with TF_MVP_RUN_ID bound (explicit or the

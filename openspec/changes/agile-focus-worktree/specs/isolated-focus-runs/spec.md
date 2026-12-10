@@ -200,17 +200,28 @@ The system MUST close the br issue in a dedicated boundary phase only after the 
 
 ### Requirement: Leaf result and decision artifacts survive cleanup
 
-The system MUST write `result.json` and `result.<runId>.json` with `status`, `merged`, `brClosed` and `commit`, copy the run-scoped result to the shared results directory and export `focus-merge-decisions.json`, `merge-conflict.json` and `merge-resolution.json` before releasing the worktree.
+The system MUST write `result.json` and `result.<runId>.json` with `status`, `merged`, `brClosed` and `commit`, bind `freshTokens` and `cacheReadTokens` from the outer leaf run state when usage exists, copy the run-scoped result to the shared results directory and export `focus-merge-decisions.json`, `merge-conflict.json` and `merge-resolution.json` before releasing the worktree, verifying byte equality of every copy.
 
 #### Scenario: Successful cleanup
 
 - **WHEN** a leaf completes and success cleanup runs
-- **THEN** both result files are written, the run-scoped result and named decision/conflict artifacts are in the shared results directory, and the worktree and branch are removed only afterwards
+- **THEN** both result files are written, the run-scoped result and named decision/conflict artifacts are in the shared results directory byte-identical to their worktree sources, and the worktree and branch are removed only afterwards
 
 #### Scenario: Conflicted success
 
 - **WHEN** a leaf succeeds after conflicts
 - **THEN** the exported decision and conflict artifacts still name every resolution and its evidence after cleanup
+
+#### Scenario: Token fields come from the outer leaf run state
+
+- **WHEN** a green leaf's report phase runs with a real run id bound and the outer leaf run state carries phase usage
+- **THEN** the result reports all four required fields (`status`, `merged`, `brClosed`, `commit`) and non-zero `freshTokens`/`cacheReadTokens` bound from that run state, keyed by the real run id and never by a hardcoded run id
+- **AND** explicit `TF_MVP_FRESH_TOKENS`/`TF_MVP_CACHE_READ_TOKENS` bindings keep priority over the run-state usage
+
+#### Scenario: Campaign report reads the exported artifact
+
+- **WHEN** the campaign report reads the exported leaf artifact from the shared results directory
+- **THEN** the campaign row carries the leaf's `status`, `merged`, `brClosed`, `commit` and token fields instead of a `missing` row
 
 ### Requirement: Publication is opt-in
 
@@ -235,6 +246,16 @@ The system MUST control push through `TF_MVP_PUSH`: the new path sets `0` by def
 
 - **WHEN** `br-export.mjs` is called without `TF_MVP_PUSH`
 - **THEN** its push behavior remains the same as before this change
+
+#### Scenario: Invalid gate value is refused
+
+- **WHEN** `br-export.mjs` is called with a `TF_MVP_PUSH` value other than `0`, `1` or absent
+- **THEN** the phase fails with an error naming `TF_MVP_PUSH` and no push is attempted
+
+#### Scenario: Push is a real behavior against a throwaway remote
+
+- **WHEN** `br-export.mjs` runs against a repository with a throwaway remote and a local commit ahead of it, once per gate value
+- **THEN** with the variable absent the remote advances (legacy behavior), with `0` the remote ref is unchanged, and with `1` the remote advances to the local commit, each verified by reading the remote's own ref, never by a mocked assertion
 
 ### Requirement: Failed runs retain diagnostics
 

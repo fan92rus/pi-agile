@@ -122,11 +122,15 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
         `TF_MVP_MERGE_LOCK=${mergeLock}`,
       ]),
+      // Push is a named opt-in gate (agile-focus-worktree 4.4): baked at build time from the `push`
+      // arg — `1` only when explicitly true, `0` otherwise (the arg default is false). A migrated
+      // campaign without `push` therefore leaves the remote unchanged (docs/CAMPAIGN.md).
       script("br-export", "br-export", repoCwd, [
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
         `TF_MVP_MERGE_LOCK=${mergeLock}`,
+        `TF_MVP_PUSH=${input.push === true ? 1 : 0}`,
       ]),
       script("report", "report", repoCwd, [
         `TF_MVP_TASK_ID={args.issue}`,

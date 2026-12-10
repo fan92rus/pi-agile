@@ -99,6 +99,9 @@ export interface LaunchInput {
   mergeApproval?: string;
   workModels?: string[];
   reviewModels?: string[];
+  /** Explicit model id for the merge-agent phase of the worktree path; validated against the
+   *  live registry before any launch work (agile-focus-worktree 4.5). */
+  mergeModel?: string;
   bundleScript?: string;
   /** br command line forwarded to leaf phases (e.g. "br --db <path>" when the campaign repo has no .beads database). */
   brBin?: string;
@@ -221,6 +224,7 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   const maxParallel = positiveInt(input.maxParallel, DEFAULT_MAX_PARALLEL, "maxParallel");
   const workModels = modelList(input.workModels, "workModels");
   const reviewModels = modelList(input.reviewModels, "reviewModels");
+  const mergeModel = input.mergeModel === undefined || input.mergeModel === null ? "" : String(input.mergeModel).trim();
   // Reviewer independence comes from a fresh session and prompt, not from a different model id
   // (br pi-agile-y8f.1). The same cheap model may author and review as long as the phases differ.
   const bundleScript = typeof input.bundleScript === "string" ? input.bundleScript.trim() : "";
@@ -262,6 +266,8 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   };
   if (workModels.length) args.workModels = workModels;
   if (reviewModels.length) args.reviewModels = reviewModels;
+  // Forwarded when set so the dry-run snapshot never silently drops it.
+  if (mergeModel) args.mergeModel = mergeModel;
   if (bundleScript) args.bundleScript = bundleScript;
 
   if (!bundleScript) {
@@ -298,6 +304,7 @@ export async function runLaunch(
   const cwd = path.resolve(opts.cwd, input.cwd?.trim() || ".");
   const workModels = modelList(input.workModels, "workModels");
   const [reviewerModel] = modelList(input.reviewModels, "reviewModels");
+  const mergeModel = input.mergeModel === undefined || input.mergeModel === null ? "" : String(input.mergeModel).trim();
   // Same-model overlap is allowed; see the plan-phase comment above (br pi-agile-y8f.1).
   // Gate BEFORE any launch work: a stale module graph must fail here, not after br reads and a
   // frozen def the host would run (pi-agile-1vm.1 acceptance 1).
@@ -317,6 +324,15 @@ export async function runLaunch(
     const check = checkModels([reviewerModel], probe);
     const problem = describeModelProblem(check, "reviewer");
     if (problem) throw new Error(problem);
+  }
+  // The merge agent's model must resolve before any launch work (agile-focus-worktree 4.5):
+  // checked beside the work/review models, before buildCampaignDef (no br reads) and before
+  // getHost/launchTaskflow (no run, hence no worktree creation). Unknown registry behavior is
+  // unchanged: checkModels treats an unreadable registry as unavailable, exactly like work/review.
+  if (mergeModel) {
+    const check = checkModels([mergeModel], probe);
+    const problem = describeModelProblem(check, "merge");
+    if (problem) throw new Error(`mergeModel: ${problem}`);
   }
   const debug = input.debug === true;
   const previousDebug = process.env.TASKFLOW_DEBUG;

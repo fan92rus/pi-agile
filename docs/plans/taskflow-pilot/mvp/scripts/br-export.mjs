@@ -23,6 +23,14 @@ try {
   if (!taskId) throw new Error('TF_MVP_TASK_ID is required');
   const runId = process.env.TF_MVP_RUN_ID || 'legacy';
   if (!/^[A-Za-z0-9._-]+$/.test(runId)) throw new Error('unsafe TF_MVP_RUN_ID');
+  // Named push gate (agile-focus-worktree 4.3): absent/empty keeps the legacy remote-probe
+  // behavior, '0' suppresses push entirely (the new path's default), '1' pushes after the br
+  // boundary gate, any other value fails the phase naming the variable. Validated before the
+  // write window so an invalid value never leaves a half-published leaf.
+  const pushGate = String(process.env.TF_MVP_PUSH ?? '').trim();
+  if (pushGate !== '' && pushGate !== '0' && pushGate !== '1') {
+    throw new Error(`TF_MVP_PUSH must be '0' or '1' (got '${process.env.TF_MVP_PUSH}'); the new worktree path binds it explicitly, absent keeps the legacy remote probe`);
+  }
   const failurePath = path.join(repo, '.pi', 'taskflows', 'tail-failures', `${taskId}.${runId}.json`);
   // Only this launch's stale artifact is cleared; another run's failure must survive.
   fs.rmSync(failurePath, { force: true });
@@ -40,7 +48,12 @@ try {
   try {
     runBr(['sync', '--flush-only'], { repo, normalize: false });
     normalizeAfterBrWrite(repo, { message: 'chore: sync beads issues' });
-    if (run('git', ['remote'], repo).trim()) run('git', ['push'], repo);
+    // '1' pushes regardless of the remote probe; absent keeps the legacy behavior of pushing only
+    // when a remote exists; '0' never pushes. The call stays inside this try, so a failed push is
+    // a phase failure, never silent.
+    if (pushGate === '1' || (pushGate === '' && run('git', ['remote'], repo).trim())) {
+      run('git', ['push'], repo);
+    }
   } catch (error) {
     if (error instanceof BrBoundaryError && error.code === 'UNRELATED_DIRT') {
       recordTailFailure(error.message, error.paths);

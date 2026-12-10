@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -8,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 import { assertHotPathExports, buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
 import * as inlineLeaf from '../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs';
+import { writeCampaignReport } from '../docs/plans/taskflow-pilot/campaign/report.mjs';
+import { clean } from './fixtures/agile-focus-worktree/index.mjs';
+import { runPhase } from './fixtures/agile-focus-worktree/builder.mjs';
 
 const runner = fileURLToPath(new URL('../docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs', import.meta.url));
 const report = fileURLToPath(new URL('../docs/plans/taskflow-pilot/campaign/report.mjs', import.meta.url));
@@ -435,4 +439,85 @@ test('a stale hot-path export fails before br is read and names extension identi
   await assert.rejects(() => fx.build({ tasks: ['T'] }, {}, { hotPathModule: broken }),
     /Cannot build campaign: hot-path export missing guardrailConflict/);
   assert.deepEqual(fx.calls, [], 'the self-check runs before any br read');
+});
+
+// === Group 4 (task 4.1): result publication — the report phase binds token fields from the
+// outer leaf run state, keyed by the real run id (never a hardcoded flow name). Real-git chain:
+// clean fixture -> focus-merge -> br-owner (br shim) -> report through the real phase-runner
+// entry, with a seeded run-state file carrying usage.
+
+const GROUP4_BASE_ENV = (() => {
+  const env = { ...process.env };
+  delete env.TF_MVP_PUSH;
+  delete env.TF_MVP_RUN_ID;
+  delete env.TASKFLOW_DETACHED_CONTROL_RUN_ID;
+  return env;
+})();
+
+function greenLeafWithRunState(t, runId) {
+  // The committed .gitignore keeps .pi/ bookkeeping out of the boundary's clean-tree check.
+  const fx = clean(t, { extraFiles: { '.gitignore': '.pi/\n' } });
+  const lock = path.join(fx.dir, 'lock');
+  const merged = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${lock}`], fx.repo, GROUP4_BASE_ENV);
+  assert.equal(merged.status, 0, merged.stderr || merged.stdout);
+  const sha = fsSync.readFileSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt'), 'utf8').trim();
+  const shim = path.join(fx.dir, 'br-shim.mjs');
+  fsSync.writeFileSync(shim, 'process.exit(0);\n');
+  const closed = runPhase('br-owner', fx, [`TF_MVP_BR_BIN="${process.execPath}" "${shim}"`], fx.repo, GROUP4_BASE_ENV);
+  assert.equal(closed.status, 0, closed.stderr || closed.stdout);
+  // Seed the outer leaf run state under an arbitrary flow dir: the lookup is keyed by the run id,
+  // never by a hardcoded flow name.
+  const stateDir = path.join(fx.repo, '.pi', 'taskflows', 'runs', 'nested-campaign-leaf');
+  fsSync.mkdirSync(stateDir, { recursive: true });
+  fsSync.writeFileSync(path.join(stateDir, `${runId}.json`), JSON.stringify({
+    runId,
+    phases: { focus: { usage: { input: 100, output: 50, cacheRead: 25, turns: 2 } } },
+  }));
+  return { fx, sha };
+}
+
+test('a green worktree leaf publishes result.json and result.<runId>.json with the four fields and run-scoped tokens', (t) => {
+  const runId = 'group4-run-1';
+  const { fx, sha } = greenLeafWithRunState(t, runId);
+  const reported = runPhase('report', fx, [`TF_MVP_RUN_ID=${runId}`], fx.repo, GROUP4_BASE_ENV);
+  assert.equal(reported.status, 0, reported.stderr || reported.stdout);
+  for (const name of ['result.json', `result.${runId}.json`]) {
+    const file = path.join(fx.worktree, '.taskflow-mvp', name);
+    assert.ok(fsSync.existsSync(file), `${name} exists`);
+    const result = JSON.parse(fsSync.readFileSync(file, 'utf8'));
+    assert.equal(result.status, 'merged', `${name}: status`);
+    assert.equal(result.merged, true, `${name}: merged`);
+    assert.equal(result.brClosed, true, `${name}: brClosed`);
+    assert.equal(result.commit, sha, `${name}: commit equals the merge SHA`);
+    assert.equal(result.freshTokens, 150, `${name}: freshTokens from the run state`);
+    assert.equal(result.cacheReadTokens, 25, `${name}: cacheReadTokens from the run state`);
+  }
+  // Explicit env bindings keep priority over the run-state usage.
+  const overridden = runPhase('report', fx,
+    [`TF_MVP_RUN_ID=${runId}`, 'TF_MVP_FRESH_TOKENS=999', 'TF_MVP_CACHE_READ_TOKENS=77'], fx.repo, GROUP4_BASE_ENV);
+  assert.equal(overridden.status, 0, overridden.stderr || overridden.stdout);
+  const result = JSON.parse(fsSync.readFileSync(path.join(fx.worktree, '.taskflow-mvp', `result.${runId}.json`), 'utf8'));
+  assert.equal(result.freshTokens, 999, 'TF_MVP_FRESH_TOKENS wins');
+  assert.equal(result.cacheReadTokens, 77, 'TF_MVP_CACHE_READ_TOKENS wins');
+});
+
+test('writeCampaignReport reads the exported leaf artifact with its four fields and tokens', (t) => {
+  const runId = 'group4-run-2';
+  const { fx, sha } = greenLeafWithRunState(t, runId);
+  const reported = runPhase('report', fx, [`TF_MVP_RUN_ID=${runId}`], fx.repo, GROUP4_BASE_ENV);
+  assert.equal(reported.status, 0, reported.stderr || reported.stdout);
+  const cleaned = runPhase('cleanup', fx,
+    [`TF_MVP_BRANCH=${fx.branch}`, `TF_MVP_RUN_ID=${runId}`], fx.repo, GROUP4_BASE_ENV);
+  assert.equal(cleaned.status, 0, cleaned.stderr || cleaned.stdout);
+  const { summary, failed } = writeCampaignReport({ repo: fx.repo, taskIds: fx.taskId, campaignName: 'group4-publication', runId });
+  assert.equal(failed, false);
+  assert.equal(summary.status, 'merged');
+  const row = summary.tasks[0];
+  assert.equal(row.taskId, fx.taskId);
+  assert.equal(row.status, 'merged');
+  assert.equal(row.merged, true);
+  assert.equal(row.brClosed, true);
+  assert.equal(row.commit, sha);
+  assert.equal(row.tokens.fresh, 150);
+  assert.equal(row.tokens.cacheRead, 25);
 });

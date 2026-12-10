@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { git, makeFocusFixture, runPhase, writeDecisions } from './fixtures/agile-focus-worktree/builder.mjs';
-import { clean, redGate, semanticConflict } from './fixtures/agile-focus-worktree/index.mjs';
+import { clean, redGate, semanticConflict, textConflict } from './fixtures/agile-focus-worktree/index.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scripts = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts');
@@ -244,4 +244,87 @@ test('runBr stays inside the br scripts and the new path spawns no br', () => {
     const source = fs.readFileSync(path.join(scripts, name), 'utf8');
     assert.match(source, /lib\/br-boundary\.mjs/, `${name}: br writes go through the boundary`);
   }
+});
+
+// === Group 4 (task 4.2): cleanup exports the evidence artifacts before release. A conflicted
+// success keeps every named artifact byte-exact after the worktree is released; keep mode keeps the
+// pointer AND the evidence under the real derived run id; absent artifacts are skipped, never fatal.
+// The ambient detached run id is stripped so every artifact is keyed by an explicit/derived id.
+
+const GROUP4_CLEAN_ENV = (() => {
+  const env = { ...process.env };
+  delete env.TASKFLOW_DETACHED_CONTROL_RUN_ID;
+  delete env.TF_MVP_RUN_ID;
+  delete env.TF_MVP_PUSH;
+  return env;
+})();
+
+test('a conflicted success keeps the result and every named evidence artifact after cleanup', (t) => {
+  const fx = textConflict(t);
+  const runId = 'run-42';
+  const meta = path.join(fx.worktree, '.taskflow-mvp');
+  // The unresolved-conflict and legacy-merge artifacts only exist on their own paths; seed them
+  // so the success export has all three named artifacts to carry out.
+  fs.writeFileSync(path.join(meta, 'merge-conflict.json'), `${JSON.stringify({ conflicts: ['notes.txt'] }, null, 2)}\n`);
+  fs.writeFileSync(path.join(meta, 'merge-resolution.json'), `${JSON.stringify({ resolution: 'keep both additions in order' }, null, 2)}\n`);
+  fs.writeFileSync(path.join(meta, `result.${runId}.json`), `${JSON.stringify({ status: 'merged', merged: true, brClosed: true, commit: fx.leafTip() }, null, 2)}\n`);
+  const lock = path.join(fx.dir, 'lock');
+  const merged = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${lock}`], fx.repo, GROUP4_CLEAN_ENV);
+  assert.equal(merged.status, 0, merged.stderr || merged.stdout);
+  // Capture the sources AFTER the merge (the merge never rewrites the decision artifact) and
+  // BEFORE the release, so the byte-equality check has its reference.
+  const sources = new Map([
+    ['focus-merge-decisions.json', fs.readFileSync(path.join(meta, 'focus-merge-decisions.json'))],
+    ['merge-conflict.json', fs.readFileSync(path.join(meta, 'merge-conflict.json'))],
+    ['merge-resolution.json', fs.readFileSync(path.join(meta, 'merge-resolution.json'))],
+  ]);
+  const resultSource = fs.readFileSync(path.join(meta, `result.${runId}.json`));
+  const cleaned = runPhase('cleanup', fx, [`TF_MVP_BRANCH=${fx.branch}`, `TF_MVP_RUN_ID=${runId}`], fx.repo, GROUP4_CLEAN_ENV);
+  assert.equal(cleaned.status, 0, cleaned.stderr || cleaned.stdout);
+  assert.equal(fs.existsSync(fx.worktree), false, 'success cleanup releases the worktree');
+  const resultsDir = path.join(fx.repo, '.pi', 'taskflows', 'results');
+  for (const [name, bytes] of sources) {
+    const destination = path.join(resultsDir, `${fx.taskId}.${runId}.${name}`);
+    assert.ok(fs.existsSync(destination), `${name} survives the release`);
+    assert.deepEqual(fs.readFileSync(destination), bytes, `${name} is byte-identical to its worktree source`);
+  }
+  for (const name of [`${fx.taskId}.json`, `${fx.taskId}.${runId}.json`]) {
+    assert.deepEqual(fs.readFileSync(path.join(resultsDir, name)), resultSource, `${name} is byte-identical to result.<runId>.json`);
+  }
+});
+
+test('keep-mode cleanup keeps the pointer and the evidence with the derived run id', (t) => {
+  const fx = textConflict(t);
+  const meta = path.join(fx.worktree, '.taskflow-mvp');
+  fs.writeFileSync(path.join(meta, 'merge-conflict.json'), '{}\n');
+  fs.writeFileSync(path.join(meta, 'merge-resolution.json'), '{}\n');
+  const lock = path.join(fx.dir, 'lock');
+  const merged = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${lock}`], fx.repo, GROUP4_CLEAN_ENV);
+  assert.equal(merged.status, 0, merged.stderr || merged.stdout);
+  // No explicit TF_MVP_RUN_ID: the phase-runner derivation binds the detached control run id.
+  const cleaned = runPhase('cleanup', fx, ['TF_MVP_KEEP_WORKTREE=1', `TF_MVP_BRANCH=${fx.branch}`], fx.repo,
+    { ...GROUP4_CLEAN_ENV, TASKFLOW_DETACHED_CONTROL_RUN_ID: 'probe-run-keep' });
+  assert.equal(cleaned.status, 0, cleaned.stderr || cleaned.stdout);
+  assert.equal(fs.existsSync(fx.worktree), true, 'keep mode retains the worktree');
+  const resultsDir = path.join(fx.repo, '.pi', 'taskflows', 'results');
+  const pointer = JSON.parse(fs.readFileSync(path.join(resultsDir, `${fx.taskId}.retained-worktree.json`), 'utf8'));
+  assert.equal(pointer.runId, 'probe-run-keep', 'the pointer names the real derived run id');
+  for (const name of ['focus-merge-decisions.json', 'merge-conflict.json', 'merge-resolution.json']) {
+    assert.ok(fs.existsSync(path.join(resultsDir, `${fx.taskId}.probe-run-keep.${name}`)), `${name} is exported before retention`);
+  }
+});
+
+test('absent evidence artifacts are skipped with a log line and never fatal', (t) => {
+  const fx = clean(t);
+  const lock = path.join(fx.dir, 'lock');
+  const merged = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${lock}`], fx.repo, GROUP4_CLEAN_ENV);
+  assert.equal(merged.status, 0, merged.stderr || merged.stdout);
+  const cleaned = runPhase('cleanup', fx, [`TF_MVP_BRANCH=${fx.branch}`, 'TF_MVP_RUN_ID=run-clean'], fx.repo, GROUP4_CLEAN_ENV);
+  assert.equal(cleaned.status, 0, cleaned.stderr || cleaned.stdout);
+  const text = `${cleaned.stdout}\n${cleaned.stderr}`;
+  assert.match(text, /evidence artifact absent; skipping copy/, 'absent artifacts log a named skip');
+  const resultsDir = path.join(fx.repo, '.pi', 'taskflows', 'results');
+  assert.ok(fs.existsSync(path.join(resultsDir, `${fx.taskId}.run-clean.focus-merge-decisions.json`)), 'the present artifact is still exported');
+  assert.equal(fs.existsSync(path.join(resultsDir, `${fx.taskId}.run-clean.merge-conflict.json`)), false, 'merge-conflict.json is written only on the unresolved-conflict path');
+  assert.equal(fs.existsSync(path.join(resultsDir, `${fx.taskId}.run-clean.merge-resolution.json`)), false, 'merge-resolution.json is written only by the legacy merge');
 });

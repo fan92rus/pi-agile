@@ -22,6 +22,28 @@ function newestRunState(repo, flowName) {
   if (!files.length) return null;
   try { return JSON.parse(readFileSync(join(dir, files[0].name), 'utf8')); } catch { return null; }
 }
+// Run-state lookup for a REAL run id (agile-focus-worktree 4.1): the outer def binds no run-state
+// interpolation token (Taskflow interpolates only {args.*}/{steps.*}/{item}), so the binding lives
+// here, keyed by the run id itself — never a hardcoded flow name or run id (owner rule). Scans
+// <root>/.pi/taskflows/runs/*/<runId>.json across every flow dir, newest first, repository root
+// first then the flow project root. The legacy tf-leaf-mvp-<taskId> candidates stay below as the
+// fallback, so the inline engine is unchanged.
+function runStateByRunId(roots, runId) {
+  if (!runId || runId === 'legacy') return null;
+  for (const root of roots) {
+    const runsDir = join(root, '.pi', 'taskflows', 'runs');
+    if (!existsSync(runsDir)) continue;
+    const candidates = [];
+    for (const flowName of readdirSync(runsDir)) {
+      const file = join(runsDir, flowName, `${runId}.json`);
+      if (existsSync(file)) candidates.push({ file, mtime: statSync(file).mtimeMs });
+    }
+    if (!candidates.length) continue;
+    candidates.sort((a, b) => b.mtime - a.mtime);
+    try { return JSON.parse(readFileSync(candidates[0].file, 'utf8')); } catch { return null; }
+  }
+  return null;
+}
 function usageFromRunState(state) {
   const total = { input: 0, output: 0, cacheRead: 0, turns: 0 };
   for (const phase of Object.values(state?.phases || {})) {
@@ -43,9 +65,13 @@ try {
   const runId = process.env.TF_MVP_RUN_ID || 'legacy';
   if (!/^[A-Za-z0-9._-]+$/.test(runId)) throw new Error('unsafe TF_MVP_RUN_ID');
   const tailFailure = artifact(join(repo, '.pi', 'taskflows', 'tail-failures', `${taskId}.${runId}.json`));
+  // Priority: explicit TF_MVP_FRESH_TOKENS/TF_MVP_CACHE_READ_TOKENS env bindings win (below); a
+  // real run id's own run state wins over the legacy candidates; the legacy chain is the fallback.
+  const runState = runStateByRunId(repo === flowRoot ? [repo] : [repo, flowRoot], runId);
   const repoUsage = usageFromRunState(newestRunState(repo, `tf-leaf-mvp-${taskId}`));
   const hostUsage = usageFromRunState(newestRunState(flowRoot, `tf-leaf-mvp-${taskId}`));
-  const usage = repoUsage.input || repoUsage.output || repoUsage.cacheRead ? repoUsage : hostUsage;
+  const legacyUsage = repoUsage.input || repoUsage.output || repoUsage.cacheRead ? repoUsage : hostUsage;
+  const usage = runState ? usageFromRunState(runState) : legacyUsage;
   const worker = artifact(join(dir, 'worker.json'));
   const finalCycle = jsonEnv('TF_MVP_FINAL_CYCLE_JSON');
   const reviewGate = jsonEnv('TF_MVP_REVIEW_GATE_JSON');
