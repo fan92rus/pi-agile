@@ -34,12 +34,22 @@ function runAllow(args, cwd) {
  * phase BEFORE any mutation: the locked merge never applies an unverifiable decision.
  */
 function readDecisions(worktree) {
-  const file = join(worktree, '.taskflow-mvp', 'focus-merge-decisions.json');
-  if (!existsSync(file)) throw new Error(`focus-merge-decisions.json is missing at ${file}; the merge agent did not record its decisions`);
+  // The campaign path passes the merge agent's runtime-persisted verdict via env
+  // (TF_MVP_DECISIONS_JSON, interpolated from {steps.merge-agent.json}); that source is
+  // deterministic and expect-validated. The model-written file is only a legacy fallback for
+  // direct callers and tests that do not bind the env.
+  const fromEnv = process.env.TF_MVP_DECISIONS_JSON;
   let parsed;
-  try { parsed = JSON.parse(readFileSync(file, 'utf8')); }
-  catch (error) { throw new Error(`focus-merge-decisions.json is not valid JSON: ${error.message}`); }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('focus-merge-decisions.json must be a JSON object');
+  if (fromEnv && fromEnv.trim()) {
+    try { parsed = JSON.parse(fromEnv); }
+    catch (error) { throw new Error(`TF_MVP_DECISIONS_JSON is not valid JSON: ${error.message}`); }
+  } else {
+    const file = join(worktree, '.taskflow-mvp', 'focus-merge-decisions.json');
+    if (!existsSync(file)) throw new Error(`focus-merge-decisions.json is missing at ${file}; the merge agent did not record its decisions`);
+    try { parsed = JSON.parse(readFileSync(file, 'utf8')); }
+    catch (error) { throw new Error(`focus-merge-decisions.json is not valid JSON: ${error.message}`); }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('decisions payload must be a JSON object');
   if (typeof parsed.verdict !== 'string' || !parsed.verdict.trim()) {
     throw new Error(`focus-merge-decisions.json must be the merge agent's returned verdict object with top-level keys verdict, decisions, commit, conflicts, gates, pushed; got top-level keys: ${Object.keys(parsed).join(', ') || '(none)'}`);
   }

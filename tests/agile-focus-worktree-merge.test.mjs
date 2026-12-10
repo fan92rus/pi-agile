@@ -53,9 +53,9 @@ test('merge-agent phase carries the locked tool set, mergeModel, the verdict sch
   const def = buildAgileFocusWorktreeDef(sampleInput);
   const mergeAgent = def.phases.find((entry) => entry.id === 'merge-agent');
   assert.equal(mergeAgent.type, 'agent');
-  assert.deepEqual(mergeAgent.tools, ['bash', 'read', 'write', 'edit', 'intercom', 'contact_supervisor']);
+  assert.deepEqual(mergeAgent.tools, ['bash', 'read', 'write', 'edit', 'intercom', 'contact_supervisor', 'ctx_read', 'ctx_grep', 'ctx_find', 'ctx_ls', 'ctx_shell', 'ffgrep', 'fffind']);
   assert.equal(mergeAgent.model, sampleInput.mergeModel, 'merge agent uses mergeModel');
-  assert.ok(mergeAgent.task.includes('exactly these keys: verdict, decisions, commit, conflicts, gates, pushed'),
+  assert.ok(mergeAgent.task.includes('exactly these top-level keys: verdict (non-empty string), decisions (array), commit, conflicts, gates, pushed'),
     'the task text names the JSON verdict schema');
   assert.ok(/must not wait for an answer or delegate the verdict/.test(mergeAgent.task), 'no-wait consultation rule');
   assert.ok(/record your own decision with evidence even if no answer arrives/.test(mergeAgent.task),

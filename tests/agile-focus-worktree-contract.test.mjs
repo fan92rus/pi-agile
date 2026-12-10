@@ -106,6 +106,13 @@ test("script phases use the existing phase-runner and carry the merge lock where
   for (const id of ["focus-merge", "post-merge-gate"]) {
     assert.ok(phase(id).run.some((part) => part.startsWith("TF_MVP_MERGE_LOCK=")), `${id}: merge lock bound`);
   }
+  // Deterministic decisions source (smoke campaigns mxht3b70/mxhynj68 died on the model writing
+  // its own shape to the decisions file): focus-merge takes the merge agent's runtime-persisted
+  // verdict from env instead of trusting the model-written file.
+  assert.ok(
+    phase("focus-merge").run.some((part) => part === "TF_MVP_DECISIONS_JSON={steps.merge-agent.json}"),
+    "focus-merge binds the merge-agent verdict from env",
+  );
   // Focus success retention (11.2): the nine-phase def keeps releasing on success - its merge
   // phases commit the leaf work to master before cleanup - so its cleanup binds neither
   // retention variable.

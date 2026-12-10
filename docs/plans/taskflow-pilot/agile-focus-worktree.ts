@@ -118,6 +118,10 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         `TF_MVP_REPO={args.repoCwd}`,
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
         `TF_MVP_MERGE_LOCK=${mergeLock}`,
+        // Deterministic decisions source: the merge agent's runtime-persisted verdict (expect-
+        // validated), not the model-written file. Smoke campaigns mxht3b70/mxhynj68 died on the
+        // model writing its own shape to the file instead of the pinned verdict object.
+        `TF_MVP_DECISIONS_JSON={steps.merge-agent.json}`,
       ]),
       script("post-merge-gate", "post-merge-gate", repoCwd, [
         `TF_MVP_TASK_ID={args.issue}`,
