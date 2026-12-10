@@ -39,6 +39,8 @@
     "skills",
     "docs/plans/taskflow-pilot/campaign",
     "docs/plans/taskflow-pilot/mvp",
+    "docs/plans/taskflow-pilot/agile-focus-worktree.ts",
+    "docs/plans/taskflow-pilot/agile-focus.json",
     "README.md",
     "CHANGELOG.md",
     "package.json"

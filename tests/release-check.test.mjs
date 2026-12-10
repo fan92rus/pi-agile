@@ -298,3 +298,19 @@ test("the gate never depends on the caller's working directory", () => {
     assert.equal(runGate(root, live).code, 0);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// k2eg.11 packaging-regression pin: campaign.ts imports the pilot-root builder and bakes
+// flowSource = the pilot-root agile-focus.json (read by the nested flow's work-author taskflow
+// save). Both live outside the shipped campaign/ and mvp/ subdirs, so if either drops out of
+// `files` the installed plugin fails at layer 5 (unshipped import) or at runtime (missing
+// flowSource). This asserts against the REAL package.json, not a fixture.
+test("the real package.json ships the pilot-root flow dependencies", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+  assert.ok(Array.isArray(pkg.files), "package.json files must be an array");
+  for (const required of [
+    "docs/plans/taskflow-pilot/agile-focus-worktree.ts",
+    "docs/plans/taskflow-pilot/agile-focus.json",
+  ]) {
+    assert.ok(pkg.files.includes(required), `package.json files must ship ${required}`);
+  }
+});
