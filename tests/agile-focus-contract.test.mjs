@@ -20,6 +20,9 @@ test("agile-focus review gates keep only verdict and blockers in the output cont
     assert.deepEqual(expect.required, ["verdict", "blockers"], `${id}: required fields unchanged`);
     assert.equal(expect.properties.blockers.items.type, "object", `${id}: blockers remain structured`);
     assert.deepEqual(expect.properties.blockers.items.required, ["item"], `${id}: blocker item remains required`);
+    // Smoke campaign mxhvg46p died at $.blockers[0].evidence (object instead of string): the
+    // prompt must pin evidence as a single string, matching the expect schema's type.
+    assert.ok(phase(id).task.includes("a SINGLE string"), `${id}: prompt must pin evidence as a single string`);
   }
 });
 
