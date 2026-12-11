@@ -3,52 +3,54 @@
 ## Purpose
 
 The operator contract for launching and saving the saved `agile-focus-worktree` flow: the reference
-document must state the literal-cwd phase contract, the working interim re-save procedure while the
-documented verify+save path is blocked on `taskflow-r0p`, and the mergeModel registry check that
-actually surfaces custom providers.
+document must state the portable-def cwd contract (path-type args, retry coexistence, one saved copy
+for any issue/repo), the working verify+save step with the per-launch regen retired, and the
+mergeModel registry check that actually surfaces custom providers.
 
 ## ADDED Requirements
 
-### Requirement: Launch recipe documents the literal-cwd contract
+### Requirement: Launch recipe documents the portable-def cwd contract
 
 The launch recipe in `docs/plans/taskflow-pilot/agile-focus-worktree.md` MUST state that a phase
-`cwd` is valid only as a literal absolute path: the taskflow validator rejects
-`{args.repoCwd}`/`{args.worktreeCwd}` cwd interpolation with the error
-`cwd argument must be declared with type relative-path`, and the builder's literal absolute cwds are
-the only valid form.
+`cwd` may be `{args.repoCwd}`/`{args.worktreeCwd}` when the referenced args are declared
+`type: "path"` (fork `taskflow-tc8`), that retry may coexist with a path-type cwd
+(`taskflow-3ad`), and that one saved def copy runs for any issue and repository. The document MUST
+NOT state a literal-cwd-only rule.
 
-#### Scenario: Recipe states the cwd contract
+#### Scenario: Recipe states the portable cwd contract
 
 - **WHEN** an operator reads the launch recipe
-- **THEN** it names the validator rejection `cwd argument must be declared with type relative-path`
-  for interpolated phase cwds and states that literal absolute cwds are the only valid form
+- **THEN** it names the `{args.repoCwd}`/`{args.worktreeCwd}` cwd form with `type: "path"` args that
+  are host-absolute and resolved at launch (fork `taskflow-tc8`), the retry coexistence rule
+  (`taskflow-3ad` scopes the argument-cwd retry rule to relative-path only), and the
+  one-saved-copy-for-any-issue/repo property with launch values passed as args, not baked — with no
+  literal-cwd-only rule
 
 #### Scenario: Documented cwd form matches the builder
 
 - **WHEN** the documented recipe is compared against the def built by `buildAgileFocusWorktreeDef`
-- **THEN** every documented phase cwd is a literal absolute path, matching the builder's literal cwd
-  fields for the worktree phases and the repo phases
+- **THEN** every documented phase cwd matches the builder's `{args.repoCwd}`/`{args.worktreeCwd}`
+  template cwds for the worktree phases and the repo phases
 
-### Requirement: Save step is marked blocked-on-taskflow-r0p with a working interim procedure
+### Requirement: Save step uses the working verify+save pair and notes the retired per-launch regen
 
-The documented verify+save step MUST be explicitly marked `blocked-on-taskflow-r0p` (flow-use
-advisory in the taskflow fork) and MUST carry the working interim re-save procedure: rebuild the def
-from the input JSON with the pinned builder export, write the user-scope flow store through a temp
-file plus atomic rename with a `.bak` backup of the previous store file, and verify via a taskflow
-list plus a launch smoke.
+The documented verify+save step MUST work as documented — `taskflow({ action: "verify", ... })`
+followed by `taskflow({ action: "save", ..., scope: "user" })`, with `taskflow-r0p` closed
+2026-12-10 — MUST NOT carry a `blocked-on-taskflow-r0p` marker or an interim re-save procedure, and
+MUST note that the per-launch regen (`scripts/regen-worktree-flow.mjs`, k2eg.17) is retired because
+the def is portable.
 
-#### Scenario: Blocked step is named
+#### Scenario: Working save pair documented
 
-- **WHEN** an operator reads the save step
-- **THEN** it is marked `blocked-on-taskflow-r0p` and directs the operator to the interim procedure
-  instead of the impossible verify+save pair
+- **WHEN** an operator saves the def
+- **THEN** the recipe directs the documented verify+save pair, names `taskflow-r0p` as closed
+  (2026-12-10), and carries no blocked marker and no interim store re-save procedure
 
-#### Scenario: Interim procedure is executable without hand-editing the store
+#### Scenario: Retired per-launch regen is noted
 
-- **WHEN** the interim procedure is followed on a fresh worktree
-- **THEN** the def is rebuilt from the input JSON, the store write is temp+atomic-rename with a `.bak`
-  backup, and `taskflow({ action: "list" })` plus a launch smoke prove the saved flow without any
-  hand-edit of the store
+- **WHEN** an operator reads the save or launch section
+- **THEN** the document names `scripts/regen-worktree-flow.mjs` (k2eg.17) as retired because the
+  saved def is portable and needs no per-launch regeneration
 
 ### Requirement: mergeModel check uses the models.json provider block and the settings.json allowlist
 
@@ -79,11 +81,11 @@ introduce a `D:/tmp` path or the stale scope statement.
 #### Scenario: Docs test stays green
 
 - **WHEN** `tests/agile-focus-worktree-docs.test.mjs` runs against the rewritten document
-- **THEN** all five pins pass, and the change's file set remains
+- **THEN** all six tests pass (6/6), and the change's file set remains
   `docs/plans/taskflow-pilot/agile-focus-worktree.md` outside the OpenSpec artifacts
 
 #### Scenario: Named full gate stays green
 
 - **WHEN** `node --test tests/agile-focus-worktree-contract.test.mjs` runs after the rewrite
 - **THEN** all 13 contract tests pass, unchanged from the baseline, because the gate reads the
-  builder `.ts` and the existing change's `design.md`, not the rewritten document
+  builder `.ts` and the archived change's `design.md`, not the rewritten document
