@@ -281,7 +281,7 @@ test("focus-only failure hook keeps the 60 s retention contract and binds no har
 
 test("design.md pinned node -e export writes JSON equal to the direct focus-only builder call", () => {
   const exportScript = "import { readFileSync, writeFileSync } from 'node:fs'; import { buildWorktreeFocusDef } from './docs/plans/taskflow-pilot/agile-focus-worktree.ts'; const input = JSON.parse(readFileSync(process.argv[1], 'utf8')); writeFileSync(process.argv[2], JSON.stringify(buildWorktreeFocusDef(input), null, 2));";
-  const design = readFileSync(new URL("../openspec/changes/agile-focus-worktree/design.md", import.meta.url), "utf8");
+  const design = readFileSync(new URL("../openspec/changes/archive/2026-12-11-agile-focus-worktree/design.md", import.meta.url), "utf8");
   assert.ok(design.includes(`node --input-type=module -e "${exportScript}"`), "exact pinned export script from design.md");
   const dir = mkdtempSync(path.join(tmpdir(), "agile-focus-export-"));
   try {
