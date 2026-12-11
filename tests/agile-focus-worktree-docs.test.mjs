@@ -85,7 +85,6 @@ test("the stale scope statement is gone and no doc carries a new hardcoded temp 
   }
 });
 
-test("the saved-copy regeneration precondition is documented and the script exists", () => {
-  assert.ok(docs.campaign.includes("regen-worktree-flow.mjs"), "CAMPAIGN.md: direct launch must regenerate the saved agile-focus-worktree copy (k2eg.17)");
-  assert.ok(existsSync(path.join(repoRoot, "scripts", "regen-worktree-flow.mjs")), "scripts/regen-worktree-flow.mjs exists");
+test("the saved agile-focus-worktree def is portable (no per-launch regen)", () => {
+  assert.ok(/portable|no per-launch regen/.test(docs.campaign), "CAMPAIGN.md: the def is portable, no per-launch regen");
 });

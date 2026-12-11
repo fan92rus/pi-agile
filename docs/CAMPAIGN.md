@@ -39,16 +39,13 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    must pre-seed it from the shipped `docs/plans/taskflow-pilot/agile-focus.json` (or run one focus flow
    first). There is no auto-ensure at install/launch — satisfy this precondition before launching a
    campaign (br pi-agile-worktree-impl-k2eg.16, documented-precondition option).
-6. **A fresh saved `agile-focus-worktree` copy before every direct launch.** The nine-phase def is
-   saved into the taskflow user store with concrete launch values baked into every phase (cwd, merge
-   lock, env bindings). A direct launch executes that saved copy by name, so a copy saved for an
-   earlier issue runs in the wrong — often missing — worktree directory and misses later fixes
-   (measured 2026-12-11: a stale copy carried a deleted `2nqh-incident-docs` cwd and no
-   `TF_MVP_DECISIONS_JSON` binding). Regenerate it from the repo source builder before each direct
-   launch: `node scripts/regen-worktree-flow.mjs --issue <br-id>` (`--dry-run` inspects without
-   saving; the script refuses a def that lost the decisions binding). The campaign path
-   (`agile_run action=start`) is unaffected — it embeds the def inline at launch
-   (br pi-agile-worktree-impl-k2eg.17).
+6. **The saved `agile-focus-worktree` def is portable — no per-launch regeneration.** The nine-phase
+   def declares `repoCwd`/`worktreeCwd` as `type: path` args and uses `{args.repoCwd}`/`{args.worktreeCwd}`
+   as phase cwds, so one saved copy runs for any issue and repo; launch values are passed as args, not
+   baked into the def. The campaign path (`agile_run action=start`) embeds the def inline (baking the
+   values into arg defaults); a direct launch passes them as args. The per-launch regen
+   (`scripts/regen-worktree-flow.mjs`, k2eg.17) is retired — the portable def removed the need
+   (br taskflow-tc8, taskflow-3ad).
 
 ### Push is opt-in on the worktree path (`TF_MVP_PUSH`)
 
