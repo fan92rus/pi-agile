@@ -54,11 +54,7 @@ saved flow через `agile_taskflow` не является путём запу
 Динамическая очередь и планирование эпика (`planEpic`) не экспонируются в
 `agile_run action=start`: запущенный DAG работает со снимком выбранных листьев
 и не добавляет в него follow-up задачи. Отдельные скрипты сохранены и проверяются
-как script-фазы с fixture-конфигурацией. `prepare-slot.mjs` выбирает лист из
-очереди, возвращает inline `def` в stdout, а в slot-артефакт пишет только
-метаданные. Он использует общий JS-сборщик `mvp/scripts/inline-leaf.mjs` без
-TypeScript loader или type stripping; `extensions/pi-agile/campaign.ts` вызывает
-тот же сборщик из плагина. `dynamic-report.mjs` проверяет очередь
+как script-фазы с fixture-конфигурацией. `dynamic-report.mjs` проверяет очередь
 и результаты. `epic-context`, `epic-plan-apply` и `epic-plan-commit` проверяются
 отдельно. Queue lock защищает их критические секции, но не произвольные записи
 в ту же br-базу.

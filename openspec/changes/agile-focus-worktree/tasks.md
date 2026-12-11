@@ -69,7 +69,7 @@ The planner wrote no product code; this round changes the launch entry, the fail
 ## 7. Gates and legacy removal
 
 - [x] 7.1 Run the full gates after the orchestrator switch: `npm run test:unit`, `npm run test:integration` and `release.ps1 -Sync -SkipTests`; verify all are green and live copies match the source at the committed HEAD.
-- [ ] 7.2 Remove the old inline leaf engine and its now-dead tests only after 6.3 and 7.1 are green; verify with a targeted diff review that no live code path references `buildLeaf` and that the removal is a separate commit from the switch.
+- [x] 7.2 Remove the old inline leaf engine and its now-dead tests only after 6.3 and 7.1 are green; verify with a targeted diff review that no live code path references `buildLeaf` and that the removal is a separate commit from the switch.
 
 ## 8. Focus-only launch mode (current leaf)
 

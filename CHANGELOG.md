@@ -10,6 +10,9 @@
 - Epic planner prompt forbids creating repo-root scratch files such as `-`, which previously broke the clean-base gate.
 - Epic planner output contract no longer constrains optional `learned`/`leadQuestion` fields to strings.
 
+### Changed
+- `agile_run` no longer accepts `brBin`, and the legacy inline-leaf engine (`buildLeaf`/`buildQueuedLeafDef`/`loadTemplates`, `prepare-slot.mjs`, `queue-init.mjs`) is removed; leaf phases use the default `br` via `br-boundary` (openspec task 7.2, commit 84903ec).
+
 ## 0.2.9
 
 ### Added
