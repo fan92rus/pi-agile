@@ -5,7 +5,7 @@
 // `git worktree add` processes starve each other (the 2026-12-09 30 s timeouts at 64-76%).
 import path from 'node:path';
 import { withLock } from './merge-lock.mjs';
-import { prepareWorkspace, releaseWorkspace } from './preflight.mjs';
+import { prepareWorkspace, releaseWorkspace, worktreeAddTimeoutMs } from './preflight.mjs';
 
 const env = process.env;
 const required = ['TF_MVP_REPO', 'TF_MVP_WORKTREE_CWD', 'TF_MVP_BRANCH', 'TF_MVP_TASK_ID'];
@@ -18,6 +18,11 @@ if (missing.length) {
 // Derived from the base repo, never from the def: both focus-only and nine-phase wrappers
 // share this lock without adding a token to the pinned worktree-prepare env contract.
 const prepareLock = path.join(env.TF_MVP_REPO, '.git', 'tf-workspace-prepare.lock');
+// Wait budget for the prepare lock: three `git worktree add` attempts (WORKTREE_ADD_ATTEMPTS in
+// preflight.mjs), each allowed worktreeAddTimeoutMs() (TF_MVP_WORKTREE_TIMEOUT_MS, default 120 s),
+// plus the WORKTREE_ADD_BACKOFF_MS retry backoff sum (0.5 + 2 + 5 = 7500 ms). Computed before
+// withLock, so an invalid TF_MVP_WORKTREE_TIMEOUT_MS fails before lock acquisition.
+const prepareWaitMs = 3 * worktreeAddTimeoutMs() + 7500;
 await withLock(prepareLock, async () => {
   let created = false;
   try {
@@ -44,4 +49,4 @@ await withLock(prepareLock, async () => {
     console.error(`WORKSPACE PREPARE FAIL: ${error.message}`);
     process.exit(1);
   }
-});
+}, { waitMs: prepareWaitMs });
