@@ -10,7 +10,7 @@ relative-path` (incident `pi-agile-2nqh` hit it 9×). That rule is superseded: f
 (closed 2026-12-11) allows absolute-path cwd interpolation via `type: "path"` args, and
 `taskflow-3ad` (closed 2026-12-11) scopes the argument-cwd retry rule to relative-path only, so
 `onBlock: "retry"` coexists with a path-type cwd. The builder already emits portable defs (commit
-`757d622`) and the vendored fork carries both fixes (commit `6a631e9`, fork dist `857c11a`). The save
+`757d622`) ; the vendored fork carries both fixes — `taskflow-tc8` repacked as `6a631e9` (fork dist `2bb8ed9`), `taskflow-3ad` repacked as `757d622` (fork dist `857c11a`). The save
 step is still marked `blocked-on-taskflow-r0p` with an interim store re-save procedure, but
 `taskflow-r0p` closed 2026-12-10 (fixed): `taskflow verify` + `taskflow save` now work for a def that
 composes the saved base flow via `flow { use: "agile-focus" }`. Per-launch regen
@@ -57,9 +57,9 @@ portable — one saved copy runs for any issue and repository.
 
 - None. `worktree-launch-recipe` does not exist under `openspec/specs/` (which holds
   `agile-run-orchestration`, `isolated-focus-runs`, `taskflow-pilot-evidence`,
-  `taskflow-pilot-incident-records`), so it is added as a new capability. The in-progress change
-  `agile-focus-worktree` owns the runtime-behavior capabilities; this change states only the
-  operator recipe contract.
+  `taskflow-pilot-incident-records`), so it is added as a new capability. The archived change `agile-focus-worktree` (archive
+  `2026-12-11-agile-focus-worktree`) owns the runtime-behavior capabilities; this change states only
+  the operator recipe contract.
 
 ## Impact
 

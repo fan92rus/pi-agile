@@ -13,7 +13,7 @@ recipe (build def → verify+save → launch → prove). The repository has move
    are `{args.repoCwd}`/`{args.worktreeCwd}` with those args declared `type: "path"` (commit
    `757d622`). The vendored fork carries the fixes: `taskflow-tc8` (absolute-path cwd interpolation
    via a path arg type, closed 2026-12-11) and `taskflow-3ad` (argument-cwd retry rule scoped to
-   relative-path only, closed 2026-12-11), repacked in commit `6a631e9` from fork dist `857c11a`.
+   relative-path only, closed 2026-12-11), repacked as `6a631e9` (tc8, fork dist `2bb8ed9`) and `757d622` (3ad, fork dist `857c11a`).
 2. `taskflow-r0p` (verify/save must not block on the flow-use advisory when the referenced flow
    exists in the store) is CLOSED 2026-12-10 (fixed) — the documented verify+save pair works.
 3. The per-launch regen `scripts/regen-worktree-flow.mjs` (k2eg.17) was deleted in commit `3d19ae4`,

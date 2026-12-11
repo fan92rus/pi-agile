@@ -61,9 +61,11 @@ on master.
 
 `br-export.mjs` reads `TF_MVP_PUSH`: absent keeps the legacy remote-probe behavior (push only when
 a remote exists), `0` suppresses push, `1` pushes after the br boundary gate; any other value fails
-the phase with an error naming `TF_MVP_PUSH`. The def bakes the value at build time from the `push`
-arg: default `false` → `TF_MVP_PUSH=0`; only `push: true` → `TF_MVP_PUSH=1`. Campaigns and direct
-runs without `push` therefore leave the remote unchanged; publication is an explicit opt-in.
+the phase with an error naming `TF_MVP_PUSH`. The value is **baked at build time** from the `push` arg — it is not a launch-time arg: default
+`false` → `TF_MVP_PUSH=0`; only `push: true` → `TF_MVP_PUSH=1`. A saved def therefore carries the
+build-time `push` choice: reusing a def built with `push: true` pushes regardless of the launch
+`args.push`, and a no-push run must use a def built with `push: false`. Publication is an explicit
+opt-in made at def-build time, not at launch.
 
 ## Base-moved policy
 
@@ -115,7 +117,10 @@ cwd; a fast, deterministic gate command (`npm run test:unit` for this repo).
    2026-12-11) scopes the argument-cwd retry rule to relative-path only, so the merge-agent's
    `onBlock: "retry"` coexists with a path-type cwd. One saved def copy runs for any issue and
    repository — launch values are passed as args, not baked; only `mergeModel` and `push` stay
-   baked at build time.
+   baked at build time. The def is reusable across target repos without per-launch regeneration,
+but `phaseRunner` is an absolute path into the checkout that built it
+(`docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs`); moving or removing that checkout
+breaks the saved def.
 2. Save as a user-scope flow — the documented pair `taskflow({ action: "verify", defineFile:
    <def.json> })` + `taskflow({ action: "save", name: "agile-focus-worktree", defineFile:
    <def.json>, scope: "user" })` works: `taskflow-r0p` (verify/save must not block on the flow-use
@@ -123,7 +128,9 @@ cwd; a fast, deterministic gate command (`npm run test:unit` for this repo).
    per-launch regeneration step is needed: the retired `scripts/regen-worktree-flow.mjs`
    (k2eg.17) was deleted in commit `3d19ae4` because the saved def is portable.
 3. Launch from the live session — the run attaches to the live session, and a terminal failure
-   names the failed phase:
+   names the failed phase. The `push` field is baked at build time (step 1's input), not a launch
+   arg: the saved def carries the build-time `push` choice, so `args.push` at launch does not
+   override it — a no-push run needs a def built with `push: false`:
 
    ```text
    agile_taskflow({ flow: "agile-focus-worktree", ownership: "detached", args: <the same eleven fields> })
