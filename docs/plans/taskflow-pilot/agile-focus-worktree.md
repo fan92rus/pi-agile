@@ -57,6 +57,8 @@ The phases do not share one cwd: the pre-merge phases read the worktree, the pos
 its `gateCommand` read the base repo at the verified master SHA, and the br/report phases operate
 on master.
 
+Gate invariant (merge-queue-gates): the full gate runs on the merged master SHA exactly once per moved-main run — when the locked merge did not move main (the handoff SHA equals the prepare-time base SHA in `.taskflow-mvp/base-sha.txt`), the gate phase skips the gate command, records `status: "skipped"` with reason `main-not-moved` and succeeds; moved-main runs serialize on a gate lock derived from the repository (`.git/tf-agile-focus-worktree-gate.lock`, separate from the merge lock) and retry the gate-command spawn up to 3 attempts before failing.
+
 ## Publication: `TF_MVP_PUSH` is a named opt-in gate
 
 `br-export.mjs` reads `TF_MVP_PUSH`: absent keeps the legacy remote-probe behavior (push only when
@@ -100,7 +102,7 @@ worked example `vllm-router/qwen4-35b-a3b`; do NOT check with `subagent({ action
 truncates at 433+ entries and misses custom providers; this flow's code integrated and Pi
 restarted (or
 `release.ps1 -Sync`) so the extension loads the launch entry; no concurrent campaign in the same
-cwd; a fast, deterministic gate command (`npm run test:unit` for this repo).
+cwd; the launcher selects the fast, deterministic gate subset for the target repository's ecosystem (its own test runner — `npm run test:unit` is this repo's example); the pipeline is toolchain-agnostic: `TF_MVP_GATE_COMMAND` is the only gate-command source and the pipeline scripts hardcode no package manager or test runner.
 
 1. Build the def — run from the pi-agile repository root, because the import specifier is
    repo-relative (an absolute-path ESM specifier fails with `ERR_UNSUPPORTED_ESM_URL_SCHEME`):

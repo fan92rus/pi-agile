@@ -2,13 +2,21 @@
 // merged master SHA under the same repository merge lock phase-runner wraps around this phase.
 // The gate runs at repoCwd on the verified commit — never in the worktree, which is still on the
 // leaf branch. TF_MVP_GATE_COMMAND executes verbatim through parseCommand + suiteEnv, the same
-// rule merge.mjs's test() uses.
+// rule merge.mjs's test() uses. merge-queue-gates: the full gate runs exactly once per moved-main —
+// a merge that did not move main (handoff SHA == prepare-time base SHA) skips the gate with a
+// status:"skipped" artifact; moved-main runs serialize on a gate lock separate from the merge lock
+// and retry the gate-command spawn up to GATE_MAX_ATTEMPTS times.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { parseCommand } from './lib/test-command.mjs';
 import { suiteEnv } from './lib/suite-env.mjs';
+import { withLock } from './merge-lock.mjs';
+
+// merge-queue-gates (design Decision 4): a named cap, no env override — 1 initial attempt + 2
+// retries of the gate-command spawn; precondition failures above fail without retry.
+const GATE_MAX_ATTEMPTS = 3;
 
 function run(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
@@ -36,27 +44,50 @@ try {
   if (!/^[0-9a-f]{7,64}$/i.test(sha)) throw new Error(`merge-commit.txt does not contain a commit SHA: ${sha || '(empty)'}`);
   const head = run(['rev-parse', 'HEAD'], gateCwd);
   if (head !== sha) throw new Error(`HEAD (${head}) differs from the merge handoff (${sha}); the base repo changed under the gate`);
-  // Same environment rule as the legacy merge test() and gates (lib/suite-env.mjs): the suite sees
-  // an operator's environment, never the leaf's TF_MVP_*/TASKFLOW_* identity.
-  const { executable, args, useShell } = parseCommand(gateCommand);
-  const env = suiteEnv(process.env);
-  const result = spawnSync(executable, args, { cwd: gateCwd, encoding: 'utf8', shell: useShell, windowsHide: true, env });
-  const log = `${result.stdout || ''}${result.stderr || ''}`;
-  const artifactDir = worktree ? join(worktree, '.taskflow-mvp') : join(gateCwd, '.taskflow-mvp');
-  try {
-    mkdirSync(artifactDir, { recursive: true });
-    writeFileSync(join(artifactDir, 'post-merge-gate.log'), log, 'utf8');
-  } catch { /* diagnostics must never mask the real result */ }
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    const failed = log.split(/\r?\n/).filter((line) => /^not ok /.test(line)).slice(0, 10);
-    const detail = failed.length ? `\nfailing tests:\n${failed.join('\n')}` : '';
-    throw new Error(`gate command failed (${result.status})${detail}\nlog: ${join(artifactDir, 'post-merge-gate.log')}`);
-  }
-  // Pin the verified SHA in the leaf-result artifacts: the report phase reads the run-scoped files.
+  // merge-queue-gates (design Decision 1): the prepare-time base stamp is the only moved-main
+  // evidence. Missing or empty base evidence fails safe — the gate runs.
+  let baseSha = '';
+  try { baseSha = readFileSync(join(worktree, '.taskflow-mvp', 'base-sha.txt'), 'utf8').trim(); } catch { baseSha = ''; }
   const runId = String(process.env.TF_MVP_RUN_ID || '');
   const stamp = /^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {};
-  mkdirSync(artifactDir, { recursive: true });
-  writeFileSync(join(artifactDir, 'post-merge-gate.json'), `${JSON.stringify({ ...stamp, status: 'ok', sha, command: gateCommand.trim(), cwd: gateCwd }, null, 2)}\n`, 'utf8');
-  console.log(`POST-MERGE GATE OK ${sha}`);
+  const artifactDir = worktree ? join(worktree, '.taskflow-mvp') : join(gateCwd, '.taskflow-mvp');
+  if (baseSha && baseSha === sha) {
+    // The locked merge did not move main: the tree is exactly the already-gated base. Skip with a
+    // durable artifact; the gate command never runs and no lock is taken (design Decision 2).
+    mkdirSync(artifactDir, { recursive: true });
+    writeFileSync(join(artifactDir, 'post-merge-gate.json'), `${JSON.stringify({ ...stamp, status: 'skipped', sha, reason: 'main-not-moved', cwd: gateCwd }, null, 2)}\n`, 'utf8');
+    console.log(`POST-MERGE GATE SKIPPED ${sha} (main-not-moved)`);
+  } else {
+    // Moved main: serialize on a gate lock separate from the repository merge lock, derived from
+    // TF_MVP_REPO so no new def binding is needed (design Decision 3). Only the gate-command spawn
+    // is retried; the precondition failures above already failed without retry.
+    await withLock(join(resolve(repo), '.git', 'tf-agile-focus-worktree-gate.lock'), async () => {
+      // Same environment rule as the legacy merge test() and gates (lib/suite-env.mjs): the suite sees
+      // an operator's environment, never the leaf's TF_MVP_*/TASKFLOW_* identity.
+      const { executable, args, useShell } = parseCommand(gateCommand);
+      const env = suiteEnv(process.env);
+      let log = '';
+      let result;
+      for (let attempt = 1; attempt <= GATE_MAX_ATTEMPTS; attempt += 1) {
+        result = spawnSync(executable, args, { cwd: gateCwd, encoding: 'utf8', shell: useShell, windowsHide: true, env });
+        if (result.error) break; // a spawn failure is not a transient gate red: fail immediately
+        log += `=== post-merge gate attempt ${attempt}/${GATE_MAX_ATTEMPTS} ===\n${result.stdout || ''}${result.stderr || ''}`;
+        if (result.status === 0) break;
+      }
+      try {
+        mkdirSync(artifactDir, { recursive: true });
+        writeFileSync(join(artifactDir, 'post-merge-gate.log'), log, 'utf8');
+      } catch { /* diagnostics must never mask the real result */ }
+      if (result.error) throw result.error;
+      if (result.status !== 0) {
+        const failed = `${result.stdout || ''}${result.stderr || ''}`.split(/\r?\n/).filter((line) => /^not ok /.test(line)).slice(0, 10);
+        const detail = failed.length ? `\nfailing tests:\n${failed.join('\n')}` : '';
+        throw new Error(`gate command failed (${result.status})${detail}\nlog: ${join(artifactDir, 'post-merge-gate.log')}`);
+      }
+      // Pin the verified SHA in the leaf-result artifacts: the report phase reads the run-scoped files.
+      mkdirSync(artifactDir, { recursive: true });
+      writeFileSync(join(artifactDir, 'post-merge-gate.json'), `${JSON.stringify({ ...stamp, status: 'ok', sha, command: gateCommand.trim(), cwd: gateCwd }, null, 2)}\n`, 'utf8');
+      console.log(`POST-MERGE GATE OK ${sha}`);
+    });
+  }
 } catch (e) { console.error(`POST-MERGE GATE FAIL: ${e.message}`); process.exit(1); }
