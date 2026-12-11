@@ -5,7 +5,7 @@
 // Builder import pattern: tests/agile-focus-worktree-contract.test.mjs.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -83,4 +83,9 @@ test("the stale scope statement is gone and no doc carries a new hardcoded temp 
     assert.equal(doc.includes(STALE_SCOPE), false, `${name}: the stale scope statement is gone`);
     assert.equal(doc.includes("D:/tmp"), false, `${name}: no new hardcoded D:/tmp example`);
   }
+});
+
+test("the saved-copy regeneration precondition is documented and the script exists", () => {
+  assert.ok(docs.campaign.includes("regen-worktree-flow.mjs"), "CAMPAIGN.md: direct launch must regenerate the saved agile-focus-worktree copy (k2eg.17)");
+  assert.ok(existsSync(path.join(repoRoot, "scripts", "regen-worktree-flow.mjs")), "scripts/regen-worktree-flow.mjs exists");
 });
