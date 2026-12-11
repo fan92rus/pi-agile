@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 const repo = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const slash = (value) => value.replaceAll('\\', '/');
 const phaseRunner = slash(fileURLToPath(new URL('../docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs', import.meta.url)));
+const workspacePrepare = slash(fileURLToPath(new URL('../docs/plans/taskflow-pilot/mvp/scripts/workspace-prepare.mjs', import.meta.url)));
 
 function initFixture(dir) {
   const fixture = path.join(dir, 'repo');
@@ -117,4 +118,28 @@ test('a fatal prepare releases the lock for the next run', async () => {
     if (fixture) cleanup(dir, fixture, git);
     else fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('prepare lock wait budget derives from worktreeAddTimeoutMs and reaches withLock', () => {
+  const source = fs.readFileSync(workspacePrepare, 'utf8');
+  // (a) the budget source is the existing preflight export, not a new env parser
+  const importMatch = source.match(/import\s*\{([^}]*)\}\s*from\s*'\.\/preflight\.mjs'/);
+  assert.ok(importMatch, 'workspace-prepare.mjs must import the workspace boundary from ./preflight.mjs');
+  const imported = importMatch[1].split(',').map((name) => name.trim());
+  assert.ok(imported.includes('worktreeAddTimeoutMs'),
+    `worktreeAddTimeoutMs must be imported from ./preflight.mjs (a new env parser is forbidden); imports: ${imported.join(', ')}`);
+  // (b) the literal budget: three add attempts plus the 7500 ms backoff margin
+  const budgetLine = 'const prepareWaitMs = 3 * worktreeAddTimeoutMs() + 7500;';
+  assert.ok(source.includes(budgetLine),
+    'the wait budget must be exactly ' + budgetLine + ' (3 = WORKTREE_ADD_ATTEMPTS, 7500 = WORKTREE_ADD_BACKOFF_MS sum)');
+  // (c) computed before lock acquisition, so an invalid override fails before withLock
+  const budgetIndex = source.indexOf(budgetLine);
+  const lockIndex = source.indexOf('await withLock(');
+  assert.ok(lockIndex >= 0, 'workspace-prepare.mjs must acquire the prepare lock with await withLock(');
+  assert.ok(budgetIndex < lockIndex,
+    'the wait budget must be computed before the withLock call so an invalid TF_MVP_WORKTREE_TIMEOUT_MS fails before lock acquisition');
+  // (d) withLock receives the budget as its waitMs option
+  const optionsIndex = source.indexOf('}, { waitMs: prepareWaitMs });');
+  assert.ok(optionsIndex > lockIndex,
+    'the withLock call must receive { waitMs: prepareWaitMs } as its third argument');
 });
