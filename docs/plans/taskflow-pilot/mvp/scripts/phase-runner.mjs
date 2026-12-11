@@ -28,7 +28,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const scriptPath = join(here, `${phase}.mjs`);
 // Make the imported script see the same argv layout as a direct `node <script>` call.
 process.argv.splice(1, 2, scriptPath);
-const BASE_REPO_PHASES = new Set(['preflight', 'merge-gate', 'merge', 'focus-merge', 'post-merge-gate', 'br-owner', 'br-export', 'cleanup']);
+// merge-queue-gates: br-owner is not a locked phase — br serializes its own writes with its storage
+// write-lock, and the phase's read-only git shape checks need no repository merge lock. The def's
+// TF_MVP_MERGE_LOCK binding on br-owner stays for saved-def byte-stability but is inert here.
+const BASE_REPO_PHASES = new Set(['preflight', 'merge-gate', 'merge', 'focus-merge', 'post-merge-gate', 'br-export', 'cleanup']);
 const runPhase = () => import(pathToFileURL(scriptPath).href);
 if (BASE_REPO_PHASES.has(phase) && process.env.TF_MVP_MERGE_LOCK) {
   await withLock(process.env.TF_MVP_MERGE_LOCK, runPhase);

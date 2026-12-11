@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import test from "node:test";
@@ -297,5 +297,87 @@ test("design.md pinned node -e export writes JSON equal to the direct focus-only
     assert.deepEqual(JSON.parse(readFileSync(outputPath, "utf8")), buildWorktreeFocusDef(focusInput));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// merge-queue-gates: the gate invariant "full gate on the merged master SHA, once per moved-main"
+// plus the toolchain-agnostic source pin. Throwaway git fixture: one base repo (two commits — the
+// prepare-time base and the merged HEAD) plus a plain worktree directory carrying the two SHA
+// stamps; the counting gate command appends one character per run so run counts are exact.
+test("post-merge-gate gates the merged SHA once per moved-main, skips an unchanged main, and the pipeline hardcodes no toolchain", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "agile-focus-gate-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repoDir = path.join(dir, "repo");
+  const worktreeDir = path.join(dir, "worktree");
+  const metaDir = path.join(worktreeDir, ".taskflow-mvp");
+  mkdirSync(repoDir, { recursive: true });
+  mkdirSync(metaDir, { recursive: true });
+  const git = (args) => {
+    const result = spawnSync("git", args, { cwd: repoDir, encoding: "utf8", windowsHide: true });
+    assert.equal(result.status, 0, `git ${args.join(" ")}: ${(result.stderr || result.stdout || "").trim()}`);
+    return result.stdout.trim();
+  };
+  git(["init", "-q"]);
+  git(["config", "user.email", "gate-fixture@example.test"]);
+  git(["config", "user.name", "Gate Fixture"]);
+  writeFileSync(path.join(repoDir, "app.txt"), "base\n");
+  git(["add", "--", "app.txt"]);
+  git(["commit", "-qm", "base commit"]);
+  const baseSha = git(["rev-parse", "HEAD"]);
+  writeFileSync(path.join(repoDir, "app.txt"), "merged\n");
+  git(["add", "--", "app.txt"]);
+  git(["commit", "-qm", "merged commit"]);
+  const headSha = git(["rev-parse", "HEAD"]);
+  assert.notEqual(baseSha, headSha, "the fixture needs a real moved main");
+  const postMergeGate = path.join(repo, "docs", "plans", "taskflow-pilot", "mvp", "scripts", "post-merge-gate.mjs");
+  const counter = path.join(dir, "gate-runs.txt");
+  const baseEnv = { ...process.env };
+  delete baseEnv.TASKFLOW_DETACHED_CONTROL_RUN_ID;
+  delete baseEnv.TF_MVP_RUN_ID;
+  const countCommand = (exitCode) => `node -e "require('node:fs').appendFileSync('${slash(counter)}', 'x'); process.exit(${exitCode})"`;
+  const runGate = (base, gateCommand) => {
+    rmSync(counter, { force: true });
+    writeFileSync(path.join(metaDir, "base-sha.txt"), `${base}\n`);
+    writeFileSync(path.join(metaDir, "merge-commit.txt"), `${headSha}\n`);
+    return spawnSync(process.execPath, [postMergeGate], {
+      cwd: repoDir, encoding: "utf8", windowsHide: true,
+      env: { ...baseEnv, TF_MVP_REPO: repoDir, TF_MVP_WORKTREE_CWD: worktreeDir, TF_MVP_GATE_COMMAND: gateCommand },
+    });
+  };
+  const countRuns = () => (existsSync(counter) ? readFileSync(counter, "utf8").length : 0);
+  const readArtifact = () => JSON.parse(readFileSync(path.join(metaDir, "post-merge-gate.json"), "utf8"));
+
+  // (a) Not moved: handoff == prepare-time base stamp -> zero gate runs, skipped artifact, exit 0.
+  const skipped = runGate(headSha, countCommand(0));
+  assert.equal(skipped.status, 0, skipped.stderr || skipped.stdout);
+  assert.ok(skipped.stdout.includes(`POST-MERGE GATE SKIPPED ${headSha} (main-not-moved)`), "the skip line names the merged SHA");
+  assert.equal(countRuns(), 0, "the gate command runs zero times when the merge did not move main");
+  const skippedArtifact = readArtifact();
+  assert.equal(skippedArtifact.status, "skipped");
+  assert.equal(skippedArtifact.reason, "main-not-moved");
+  assert.equal(skippedArtifact.sha, headSha);
+
+  // (b) Moved: base stamp differs from the handoff -> exactly one gated run on the merged SHA.
+  const ok = runGate(baseSha, countCommand(0));
+  assert.equal(ok.status, 0, ok.stderr || ok.stdout);
+  assert.ok(ok.stdout.includes(`POST-MERGE GATE OK ${headSha}`), "the success line names the merged SHA");
+  assert.equal(countRuns(), 1, "the gate runs exactly once on a moved main");
+  const okArtifact = readArtifact();
+  assert.equal(okArtifact.status, "ok");
+  assert.equal(okArtifact.sha, headSha);
+
+  // (c) Red gate on a moved main: bounded retries to the cap, unchanged failure format, no success artifact.
+  rmSync(path.join(metaDir, "post-merge-gate.json"), { force: true });
+  const red = runGate(baseSha, countCommand(3));
+  assert.equal(red.status, 1, "a red gate fails the phase");
+  assert.match(red.stderr, /gate command failed \(3\)/);
+  assert.equal(countRuns(), 3, "the gate-command spawn is retried up to the bounded cap of 3 attempts");
+  assert.equal(existsSync(path.join(metaDir, "post-merge-gate.json")), false, "no success artifact on a red gate");
+  assert.ok(existsSync(path.join(metaDir, "post-merge-gate.log")), "the gate log is retained");
+
+  // Toolchain-agnostic pipeline: the gate command reaches the phase only through TF_MVP_GATE_COMMAND.
+  for (const name of ["phase-runner.mjs", "post-merge-gate.mjs"]) {
+    const source = readFileSync(path.join(repo, "docs", "plans", "taskflow-pilot", "mvp", "scripts", name), "utf8");
+    assert.doesNotMatch(source, /\b(npm|yarn|pnpm)\b/, `${name}: the pipeline hardcodes no package manager or runner`);
   }
 });

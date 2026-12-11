@@ -57,14 +57,14 @@ test('focus-merge imports exactly the merge.mjs named exports and nothing else',
   assert.doesNotMatch(source, /resolveUnionConflicts/, 'no union-conflict policy');
 });
 
-test('phase-runner locks focus-merge and post-merge-gate with the existing locked phases', () => {
+test('phase-runner locks the base-repo phases and leaves br-owner outside the merge lock', () => {
   const source = fs.readFileSync(path.join(scripts, 'phase-runner.mjs'), 'utf8');
   const match = /BASE_REPO_PHASES = new Set\(\[(.*?)\]\)/s.exec(source);
   assert.ok(match, 'BASE_REPO_PHASES is a literal set');
   const phases = match[1].split(',').map((name) => name.trim().replace(/'/g, '')).filter(Boolean);
-  for (const phase of ['preflight', 'merge-gate', 'merge', 'focus-merge', 'post-merge-gate', 'br-owner', 'br-export', 'cleanup']) {
-    assert.ok(phases.includes(phase), `BASE_REPO_PHASES contains ${phase}`);
-  }
+  assert.deepEqual(phases, ['preflight', 'merge-gate', 'merge', 'focus-merge', 'post-merge-gate', 'br-export', 'cleanup'],
+    'the locked set is exactly the seven base-repo phases');
+  assert.ok(!phases.includes('br-owner'), 'br-owner is absent: its br writes serialize on the br storage write-lock');
 });
 
 test('phase-runner derives TF_MVP_RUN_ID from the detached control run id; explicit wins; fallback intact', (t) => {
