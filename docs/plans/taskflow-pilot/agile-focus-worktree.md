@@ -109,31 +109,19 @@ cwd; a fast, deterministic gate command (`npm run test:unit` for this repo).
 
    The input carries the eleven fields above (`push: false` unless publication is opted in).
 
-   Literal-cwd contract: a phase `cwd` is valid only as a literal absolute path. The taskflow
-   validator rejects `{args.repoCwd}`/`{args.worktreeCwd}` interpolation with
-   `cwd argument must be declared with type relative-path` — incident `pi-agile-2nqh` hit it 9×
-   (the full message reads `Phase '<id>': cwd argument '<arg>' must be declared with type
-   'relative-path'`, taskflow-core `dist/schema.js:1005`); an argument-driven `cwd` is accepted
-   only when the referenced arg is declared `type: "relative-path"`, which the builder's plain
-   `repoCwd`/`worktreeCwd` string args are not. The builder's literal absolute cwds are the only
-   valid form for this def.
+   Portable-def contract: a phase `cwd` may be `{args.repoCwd}`/`{args.worktreeCwd}` when the
+   referenced args are declared `type: "path"` — host-absolute values, resolved at launch (fork fix
+   `taskflow-tc8`, closed 2026-12-11). Retry coexists with a path-type cwd: `taskflow-3ad` (closed
+   2026-12-11) scopes the argument-cwd retry rule to relative-path only, so the merge-agent's
+   `onBlock: "retry"` coexists with a path-type cwd. One saved def copy runs for any issue and
+   repository — launch values are passed as args, not baked; only `mergeModel` and `push` stay
+   baked at build time.
 2. Save as a user-scope flow — the documented pair `taskflow({ action: "verify", defineFile:
    <def.json> })` + `taskflow({ action: "save", name: "agile-focus-worktree", defineFile:
-   <def.json>, scope: "user" })` is `blocked-on-taskflow-r0p` (the flow-use advisory in the
-   taskflow fork; this def composes the base flow via `flow { use: "agile-focus" }`). Working
-   interim re-save procedure, no hand-edit of the store:
-
-   a. Rebuild the def from the input JSON with the pinned builder export — reuse step 1's
-      `node --input-type=module -e` command.
-   b. Write the user-scope flow store (`<agent-dir>/taskflows/agile-focus-worktree.json`, default
-      agent dir `~/.pi/agent`) through a temp file plus atomic rename: copy the current store file
-      to `agile-focus-worktree.json.bak` in the same directory first (the `.bak` backup keeps the
-      previous store recoverable), write the new def JSON to `agile-focus-worktree.json.tmp` in the
-      same directory, then rename the temp file over the store file.
-   c. Verify via `taskflow({ action: "list" })` — the flow appears under user scope — plus a launch
-      smoke (a short run that reaches the first phase).
-
-   Once `taskflow-r0p` lands, `verify`+`save` is the preferred path again.
+   <def.json>, scope: "user" })` works: `taskflow-r0p` (verify/save must not block on the flow-use
+   advisory when the referenced flow exists in the store) closed 2026-12-10 as fixed. No
+   per-launch regeneration step is needed: the retired `scripts/regen-worktree-flow.mjs`
+   (k2eg.17) was deleted in commit `3d19ae4` because the saved def is portable.
 3. Launch from the live session — the run attaches to the live session, and a terminal failure
    names the failed phase:
 
