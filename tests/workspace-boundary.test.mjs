@@ -386,7 +386,7 @@ test('the campaign wires the fatal leaf path to the same cleanup entry as the su
     assert.equal(env.TF_MVP_REPO, '{args.repoCwd}');
     assert.equal(env.TF_MVP_WORKTREE_CWD, '{args.worktreeCwd}');
     assert.equal(env.TF_MVP_TASK_ID, '{args.issue}');
-    assert.equal(env.TF_MVP_BRANCH, 'tf-focus/T-hook');
+    assert.equal(env.TF_MVP_BRANCH, 'tf-focus/{args.issue}');
     assert.match(env.TF_MVP_RUN_ID, /^[a-f0-9]{32}$/, 'the hook carries this campaign run id');
     assert.equal(env.TF_MVP_KEEP_WORKTREE, '1', 'a failed leaf keeps its worktree and blocker artifacts');
     // pi-agile-y0x.5: the fork kills a command hook at its 30 s default (DEFAULT_COMMAND_TIMEOUT_MS)

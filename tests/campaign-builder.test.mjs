@@ -285,7 +285,12 @@ test('builds trusted worktree leaf defs from plugin assets without writing files
         }
       } else if (phase.type === 'script' && !['campaign-report', 'campaign-integration', 'campaign-guard'].includes(phase.id)) {
         assert.equal(path.normalize(phase.run[1]), runner);
-        assert.ok(path.isAbsolute(phase.cwd));
+        const cwdArg = /^\{args\.(\w+)\}$/.exec(phase.cwd);
+        if (cwdArg) {
+          assert.ok(path.isAbsolute(String(flow.args?.[cwdArg[1]]?.default ?? '')), `arg ${cwdArg[1]} default is absolute`);
+        } else {
+          assert.ok(path.isAbsolute(phase.cwd), `script cwd is absolute or an arg template: ${phase.cwd}`);
+        }
       }
     }
   }

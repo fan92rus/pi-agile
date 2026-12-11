@@ -136,8 +136,8 @@ test("script phases use the existing phase-runner and carry the merge lock where
 });
 
 test("cwd split keeps pre-merge phases in the worktree and post-merge phases in the repo", () => {
-  for (const id of WORKTREE_CWD_IDS) assert.equal(phase(id).cwd, slash(sampleInput.worktreeCwd), `${id}: worktree cwd`);
-  for (const id of REPO_CWD_IDS) assert.equal(phase(id).cwd, slash(sampleInput.repoCwd), `${id}: repo cwd`);
+  for (const id of WORKTREE_CWD_IDS) assert.equal(phase(id).cwd, "{args.worktreeCwd}", `${id}: worktree cwd`);
+  for (const id of REPO_CWD_IDS) assert.equal(phase(id).cwd, "{args.repoCwd}", `${id}: repo cwd`);
   assert.deepEqual([...WORKTREE_CWD_IDS, ...REPO_CWD_IDS].sort(), [...EXPECTED_IDS].sort());
 });
 
@@ -209,20 +209,20 @@ test("focus-only def has exactly three chained phases and no merge or product co
 test("focus-only prepare, nested focus and cleanup reuse the group 1/group 2 contracts", () => {
   const prepare = focusPhase("worktree-prepare");
   assert.equal(prepare.type, "script");
-  assert.equal(prepare.cwd, slash(focusInput.repoCwd));
+  assert.equal(prepare.cwd, "{args.repoCwd}");
   assert.deepEqual(prepare.run, [
     "node", phaseRunner, "workspace-prepare",
     "TF_MVP_TASK_ID={args.issue}",
     "TF_MVP_REPO={args.repoCwd}",
     "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
-    `TF_MVP_BRANCH=tf-focus/${focusInput.issue}`,
+    "TF_MVP_BRANCH=tf-focus/{args.issue}",
     "TF_MVP_BLOCKER_DIR={args.blockerDir}",
   ]);
   const focus = focusPhase("focus");
   assert.equal(focus.type, "flow");
   assert.equal(focus.use, "agile-focus");
   assert.deepEqual(focus.with, EXPECTED_WITH);
-  assert.equal(focus.cwd, slash(focusInput.worktreeCwd));
+  assert.equal(focus.cwd, "{args.worktreeCwd}");
   assert.equal(focus.output, "json");
   assert.ok(!("def" in focus), "composition is by reference, not an inline def");
   assert.ok(!("task" in focus), "no copied base task text");
@@ -234,7 +234,7 @@ test("focus-only prepare, nested focus and cleanup reuse the group 1/group 2 con
   assert.deepEqual(validateInvocationArgs(baseFlow, materialized), []);
   const cleanup = focusPhase("cleanup");
   assert.equal(cleanup.type, "script");
-  assert.equal(cleanup.cwd, slash(focusInput.repoCwd));
+  assert.equal(cleanup.cwd, "{args.repoCwd}");
   // Focus success retention (11.1): the success cleanup keeps the worktree until the parent
   // integrates the uncommitted diff, and the pointer reason names that pending state.
   assert.deepEqual(cleanup.run, [
@@ -242,7 +242,7 @@ test("focus-only prepare, nested focus and cleanup reuse the group 1/group 2 con
     "TF_MVP_TASK_ID={args.issue}",
     "TF_MVP_REPO={args.repoCwd}",
     "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
-    `TF_MVP_BRANCH=tf-focus/${focusInput.issue}`,
+    "TF_MVP_BRANCH=tf-focus/{args.issue}",
     "TF_MVP_KEEP_WORKTREE=1",
     "TF_MVP_KEEP_REASON=focus-success-pending-integration",
   ]);

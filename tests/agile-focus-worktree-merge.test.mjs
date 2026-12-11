@@ -61,7 +61,7 @@ test('merge-agent phase carries the locked tool set, mergeModel, the verdict sch
   assert.ok(/record your own decision with evidence even if no answer arrives/.test(mergeAgent.task),
     'the recorded verdict survives an unanswered consultation');
   assert.ok(/Never mutate master/.test(mergeAgent.task), 'the agent task text pins the master-mutation ban');
-  assert.equal(mergeAgent.cwd, sampleInput.worktreeCwd.replaceAll('\\', '/'), 'merge-agent runs inside the worktree');
+  assert.equal(mergeAgent.cwd, '{args.worktreeCwd}', 'merge-agent runs inside the worktree (arg template, resolved at launch)');
 });
 
 test('master stays untouched until focus-merge, then lands a real two-parent merge commit with the handoff', (t) => {
