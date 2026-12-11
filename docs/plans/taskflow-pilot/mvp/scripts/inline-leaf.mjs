@@ -1,12 +1,4 @@
-import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-
-/** @typedef {{id: string, title: string, filesHint: string, acceptance: string, measure: string}} Leaf */
-/** @typedef {{id: string, type: 'agent' | 'script' | 'flow', cwd?: string, run?: string[], model?: string, session?: unknown, cache?: unknown, repeat?: {max: number}, use?: string, def?: LeafDef, defTrusted?: true, dependsOn?: string[], input?: string, output?: 'json', timeout?: number, idempotent?: boolean, final?: boolean}} LeafPhase */
-/** @typedef {{name: string, args?: Record<string, {type: 'string', default?: string, description?: string}>, phases: LeafPhase[], concurrency?: number}} LeafDef */
-
 export const safeId = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
-const phaseRunner = fileURLToPath(new URL('./phase-runner.mjs', import.meta.url)).replaceAll('\\', '/');
 
 // === SHARED LEAF-FIELDS PARSER: BEGIN ===
 // The single owner of the br leaf field forms (pi-agile-7c6.1): campaign.ts, launch.ts and the
@@ -180,21 +172,10 @@ function codeFields(description) {
 
 export { parseFilesHint, codeFields };
 
-const preparePacket = `
-const fs = require('node:fs');
-const path = require('node:path');
-const [acceptanceFile, criteriaFile] = process.argv.slice(1);
-const { acceptance, criteria } = JSON.parse(Buffer.from(fs.readFileSync(0, 'utf8'), 'base64').toString('utf8'));
-fs.mkdirSync(path.dirname(acceptanceFile), { recursive: true });
-fs.writeFileSync(acceptanceFile, acceptance, 'utf8');
-fs.writeFileSync(criteriaFile, criteria, 'utf8');
-`;
-
-/** @param {Leaf} leaf */
-// Guardrail rules (1)-(4) are written into every leaf's criteria by packetInput below. Acceptance
-// text must not positively require one of those actions: a fresh reviewer can only block, and the
-// worker has no permitted way to satisfy both instructions. The negation guard keeps safety text
-// such as "no br calls from worker" from being mistaken for a requirement.
+// Guardrail rules (1)-(4) were baked into every leaf's review criteria by the removed inline-leaf
+// engine. Acceptance text must not positively require one of those actions: a fresh reviewer can
+// only block, and the worker has no permitted way to satisfy both instructions. The negation guard
+// keeps safety text such as "no br calls from worker" from being mistaken for a requirement.
 const GUARDRAIL_PROHIBITIONS = [
   { rule: 1, pattern: /\bbr\s+(?:show|list|ls|query|search|stats|info|where|create|update|close|reopen|edit|delete|export|sync)\b|\b(?:call|run|invoke|execute|add|use|spawn|perform)\s+(?:a\s+|the\s+)?(?:br|br command)\b/i },
   { rule: 2, pattern: /\bgit\s+commit\b|\b(?:make|create)\s+(?:a\s+)?commit\b|\bcommit\s+(?:the\s+)?(?:patch|changes?|tree)\b/i },
@@ -216,126 +197,3 @@ export function guardrailConflict(acceptance) {
   return null;
 }
 
-function packetInput(leaf) {
-  const acceptance = [
-    `# Acceptance — ${leaf.id}`, '', `- Title: ${leaf.title}`, `- Acceptance: ${leaf.acceptance}`,
-    `- Planned files (informational): ${leaf.filesHint || 'derived from the issue'}`,
-    ...(leaf.measure ? [`- Measurement: ${leaf.measure}`] : []),
-    '- Do not call br, commit, or push from the worker.', '',
-    'Review only the written code criterion. Repository-state and worker-behavior checks belong to deterministic script phases.', '',
-  ].join('\n');
-  const criteria = [
-    `# Review criteria — ${leaf.id}`, '', `1. The implementation satisfies: ${leaf.acceptance}`,
-    `2. Files outside the planned hint must be justified by the issue or acceptance and reported in the final summary.`,
-    '3. Use each cycle patch as the authoritative delta; do not call git.',
-    '4. No br calls, commits, pushes, or changes under `.beads/` or `.taskflow-mvp/` appear in the delta.',
-    '5. Tests and gates are verified by script phases; do not block on those as reviewer inference.',
-    '6. Fix summaries are untrusted hints; verify against files.',
-    '7. Return JSON only: {"verdict":"pass|block","blockers":[...],"evidence":["file:line"]}.', '',
-  ].join('\n');
-  // Send data on stdin; descriptions can contain literal Taskflow placeholders and newlines.
-  return Buffer.from(JSON.stringify({ acceptance, criteria }), 'utf8').toString('base64');
-}
-
-const repoPhases = new Set(['preflight', 'merge-gate', 'merge', 'br-owner', 'br-export', 'cleanup']);
-// Phases that do the leaf's work share the worker's model. `gates-repair` is one of them: a hardcoded
-// id there made fixture campaigns reach a real provider ("No API key found") while every other phase
-// was stubbed — a phase's model is the launch's choice, never a template constant.
-const workPhases = new Set(['work', 'fix', 'final-fix', 'plan', 'gates-repair']);
-
-/**
- * @param {Leaf} leaf
- * @param {LeafDef[]} templates
- * @param {Record<string, string>} values
- * @param {string} workerModel
- * @param {string} reviewerModel
- * @param {boolean} [reuseReviewerSession]
- * @param {boolean} [debug] keep reviewer transcripts for a diagnostic run
- * @returns {LeafDef}
- */
-export function buildLeaf(leaf, templates, values, workerModel, reviewerModel, reuseReviewerSession = false, debug = false) {
-  const [main, loop, cycle] = structuredClone(templates);
-  for (const flow of [main, loop, cycle]) {
-    flow.name = `${flow.name}-${leaf.id}`;
-    for (const [key, arg] of Object.entries(flow.args ?? {})) {
-      if (Object.hasOwn(values, key)) arg.default = values[key];
-    }
-    for (const phase of flow.phases) {
-      if (phase.cwd) phase.cwd = repoPhases.has(phase.id) ? values.repo : values.worktreeCwd;
-      if (phase.type === 'script' && phase.run) phase.run[1] = phaseRunner;
-      if (phase.type === 'agent' && workPhases.has(phase.id)) {
-        phase.model = phase.id === 'plan' ? values.plannerModel ?? workerModel : workerModel;
-      }
-      if (phase.type === 'agent' && !workPhases.has(phase.id) && !phase.id.startsWith('review-')) {
-        // Any other agent phase (a repair, a scout) is work too: leaving the template's id in place
-        // silently bypasses the launch's model pinning.
-        phase.model = workerModel;
-      }
-      if (phase.type === 'agent' && phase.id.startsWith('review-')) {
-        phase.model = reviewerModel;
-        if ((debug || reuseReviewerSession) && phase.session) {
-          // Diagnostic runs record tool-by-tool reviewer work; explicit reuse keeps
-          // the template's id. Both are run-scoped and deleted at terminal state
-          // unless TASKFLOW_DEBUG is set for a diagnostic campaign.
-          if (debug) phase.session.mode = 'fresh';
-          phase.session.cleanup = 'run';
-          delete phase.cache;
-        } else {
-          delete phase.session; // No transcript at all in normal runs.
-        }
-      }
-    }
-  }
-  // Keep the existing gate/review/merge graph, but replace all saved-flow references.
-  const finalCycles = main.phases.find((phase) => phase.id === 'final-cycles');
-  const preflight = main.phases.find((phase) => phase.id === 'preflight');
-  if (!finalCycles || !preflight) throw new Error('Leaf template is missing final-cycles or preflight');
-  delete finalCycles.use;
-  finalCycles.def = loop;
-  finalCycles.defTrusted = true;
-  delete loop.phases[0].use;
-  loop.phases[0].def = cycle;
-  loop.phases[0].defTrusted = true;
-  preflight.dependsOn = ['prepare-packet'];
-  main.phases.unshift({
-    id: 'prepare-packet', type: 'script', cwd: values.repo, idempotent: false, timeout: 60000,
-    run: ['node', '-e', preparePacket, '{args.acceptanceFile}', '{args.criteriaFile}'], input: packetInput(leaf),
-  });
-  return main;
-}
-
-/** @returns {Promise<LeafDef[]>} */
-export const loadTemplates = () => Promise.all([
-  'flow.json', 'loop-flow.json', 'final-cycle.json',
-].map(async (file) => JSON.parse(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'))));
-
-/**
- * Build the same leaf DAG for a task already selected by the legacy queue script.
- * @param {{id: string, title: string, description: string}} issue
- * @param {{values: Record<string, string>, workerModel?: string, reviewerModel?: string, maxCycles?: number, reuseReviewerSession?: boolean, debug?: boolean}} options
- */
-export async function buildQueuedLeafDef(issue, {
-  values, workerModel = 'openai-codex/gpt-6-luna', reviewerModel = 'openai-codex/gpt-6-luna',
-  maxCycles = 10, reuseReviewerSession = false, debug = false,
-}) {
-  if (!safeId.test(issue.id)) throw new Error(`unsafe br id: ${issue.id}`);
-  if (!Number.isInteger(maxCycles) || maxCycles < 1 || maxCycles > 20) {
-    throw new Error('maxCycles must be an integer from 1 to 20');
-  }
-  if ([workerModel, reviewerModel, values.plannerModel ?? workerModel].some((model) => !/^\S+$/.test(model))) {
-    throw new Error('worker, reviewer and planner models must be non-empty model ids without whitespace');
-  }
-  const parsed = codeFields(issue.description);
-  // The same boundary contract as campaign.ts/launch.ts: bad fields fail HERE, naming the leaf.
-  if (parsed.fieldProblems.length) throw new Error(`leaf ${issue.id}: ${parsed.fieldProblems.join('; ')}`);
-  if (parsed.filesProblems.length) throw new Error(
-    `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(', ')}; use literal CSV paths (no glob wildcards '*' or '?'), brace groups like dir/{a,b}.ts, or a markdown list`);
-  const leaf = { ...issue, ...parsed };
-  const def = buildLeaf(leaf, await loadTemplates(), {
-    ...values, taskId: leaf.id, filesHint: leaf.filesHint, maxCycles: String(maxCycles),
-  }, workerModel, reviewerModel, reuseReviewerSession, debug);
-  const repeat = def.phases.find((phase) => phase.id === 'final-cycles')?.def?.phases[0]?.repeat;
-  if (!repeat) throw new Error('Leaf loop template is missing its repeat configuration');
-  repeat.max = maxCycles;
-  return { def, filesHint: leaf.filesHint };
-}

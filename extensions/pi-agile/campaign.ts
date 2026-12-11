@@ -11,11 +11,9 @@ import { buildAgileFocusWorktreeDef } from "../../docs/plans/taskflow-pilot/agil
 import { listChildIds, readEpic, runBr, showIssues, type BrIssue, type BrRunner } from "./br.ts";
 import { packageRoot, readVersion } from "./taskflow-install.ts";
 
-// The legacy inline-leaf engine (buildLeaf/loadTemplates) is no longer called by buildCampaignDef;
-// its removal is task 7.2. codeFields/safeId still own the leaf field parsing and id validation.
+// inline-leaf.mjs keeps the shared leaf-field parser (codeFields) and id validation (safeId);
+// the legacy inline-leaf engine exports were removed with task 7.2.
 const { codeFields, safeId } = inlineLeaf;
-
-export { buildQueuedLeafDef } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 
 export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]; epic?: never }) & {
   repo: string;
@@ -27,9 +25,6 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
   mergeModel?: string;
   concurrency?: number;
   worktreeRoot?: string;
-  mergeLock?: string;
-  /** br command line for leaf phases (TF_MVP_BR_BIN); multi-token, e.g. "br --db <path>" for campaigns whose repo has no .beads database. */
-  brBin?: string;
   /** Diagnostic run: record reviewer tool calls in Pi session transcripts. */
   debug?: boolean;
 };
@@ -125,8 +120,7 @@ export function sharedStateScope(leaf: { filesHint: string }, repo: string, work
 }
 
 const REQUIRED_LEAF_EXPORTS: Array<[string, string]> = [
-  ["buildLeaf", "function"], ["codeFields", "function"], ["guardrailConflict", "function"],
-  ["loadTemplates", "function"], ["safeId", "object"],
+  ["codeFields", "function"], ["guardrailConflict", "function"], ["safeId", "object"],
 ];
 
 /** Fail with the loaded extension's identity before a stale runtime can turn a missing export into a bare TypeError. */
@@ -248,9 +242,8 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   const tailRunId = randomUUID().replaceAll("-", "");
   // Group 6.1 (k2eg.11): each leaf is now an agile-focus-worktree outer def. The nested focus flow
   // runs on its baked model; the merge agent uses the caller's mergeModel (owner-decided default when
-  // absent). The campaign's own mergeLock input and the resume/inline-leaf machinery are NOT used on
-  // this path: the outer def carries its own merge lock and failure hook. input.mergeLock and
-  // input.brBin remain on CampaignInput for the legacy inline path only (removal is task 7.2).
+  // absent). The outer def carries its own merge lock and failure hook; the legacy merge-lock and
+  // br-binary campaign inputs were removed together with the inline engine (task 7.2).
   const mergeModel = input.mergeModel?.trim() || DEFAULT_MERGE_MODEL;
   const flowSource = slash(path.join(pilotDir, "agile-focus.json"));
   const phaseId = (id: string) => `leaf-${id}`;
@@ -285,8 +278,8 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
     });
     // The outer def declares its args but does not bake launch values into defaults (the direct
     // launch passes them at runtime). The campaign embeds the def inline with no launch args, so the
-    // values are baked into the arg defaults here — the same mechanism the legacy buildLeaf used —
-    // letting resolveArgs fall back to them for every {args.*} token in the nested phases.
+    // values are baked into the arg defaults here — the same mechanism the removed inline engine
+    // used — letting resolveArgs fall back to them for every {args.*} token in the nested phases.
     const baked: Record<string, unknown> = {
       issue: leaf.id, repoCwd: repo, worktreeCwd, blockerDir,
       gateCommand: input.testCommand.trim(), taskText, flowSource, mergeModel,

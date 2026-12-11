@@ -146,7 +146,6 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       workModels: Type.Optional(Type.Array(Type.String(), { description: "Rotation of work models" })),
       reviewModels: Type.Optional(Type.Array(Type.String(), { description: "Review models; start uses only the first" })),
       mergeModel: Type.Optional(Type.String({ description: "Model id for the merge-agent phase of the worktree path; validated against the live registry before launch" })),
-      brBin: Type.Optional(Type.String({ description: "br command line for leaf phases (e.g. 'br --db <path>' when the campaign repo has no .beads database)" })),
       bundleScript: Type.Optional(Type.String({ description: "Dry-run snapshot only: STEP 0 context bundle script" })),
       debug: Type.Optional(Type.Boolean({ description: "Diagnostic run: keep Pi session transcripts for analysis (default false; normal runs delete them)" })),
       launchTimeoutMs: Type.Optional(Type.Integer({ description: "Maximum campaign runtime in milliseconds (default 4 hours; PI_AGILE_LAUNCH_TIMEOUT_MS may override)" })),

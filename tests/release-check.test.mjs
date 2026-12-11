@@ -49,7 +49,7 @@ function makeRepo(root, { version = "1.0.0", changelog, plugin = PLUGIN } = {}) 
   put(repo, "extensions/pi-agile/index.ts", plugin);
   put(repo, "extensions/pi-agile/helper.ts", HELPER);
   put(repo, "skills/agile-solve/SKILL.md", "---\nname: agile-solve\n---\n");
-  put(repo, "docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs", "export const buildLeaf = () => ({});\n");
+  put(repo, "docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs", "export const safeId = /x/;\nexport const parseFilesHint = () => ({});\nexport const codeFields = () => ({});\nexport function guardrailConflict() { return null; }\n");
   put(repo, "docs/plans/taskflow-pilot/mvp/flow.json", "{ \"phases\": [] }");
   put(repo, "docs/plans/taskflow-pilot/mvp/final-cycle.json", "{ \"phases\": [] }");
   put(repo, "docs/plans/taskflow-pilot/mvp/loop-flow.json", "{ \"phases\": [] }");

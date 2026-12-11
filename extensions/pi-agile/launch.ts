@@ -103,8 +103,6 @@ export interface LaunchInput {
    *  live registry before any launch work (agile-focus-worktree 4.5). */
   mergeModel?: string;
   bundleScript?: string;
-  /** br command line forwarded to leaf phases (e.g. "br --db <path>" when the campaign repo has no .beads database). */
-  brBin?: string;
   /** Keep reviewer/worker session transcripts for post-mortem analysis of this campaign. */
   debug?: boolean;
   /** Maximum campaign runtime in milliseconds; default LAUNCH_TIMEOUT_MS (4 h), env PI_AGILE_LAUNCH_TIMEOUT_MS may override. */
@@ -344,7 +342,6 @@ export async function runLaunch(
     const { def, leafIds, notes } = await buildCampaignDef({
       epic, repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel, concurrency: input.maxParallel,
       ...(mergeModel ? { mergeModel } : {}),
-      ...(input.brBin?.trim() ? { brBin: input.brBin.trim() } : {}),
       debug,
     }, { run: opts.run });
     const host = await opts.getHost(cwd);

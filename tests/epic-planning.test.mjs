@@ -253,18 +253,17 @@ test('epic-plan-apply rejects over-limit plans and label failures before queue i
   assert.deepEqual(readJson(fx.config.queuePath), cleanQueue());
 });
 
-test('concurrent epic-plan-apply and prepare-slot preserve all queue ids', async (t) => {
+test('concurrent epic-plan-apply runs preserve all queue ids', async (t) => {
   const fx = fixture(t);
-  writeJson(fx.config.queuePath, { ...cleanQueue(), pending: ['NEW-1'] });
-  const [applied, prepared] = await Promise.all([
+  const [first, second] = await Promise.all([
+    fx.concurrent('epic-plan-apply.mjs', 'NEW-1'),
     fx.concurrent('epic-plan-apply.mjs', 'NEW-2'),
-    fx.concurrent('prepare-slot.mjs', '0'),
   ]);
-  assert.equal(applied.status, 0, applied.stderr);
-  assert.equal(prepared.status, 0, prepared.stderr);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(second.status, 0, second.stderr);
   const queue = readJson(fx.config.queuePath);
-  assert.deepEqual(queue.pending, ['NEW-2']);
-  assert.deepEqual(queue.active, ['NEW-1']);
+  assert.deepEqual([...queue.pending].sort(), ['NEW-1', 'NEW-2']);
+  assert.deepEqual(queue.active, []);
 });
 
 function gitFixture(t) {

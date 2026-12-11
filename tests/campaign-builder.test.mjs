@@ -37,8 +37,7 @@ function fixture(rows, children = {}, repo = path.join(os.tmpdir(), 'campaign-bu
     calls,
     build: (selection, options = {}, runtime = {}) => buildCampaignDef({
       repo, testCommand: 'npm run gate', workModels: ['worker/a', 'worker/b'], reviewerModel: 'reviewer/a',
-      concurrency: 2, worktreeRoot: path.join(os.tmpdir(), 'campaign-builder-fixture-worktrees'),
-      mergeLock: path.join(os.tmpdir(), 'campaign-builder-fixture.lock'), ...selection, ...options,
+      concurrency: 2, worktreeRoot: path.join(os.tmpdir(), 'campaign-builder-fixture-worktrees'), ...selection, ...options,
     }, { run, ...runtime }),
   };
 }
@@ -314,19 +313,6 @@ test('builds trusted worktree leaf defs from plugin assets without writing files
   assert.doesNotMatch(argDefaults, /D:\/Documents\/Repositories\/pi-agile|D:\/tmp\/tf-leaf-mvp-/);
 });
 
-test('brBin input is accepted but not baked into the worktree leaf def', async (t) => {
-  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-brbin-campaign-'));
-  t.after(() => fs.rm(repo, { recursive: true, force: true }));
-  const brBin = 'C:/tools/br.exe --db D:/x/.beads/x.db';
-  const { def } = await fixture([row('T-a')], {}, repo).build({ tasks: ['T-a'], brBin });
-  for (const leaf of leaves(def)) {
-    assert.equal(leaf.def.args.brBin, undefined, 'the worktree def declares no brBin arg');
-    for (const phase of leaf.def.phases) {
-      assert.equal((phase.run ?? []).some((entry) => entry.includes('TF_MVP_BR_BIN')), false, `${phase.id} does not bind brBin`);
-    }
-  }
-});
-
 test('the worktree leaf def carries no legacy inline-leaf phases', async (t) => {
   const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'agile-no-legacy-'));
   t.after(() => fs.rm(repo, { recursive: true, force: true }));
@@ -390,7 +376,7 @@ test('installed hot-path scopes are refused at launch, ordinary paths are allowe
 
 test('campaign generator hot path exports every symbol it uses', () => {
   assert.doesNotThrow(() => assertHotPathExports(inlineLeaf));
-  for (const name of ['buildLeaf', 'codeFields', 'guardrailConflict', 'loadTemplates']) {
+  for (const name of ['codeFields', 'guardrailConflict']) {
     assert.equal(typeof inlineLeaf[name], 'function', name);
   }
   assert.ok(inlineLeaf.safeId instanceof RegExp, 'safeId regex is present');
@@ -498,7 +484,7 @@ test('writeCampaignReport reads the exported leaf artifact with its four fields 
 });
 
 // === Group 6.1 (k2eg.11): each campaign leaf is an agile-focus-worktree outer def. The legacy
-// inline-leaf engine is no longer called by buildCampaignDef (its removal is task 7.2). The four
+// inline-leaf engine was removed from buildCampaignDef in task 7.2. The four
 // invariants the migration must preserve: leaf-* phase ids, notes, dependency order, result fields.
 
 const WORKTREE_PHASE_IDS = [

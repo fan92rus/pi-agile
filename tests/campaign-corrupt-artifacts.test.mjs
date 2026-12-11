@@ -239,16 +239,6 @@ test('dynamic-report diagnoses invalid-JSON and non-object queue files', (t) => 
   }
 });
 
-test('prepare-slot diagnoses invalid-JSON and non-object queue files', (t) => {
-  for (const [index, contents] of [brokenQueue, ...nonObjectQueues].entries()) {
-    const fx = dynamicFixture(`bad-queue-slot-${index}`, ['slot-0']);
-    t.after(fx.cleanup);
-    fs.writeFileSync(fx.config.queuePath, contents);
-    const result = fx.runScript('prepare-slot.mjs', '0');
-    assertQueueError(result, fx, contents === brokenQueue ? /cannot read queue.*Unexpected end of JSON input/ : /is not a JSON object/);
-  }
-});
-
 test('epic-plan-apply diagnoses invalid-JSON and non-object queue files', (t) => {
   for (const [index, contents] of [brokenQueue, ...nonObjectQueues].entries()) {
     const fx = dynamicFixture(`bad-queue-epic-${index}`, ['slot-0']);
