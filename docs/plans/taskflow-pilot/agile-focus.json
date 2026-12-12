@@ -103,6 +103,7 @@
       "agent": "doc-writer",
       "model": "vllm-router/qwen4-35b-a3b",
       "timeout": 1800000,
+      "optional": true,
       "dependsOn": ["plan-review", "work-review"],
       "final": true,
       "task": "Summarize the accepted focus run: the OpenSpec slug and planner/reviewer agreement, both strict-validation results, taskflow save/verify results, the plan-review and work-review verdicts with blockers/minors, the implemented diff, exact verification commands and pass/fail numbers, and the remaining owner steps (commit, push, release sync and issue closure). State explicitly that no commit, push, `br close` or human approval was performed by the flow; the parent/orchestrator handles those.\n\nPLAN REVIEW:\n{steps.plan-review.output}\n\nWORK REVIEW:\n{steps.work-review.output}"
