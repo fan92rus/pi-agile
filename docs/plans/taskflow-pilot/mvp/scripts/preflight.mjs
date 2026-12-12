@@ -623,7 +623,10 @@ export function prepareWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
   } else {
     const result = runTool('bash', [setupScript], worktree, SETUP_TIMEOUT_MS);
     if (result.error) throw new Error(`prepareWorkspace: could not run .taskflow/setup.sh in ${worktree}: ${result.error.message}`);
-    if (result.status !== 0) throw new Error(`prepareWorkspace: .taskflow/setup.sh failed in ${worktree} (exit ${result.status}): ${(result.stderr || '').trim()}`);
+    if (result.status !== 0) {
+    const detail = [result.stdout, result.stderr].map((part) => String(part ?? '').trim()).filter(Boolean).join('\n');
+    throw new Error(`prepareWorkspace: .taskflow/setup.sh failed in ${worktree} (exit ${result.status})${detail ? `:\n${detail}` : ' with no output; the script exited non-zero silently'}`);
+  }
     log('PREFLIGHT: ran repo .taskflow/setup.sh in the worktree');
   }
   const tree = checkDependencyTree({ repo, worktree, log });

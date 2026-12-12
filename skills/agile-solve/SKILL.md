@@ -301,6 +301,23 @@ br show <epic>.3              # S3: Dependencies -> <epic>.2 (blocks)
 
 Пример (Node): `#!/usr/bin/env bash` + `set -euo pipefail` + `npm ci --prefer-offline`.
 
+### Как оформлять и тестить `.taskflow/setup.sh`
+
+Оформление:
+- первая строка `#!/usr/bin/env bash`, затем `set -euo pipefail` (падение на первой же ошибке);
+- НЕ делать `cd` — prepare уже запускает скрипт с cwd = worktree; ставь зависимости в текущий каталог;
+- печатай диагностику (`echo "…" >&2` перед рискованными шагами) — при молчаливом ненулевом коде
+  prepare теперь показывает stdout+stderr в ошибке, но пустой вывод = недиагностируемо, так что комментируй шаги;
+- идемпотентно и без интерактива (ни одного prompts: `--yes`/`--no-input`, `CI=1`);
+- флаг кэша по экосистеме: npm `--prefer-offline`, pnpm store, pip/uv кэш, `~/.pub-cache`, NuGet/GOPATH/`~/.cargo`.
+
+Тестирование (гейт `repo-setup-check` проверяет только НАЛИЧИЕ файла, не корректность — скрипт гоняй сам):
+1. из корня репо: `bash .taskflow/setup.sh; echo exit=$?` — жди `exit=0` и появления зависимостей;
+2. в одноразовом worktree: `git worktree add -q /tmp/wt-probe HEAD && (cd /tmp/wt-probe && bash <repo>/.taskflow/setup.sh)`
+   → затем резолв: `node -e "require('dep')"` / `cargo metadata` / `dotnet build --no-restore` и т.п.;
+3. убери `git worktree remove --force /tmp/wt-probe` после проверки.
+Частая причина «exit 1 с пустым выводом»: команда под `set -e` упала молча — добавь `echo`/`set -x` отладку.
+
 ## Порядок работы
 
 1. Проверь, что репозиторий чист, общий гейт зелёный, а открытые прямые листья
