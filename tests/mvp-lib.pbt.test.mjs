@@ -255,6 +255,16 @@ test('the command parser reports the resolved executable and shell need', () => 
   assert.deepEqual(npm.args, ['run', 'test:unit']);
   const cjs = parseCommand('gate.cmd --x');
   assert.equal(cjs.useShell, process.platform === 'win32');
+  // pnpm/npx/yarn are .cmd shims too: a bare name must resolve to <name>.cmd and run through the shell,
+  // otherwise spawnSync ENOENTs on Windows (and a `&&` chain needs the shell to interpret it).
+  for (const name of ['pnpm', 'npx', 'yarn']) {
+    const p = parseCommand(`${name} run build`);
+    assert.equal(p.executable, process.platform === 'win32' ? `${name}.cmd` : name, `${name} resolves to its shim`);
+    assert.equal(p.useShell, process.platform === 'win32', `${name} runs through the shell on Windows`);
+  }
+  const chain = parseCommand('pnpm run test:pi && pnpm run typecheck');
+  assert.equal(chain.executable, process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm');
+  assert.equal(chain.useShell, process.platform === 'win32');
   assert.deepEqual(parseCommand('  node   a  ').args, ['a'], 'repeated whitespace never yields empty tokens');
   assert.throws(() => parseCommand(undefined), /empty/);
 });

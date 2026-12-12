@@ -48,7 +48,11 @@ export function parseCommand(command) {
   if (started) tokens.push(current);
   if (!tokens.length) throw new Error('testCommand is empty');
   const [executable, ...args] = tokens;
-  // On Windows npm is a .cmd shim: Node cannot spawn it without a shell.
-  const resolved = process.platform === 'win32' && /^npm(\.cmd)?$/i.test(executable) ? 'npm.cmd' : executable;
+  // On Windows these package-manager CLIs are .cmd shims on PATH: Node cannot spawn a bare name
+  // without a shell (spawnSync ENOENT), so resolve to <name>.cmd and run through cmd.exe. Covers the
+  // `pnpm run test && pnpm run typecheck` form — the shell also interprets the `&&` separator.
+  const SHIMS = new Set(['npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'corepack']);
+  const base = executable.replace(/\.cmd$/i, '');
+  const resolved = process.platform === 'win32' && SHIMS.has(base.toLowerCase()) ? `${base}.cmd` : executable;
   return { executable: resolved, args, useShell: process.platform === 'win32' && resolved.toLowerCase().endsWith('.cmd') };
 }
