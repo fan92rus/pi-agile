@@ -263,13 +263,32 @@ test("OpenSpec arguments have no machine-specific defaults", () => {
   const { args } = sourceFlow;
   assert.equal(args.openspecSlug.type, "string");
   assert.equal(args.openspecSlug.default, "");
-  for (const name of ["taskText", "issueCwd", "flowSource"]) {
+  for (const name of ["taskText", "flowSource"]) {
     assert.equal(args[name].type, "string");
     assert.equal(args[name].required, true);
     assert.equal(Object.hasOwn(args[name], "default"), false);
   }
+  // `issueCwd` is host-absolute, so it is declared `path`: that is the only
+  // declaration that makes it legal as a native Phase.cwd (relative-path would
+  // reject the drive-qualified value and need a host resolve-only opt-in).
+  assert.equal(args.issueCwd.type, "path");
+  assert.equal(args.issueCwd.required, true);
+  assert.equal(Object.hasOwn(args.issueCwd, "default"), false);
   const scan = JSON.stringify(args) + prompts() + skillFocus + testSource;
   assert.equal(scan.includes(["D:/Documents/", "Repositories/pi-agile"].join("")), false);
+});
+
+test("authoring phases take their working directory from the native phase cwd, not a shell cd", () => {
+  for (const id of ["plan-author", "work-author"]) {
+    assert.equal(phase(id).cwd, "{args.issueCwd}", `${id} must select the issue cwd natively`);
+  }
+  // A literal `cd /d/{args.issueCwd}` broke in MSYS bash (/d/ + D:/... never exists),
+  // so no prompt may reintroduce the prefix now that the runtime sets the cwd.
+  assert.equal(JSON.stringify(sourceFlow).includes("cd /d/"), false, "no /d/ cd prefix in prompt text");
+  assert.equal(phase("plan-author").task.includes("cd {args.issueCwd}"), false);
+  assert.equal(phase("work-author").task.includes("cd {args.issueCwd}"), false);
+  assert.match(phase("plan-author").task, /Run `openspec list --json`;/);
+  assert.match(phase("work-author").task, /Run `openspec instructions apply --change <slug> --json`/);
 });
 
 test("plan-author derives distinct slugs from taskText", () => {
