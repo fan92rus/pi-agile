@@ -42,7 +42,11 @@ try {
   if (!handoff || !existsSync(handoff)) throw new Error('merge-commit.txt handoff is missing; the merge phase did not complete');
   const sha = readFileSync(handoff, 'utf8').trim();
   if (!/^[0-9a-f]{7,64}$/i.test(sha)) throw new Error(`merge-commit.txt does not contain a commit SHA: ${sha || '(empty)'}`);
-  const head = run(['rev-parse', 'HEAD'], gateCwd);
+  // Epic campaigns merge into the epic branch in TF_MVP_MERGE_REPO (dedicated epic worktree);
+  // main stays put, so the handoff SHA must be checked there, not in the base repo.
+  const mergeRepoEnv = process.env.TF_MVP_MERGE_REPO;
+  const headRepo = mergeRepoEnv && existsSync(mergeRepoEnv) ? mergeRepoEnv : gateCwd;
+  const head = run(['rev-parse', 'HEAD'], headRepo);
   if (head !== sha) throw new Error(`HEAD (${head}) differs from the merge handoff (${sha}); the base repo changed under the gate`);
   // merge-queue-gates (design Decision 1): the prepare-time base stamp is the only moved-main
   // evidence. Missing or empty base evidence fails safe — the gate runs.

@@ -129,6 +129,34 @@ test('post-merge-gate refuses the worktree cwd and verifies the handoff SHA at r
   assert.equal(artifact.sha, sha, 'the verified SHA is pinned in the leaf-result artifact');
 });
 
+test('post-merge-gate verifies HEAD in TF_MVP_MERGE_REPO for an epic campaign, not the base repo', (t) => {
+  const fx = clean(t);
+  // A separate epic repository with its own commit; the handoff points at that SHA (the epic
+  // branch tip after focus-merge), while the base repo HEAD stays elsewhere.
+  const epic = path.join(fx.dir, 'epic-repo');
+  fs.mkdirSync(epic, { recursive: true });
+  git(epic, ['init', '-q']);
+  git(epic, ['config', 'user.email', 'e@e.com']);
+  git(epic, ['config', 'user.name', 'E']);
+  fs.writeFileSync(path.join(epic, 'f.txt'), 'x\n');
+  git(epic, ['add', '.']);
+  git(epic, ['commit', '-qm', 'epic']);
+  const epicSha = git(epic, ['rev-parse', 'HEAD']);
+  const metaDir = path.join(fx.worktree, '.taskflow-mvp');
+  fs.mkdirSync(metaDir, { recursive: true });
+  fs.writeFileSync(path.join(metaDir, 'merge-commit.txt'), `${epicSha}\n`);
+  const lock = path.join(fx.dir, 'lock');
+  const epicPairs = [`TF_MVP_MERGE_LOCK=${lock}`, 'TF_MVP_GATE_COMMAND=node -e "process.exit(0)"', `TF_MVP_MERGE_REPO=${epic}`];
+  // The base repo HEAD is NOT the handoff SHA, yet the gate must pass: it checks the epic repo.
+  const ok = runPhase('post-merge-gate', fx, epicPairs, fx.repo);
+  assert.equal(ok.status, 0, ok.stderr || ok.stdout);
+  assert.match(ok.stdout, new RegExp(`POST-MERGE GATE OK ${epicSha}`));
+  // Without the epic-repo pointer the same handoff must fail: base HEAD != handoff (tasks/direct unchanged).
+  const direct = runPhase('post-merge-gate', fx, epicPairs.filter((p) => !p.startsWith('TF_MVP_MERGE_REPO=')), fx.repo);
+  assert.notEqual(direct.status, 0, 'without TF_MVP_MERGE_REPO the gate checks the base repo and must refuse');
+  assert.match(direct.stderr, /differs from the merge handoff/);
+});
+
 test('a red gate fails the phase before any br close and keeps the log', (t) => {
   const fx = redGate(t);
   const lock = path.join(fx.dir, 'lock');
