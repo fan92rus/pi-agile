@@ -73,6 +73,11 @@ try {
   const repo = process.env.TF_MVP_REPO;
   const worktree = process.env.TF_MVP_WORKTREE_CWD;
   if (!repo || !worktree) throw new Error('TF_MVP_REPO and TF_MVP_WORKTREE_CWD are required');
+  // The branch a leaf merges into is the branch it was launched from: for an epic campaign that
+  // is the epic branch, checked out in the dedicated epic worktree (TF_MVP_MERGE_REPO); for a
+  // tasks-mode or direct launch it is the base repo's current branch (master), so TF_MVP_MERGE_REPO
+  // defaults to the base repo and the behavior is unchanged.
+  const mergeRepo = process.env.TF_MVP_MERGE_REPO || repo;
   const taskId = process.env.TF_MVP_TASK_ID || 'leaf';
   const runId = String(process.env.TF_MVP_RUN_ID || '');
   const stamp = /^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {};
@@ -84,14 +89,15 @@ try {
   if (!existsSync(baseFile)) throw new Error('base-sha.txt is missing; cannot verify the base');
   const baseSha = readFileSync(baseFile, 'utf8').trim();
   if (!baseSha) throw new Error('saved base SHA is empty');
-  const baseBranch = run(['branch', '--show-current'], repo);
-  if (!baseBranch) throw new Error('base repo is in detached HEAD state');
-  const masterSha = run(['rev-parse', `refs/heads/${baseBranch}`], repo);
-  if (masterSha !== baseSha) {
-    throw new Error(`base-moved: ${baseBranch} moved from ${baseSha} to ${masterSha} after the decision; master untouched, worktree retained`);
+  const baseBranch = run(['branch', '--show-current'], mergeRepo);
+  if (!baseBranch) throw new Error('merge target repo is in detached HEAD state');
+  const targetSha = run(['rev-parse', `refs/heads/${baseBranch}`], mergeRepo);
+  if (targetSha !== baseSha) {
+    const moved = baseBranch === 'master' ? 'base-moved' : 'epic-moved';
+    throw new Error(`${moved}: ${baseBranch} moved from ${baseSha} to ${targetSha} after the decision; target untouched, worktree retained`);
   }
   // 3. Apply the agent's recorded resolutions inside the worktree ONLY.
-  const baseDependencies = fingerprintDependencyTree(repo);
+  const baseDependencies = fingerprintDependencyTree(mergeRepo);
   const tracked = restoreBeadsArtifacts({ worktree, baseSha });
   const untracked = run(['ls-files', '--others', '--exclude-standard', '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
   const changed = [...new Set([...tracked, ...untracked])].filter((file) => !isBookkeeping(file));
@@ -108,38 +114,38 @@ try {
   }
   // 4. The locked merge window: operator WIP is stashed around it (the same helpers the legacy
   // merge uses), then a real --no-ff two-parent merge commit lands on master.
-  const { stashed: operatorStash, wip: operatorWip } = stashOperatorWip(repo, leafBranch);
+  const { stashed: operatorStash, wip: operatorWip } = stashOperatorWip(mergeRepo, leafBranch);
   let popError = '';
   let sha = '';
   try {
-    const merged = runAllow(['merge', '--no-edit', '--no-ff', leafBranch], repo);
+    const merged = runAllow(['merge', '--no-edit', '--no-ff', leafBranch], mergeRepo);
     if (merged.status !== 0) {
-      const mergeHead = runAllow(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], repo);
+      const mergeHead = runAllow(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], mergeRepo);
       if (mergeHead.status === 0) {
         // A hook can kill `git merge` after it has already staged the merge and left MERGE_HEAD
         // (the pi-agile-xa0.5 class): completing with an isolated internal commit is the retry.
         try {
-          commitInternal(['--no-edit'], repo, 'focus merge commit');
+          commitInternal(['--no-edit'], mergeRepo, 'focus merge commit');
         } catch (error) {
-          runAllow(['merge', '--abort'], repo);
+          runAllow(['merge', '--abort'], mergeRepo);
           throw error;
         }
       } else {
-        // Unreachable while master equals the recorded base (the leaf contains it), but a
+        // Unreachable while the target equals the recorded base (the leaf contains it), but a
         // conflict here means the decision did not cover the merge: name the files and abort.
-        const conflicts = runAllow(['diff', '--name-only', '--diff-filter=U'], repo).stdout.split(/\r?\n/).filter(Boolean);
+        const conflicts = runAllow(['diff', '--name-only', '--diff-filter=U'], mergeRepo).stdout.split(/\r?\n/).filter(Boolean);
         if (conflicts.length) {
           mkdirSync(join(worktree, '.taskflow-mvp'), { recursive: true });
           writeFileSync(join(worktree, '.taskflow-mvp', 'merge-conflict.json'), `${JSON.stringify({ ...stamp, status: 'conflict', files: conflicts, branch: leafBranch }, null, 2)}\n`, 'utf8');
-          runAllow(['merge', '--abort'], repo);
+          runAllow(['merge', '--abort'], mergeRepo);
           throw new Error(`unresolved merge conflict in ${conflicts.join(', ')}; the recorded decision did not cover the merge`);
         }
         throw new Error((merged.stderr || merged.stdout || `git merge exited ${merged.status}`).trim());
       }
     }
-    sha = run(['rev-parse', 'HEAD'], repo);
+    sha = run(['rev-parse', 'HEAD'], mergeRepo);
   } finally {
-    popError = restoreOperatorWip(repo, operatorStash, operatorWip);
+    popError = restoreOperatorWip(mergeRepo, operatorStash, operatorWip);
   }
   if (popError && operatorStash) {
     // Same containment as the legacy merge: the WIP stays in the stash with an explicit pointer.
@@ -154,7 +160,7 @@ try {
       }, null, 2)}\n`, 'utf8');
     } catch { /* diagnostics must never mask the merge result */ }
   }
-  assertDependencyTreeIntactAfter({ dir: repo, before: baseDependencies, phase: 'focus-merge' });
+  assertDependencyTreeIntactAfter({ dir: mergeRepo, before: baseDependencies, phase: 'focus-merge' });
   // 5. The commit handoff: post-merge-gate and br-owner read exactly this file.
   mkdirSync(join(worktree, '.taskflow-mvp'), { recursive: true });
   writeFileSync(join(worktree, '.taskflow-mvp', 'merge-commit.txt'), `${sha}\n`, 'utf8');

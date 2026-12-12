@@ -237,6 +237,12 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   const ordered = orderLeaves(leaves, blockers);
   const leafIds = ordered.map((leaf) => leaf.id);
   const name = `agile-campaign-${epic ?? hash(leafIds.join(","))}`;
+  // Epic-branch model (owner decision 2026-12-12): an epic campaign gets its own branch and lock,
+  // leaves accumulate there, and the epic lands on master once at the end. A tasks-mode launch has no
+  // epic id and keeps today's master path (epicBranch stays undefined).
+  const epicBranch = epic ? `tf-epic/${epic}` : undefined;
+  const epicWorktree = epic ? slash(path.join(root, `epic-${epic}`)) : undefined;
+  const epicLock = epic ? slash(path.join(repo, ".git", `tf-epic-${epic}.lock`)) : undefined;
   // Tail diagnostics are keyed by campaign launch, so a later rerun cannot erase or
   // inherit an earlier run's failure artifact for the same br id.
   const tailRunId = randomUUID().replaceAll("-", "");
@@ -275,6 +281,9 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       flowSource,
       mergeModel,
       push: false,
+      epicBranch,
+      epicWorktree,
+      epicLock,
     });
     // The outer def declares its args but does not bake launch values into defaults (the direct
     // launch passes them at runtime). The campaign embeds the def inline with no launch args, so the
@@ -288,6 +297,12 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       const spec = (def.args as Record<string, { default?: unknown }> | undefined)?.[key];
       if (spec) spec.default = value;
     }
+    if (epicBranch) {
+      const args = def.args as Record<string, { default?: unknown }>;
+      if (args.epicBranch) args.epicBranch.default = epicBranch;
+      if (args.epicWorktree) args.epicWorktree.default = epicWorktree;
+      if (args.epicLock) args.epicLock.default = epicLock;
+    }
     for (const id of ["worktree-prepare", "report", "br-export", "cleanup"]) {
       const phase = def.phases.find((candidate) => candidate.id === id);
       if (phase?.run) phase.run = bindRunId(phase.run);
@@ -295,6 +310,14 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
     for (const hook of def.hooks?.onFail ?? []) hook.run = bindRunId(hook.run);
     return { id: phaseId(leaf.id), type: "flow", def, defTrusted: true, output: "json", dependsOn: blockers.get(leaf.id)!.map(phaseId) };
   });
+  // Epic campaigns: the epic branch + worktree are created first (epic-prepare), and the epic lands
+  // on master once at the end (epic-land). A tasks-mode launch has neither phase and keeps the master path.
+  if (epicBranch) {
+    phases.unshift({
+      id: "epic-prepare", type: "script", cwd: repo, timeout: 300000,
+      run: ["node", slash(path.join(pilotDir, "mvp", "scripts", "epic-prepare.mjs")), repo, epicBranch, epicWorktree!, `TF_MVP_TASK_ID=${name}`],
+    });
+  }
   // Integration runs once, after every leaf merged: the RPC/live-campaign tests spawn real pi
   // processes and die inside leaf gates (measured 2026-12-01), so they belong to the finished
   // result, not to every leaf. The phase never fails the campaign; the report surfaces it.
@@ -308,8 +331,17 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
     // `join: any` — run whenever at least one leaf merged. A campaign where one leaf failed is exactly
     // when the merged result most needs testing, and a skipped integration proves nothing.
     join: "any",
-    dependsOn: phases.map((phase) => phase.id),
+    dependsOn: epicBranch ? ["epic-land"] : phases.map((phase) => phase.id),
   });
+  if (epicBranch) {
+    // The epic lands on master once, under the master merge lock, after every leaf merged into the
+    // epic branch. It refuses to land when any landed commit lacks acceptable leaf-gate evidence.
+    phases.push({
+      id: "epic-land", type: "script", cwd: repo, timeout: 600000,
+      run: ["node", slash(path.join(pilotDir, "mvp", "scripts", "epic-land.mjs")), repo, epicBranch, `TF_MVP_TASK_ID=${name}`, `TF_MVP_MERGE_LOCK=${repo}/.git/tf-agile-focus-worktree.lock`],
+      dependsOn: phases.filter((phase) => phase.id.startsWith("leaf-")).map((phase) => phase.id),
+    });
+  }
   // Always-satisfiable dependency so the summary is written even when every leaf failed: a failed
   // campaign with no report leaves the operator with nothing but a notification.
   phases.push({

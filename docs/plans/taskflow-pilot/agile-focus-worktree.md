@@ -33,7 +33,7 @@ Full arg list (pinned against the builder by `tests/agile-focus-worktree-docs.te
 
 ```text
 issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
-flowSource, planSeed, mergeModel, push
+flowSource, planSeed, mergeModel, push, epicBranch, epicWorktree, epicLock
 ```
 
 ## Phase order and cwd split (nine phases)

@@ -64,7 +64,7 @@ with `focus`, `merge-agent` and `focus-merge` running in `worktreeCwd` and the o
 
 ```text
 issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
-flowSource, planSeed, mergeModel, push
+flowSource, planSeed, mergeModel, push, epicBranch, epicWorktree, epicLock
 ```
 
 `push` defaults to `false`, baking `TF_MVP_PUSH=0`; only `push: true` bakes `TF_MVP_PUSH=1`. A run

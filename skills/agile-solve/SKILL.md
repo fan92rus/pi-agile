@@ -174,7 +174,7 @@ Worktree-вариант — дефы из `docs/plans/taskflow-pilot/agile-focus
 
 ```text
 issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
-flowSource, planSeed, mergeModel, push
+flowSource, planSeed, mergeModel, push, epicBranch, epicWorktree, epicLock
 ```
 
 `taskText` — единственный источник требований и передаётся во вложенный флоу; `issue` нужен

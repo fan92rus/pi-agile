@@ -66,6 +66,9 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
       planSeed: { default: "", description: "Authoritative planning seed from prior review and owner decisions" },
       mergeModel: { description: "Explicit model id for the merge agent" },
       push: { type: "boolean", default: false, description: "Opt-in publication; false maps to TF_MVP_PUSH=0" },
+      epicBranch: { description: "Epic branch the leaf is cut from (epic campaigns only; absent for tasks/direct)" },
+      epicWorktree: { type: "path", description: "Epic worktree the leaf merges into (epic campaigns only)" },
+      epicLock: { description: "Per-epic merge lock path (epic campaigns only)" },
     },
     phases: [
       script("worktree-prepare", "workspace-prepare", "{args.repoCwd}", [
@@ -74,6 +77,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
         `TF_MVP_BRANCH=tf-focus/{args.issue}`,
         `TF_MVP_BLOCKER_DIR={args.blockerDir}`,
+        ...(input.epicBranch ? [`TF_MVP_BASE_REF={args.epicBranch}`] : []),
       ]),
       {
         id: "focus",
@@ -118,12 +122,13 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
-        `TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock`,
+        input.epicBranch ? `TF_MVP_MERGE_REPO={args.epicWorktree}` : `TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock`,
+        input.epicBranch ? `TF_MVP_MERGE_LOCK={args.epicLock}` : '',
         // Deterministic decisions source: the merge agent's runtime-persisted verdict (expect-
         // validated), not the model-written file. Smoke campaigns mxht3b70/mxhynj68 died on the
         // model writing its own shape to the file instead of the pinned verdict object.
         `TF_MVP_DECISIONS_JSON={steps.merge-agent.json}`,
-      ]),
+      ].filter((entry) => entry !== '')),
       script("post-merge-gate", "post-merge-gate", "{args.repoCwd}", [
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
