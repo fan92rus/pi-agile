@@ -69,9 +69,9 @@ The system MUST create a dedicated git worktree through the existing workspace b
 
 #### Scenario: In-worktree gate can resolve dependencies
 
-- **WHEN** the base repository has dependencies and the worktree is fresh
-- **THEN** the worktree receives the existing dependency link and dependency-tree check before its gate runs
-- **AND** the base commit is stamped in `.taskflow-mvp/base-sha.txt` and a second acquisition of the same worktree reuses it without duplicating the link or the prepare-added exclusions
+- **WHEN** the repository declares `.taskflow/setup.sh` in its root and the worktree is fresh
+- **THEN** prepare runs that script inside the worktree, installing dependencies there (a fresh per-worktree install reusing the global package cache), then the dependency-tree check runs before the leaf's gate
+- **AND** a campaign for a repo that does not declare `.taskflow/setup.sh` fails closed at the campaign-start `repo-setup-check` gate with a pointer to the skill section; the base commit is stamped in `.taskflow-mvp/base-sha.txt` and a second acquisition of the same worktree reuses it without duplicating the prepare-added exclusions
 
 #### Scenario: Base tree during work
 
