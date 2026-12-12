@@ -93,6 +93,13 @@ test("a fallback list degrades in order and names what is gone", () => {
   assert.deepEqual(onlyBare.usable, ["gpt-6-luna"], "a bare name matches when the listing is single-provider");
 });
 
+test("a thinking suffix on a known model resolves and is passed through unchanged", () => {
+  const picked = selectAvailableModels(["vllm-router/qwen4-35b-a3b:xhigh"], ["vllm-router/qwen4-35b-a3b"]);
+  assert.deepEqual(picked.usable, ["vllm-router/qwen4-35b-a3b:xhigh"],
+    "the :thinking suffix is stripped for the registry match but kept in the result so pi --model still gets it");
+  assert.deepEqual(picked.missing, []);
+});
+
 test("an unknown model fails the check with the offending id and suggestions", () => {
   const result = checkModels(["zcode/glm-5.3-flash"], { list: () => "openai-codex/gpt-6-luna\nzcode/glm-5.4" });
   assert.equal(result.ok, false);

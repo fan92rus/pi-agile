@@ -63,7 +63,11 @@ export function selectAvailableModels(requested: string[], available: string[]):
   const usable: string[] = [];
   const missing: string[] = [];
   for (const id of requested) {
-    if (exact.has(id) || (!id.includes("/") && bare.has(id))) usable.push(id);
+    // A thinking suffix (`provider/model:thinking`) is a runtime option, not part of the registry id:
+    // `pi --list-models` prints bare `provider/model`. Match on the base id, but keep the original
+    // (with suffix) in `usable` so the launch still passes the reasoning level to `pi --model`.
+    const base = id.includes(":") ? id.slice(0, id.indexOf(":")) : id;
+    if (exact.has(base) || (!base.includes("/") && bare.has(base))) usable.push(id);
     else missing.push(id);
   }
   return { usable, missing };
