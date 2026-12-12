@@ -170,6 +170,12 @@ taskflow({
 на незамеренный main. `campaign.ts` валидирует это на старте (`assertRelativeGateCommand`)
 и падает fail-fast, если `testCommand` несёт абсолютный путь корня репозитория.
 
+Гейт по умолчанию строгий (падает на любом error). Если у репо есть пресуществующие
+warning'и analyze (0 error), которые шумят на каждом leaf-merge — это долг
+конфигурации репо, не костыль叶子: явно передай `--no-fatal-warnings`/`--no-fatal-infos`
+в своём `testCommand` (per-repo opt-in). Дефолтом в `campaign.ts` это не делается —
+ослабило бы гейт во всех репо сразу.
+
 Worktree-вариант — дефы из `docs/plans/taskflow-pilot/agile-focus-worktree.ts`: полный
 `agile-focus-worktree` (девять фаз) и `agile-focus-worktree-focus-only` (три фазы
 `worktree-prepare → focus → cleanup`, success-cleanup сохраняет worktree с причиной
