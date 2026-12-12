@@ -239,6 +239,41 @@ test('br-owner refuses close without a handoff and prefers the env commit over t
   assert.equal(envWins.status, 0, envWins.stderr || envWins.stdout);
 });
 
+test('br-owner validates the merge commit against the epic worktree in epic mode, not base HEAD', (t) => {
+  const fx = clean(t);
+  // An epic repo with a real two-parent merge commit at HEAD; base HEAD stays elsewhere.
+  const epic = path.join(fx.dir, 'epic-repo');
+  fs.mkdirSync(epic, { recursive: true });
+  git(epic, ['init', '-q']);
+  git(epic, ['config', 'user.email', 'e@e.com']);
+  git(epic, ['config', 'user.name', 'E']);
+  fs.writeFileSync(path.join(epic, 'a.txt'), 'a\n');
+  git(epic, ['add', '.']);
+  git(epic, ['commit', '-qm', 'a']);
+  const mainBranch = git(epic, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  git(epic, ['checkout', '-qb', 'side']);
+  fs.writeFileSync(path.join(epic, 'b.txt'), 'b\n');
+  git(epic, ['add', '.']);
+  git(epic, ['commit', '-qm', 'b']);
+  git(epic, ['checkout', mainBranch]);
+  git(epic, ['merge', '--no-ff', 'side', '-m', 'merge']);
+  const epicSha = git(epic, ['rev-parse', 'HEAD']).trim();
+  const metaDir = path.join(fx.worktree, '.taskflow-mvp');
+  fs.mkdirSync(metaDir, { recursive: true });
+  fs.writeFileSync(path.join(metaDir, 'merge-commit.txt'), `${epicSha}\n`);
+  const shim = path.join(fx.dir, 'br-shim.mjs');
+  fs.writeFileSync(shim, 'process.exit(0);\n');
+  const brEnv = [`TF_MVP_BR_BIN="${process.execPath}" "${shim}"`, `TF_MVP_MERGE_REPO=${epic}`];
+  // The merge commit lives only in the epic repo; validating against it (not base) closes cleanly.
+  const ok = runPhase('br-owner', fx, brEnv);
+  assert.equal(ok.status, 0, ok.stderr || ok.stdout);
+  assert.match(ok.stdout, /BR CLOSE OK/);
+  // Without the epic pointer the same handoff is validated against base HEAD and must refuse.
+  const direct = runPhase('br-owner', fx, brEnv.filter((p) => !p.startsWith('TF_MVP_MERGE_REPO=')));
+  assert.notEqual(direct.status, 0, 'without TF_MVP_MERGE_REPO br-owner checks base and must refuse');
+  assert.match(direct.stderr, /not a valid merged commit/);
+});
+
 test('a rebase or fast-forward handoff is refused before close and the handoff is retained', (t) => {
   const fx = makeFocusFixture(t);
   // A single-parent commit standing in for a rebase/fast-forward merge.

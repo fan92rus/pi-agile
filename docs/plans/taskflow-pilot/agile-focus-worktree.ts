@@ -143,8 +143,11 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        // Epic campaigns merge into the epic branch in the epic worktree: br-owner must validate the
+        // handoff SHA there, not against base HEAD (same pointer focus-merge/post-merge-gate use).
+        input.epicBranch ? `TF_MVP_MERGE_REPO={args.epicWorktree}` : '',
         `TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock`,
-      ]),
+      ].filter((entry) => entry !== '')),
       // Push is a named opt-in gate (agile-focus-worktree 4.4): baked at build time from the `push`
       // arg — `1` only when explicitly true, `0` otherwise (the arg default is false). A migrated
       // campaign without `push` therefore leaves the remote unchanged (docs/CAMPAIGN.md).

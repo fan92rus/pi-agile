@@ -16,9 +16,13 @@ try {
   if (!id) throw new Error('TF_MVP_TASK_ID is required');
   if (!commit) throw new Error('TF_MVP_COMMIT is not set; refusing to close before merge');
   const repo = process.env.TF_MVP_REPO || process.cwd();
-  const identity = spawnSync('git', ['rev-parse', `${commit}^{commit}`], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
-  const parents = spawnSync('git', ['rev-list', '--parents', '-n', '1', commit], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
-  const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+  // Epic campaigns merge into the epic branch in TF_MVP_MERGE_REPO (dedicated epic worktree); the
+  // handoff SHA lives there, not on base HEAD. Validate the merge commit against the merge target,
+  // keep br writes on the tracker repo (.beads is shared across worktrees, so runBr stays on repo).
+  const mergeTarget = process.env.TF_MVP_MERGE_REPO && existsSync(process.env.TF_MVP_MERGE_REPO) ? process.env.TF_MVP_MERGE_REPO : repo;
+  const identity = spawnSync('git', ['rev-parse', `${commit}^{commit}`], { cwd: mergeTarget, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+  const parents = spawnSync('git', ['rev-list', '--parents', '-n', '1', commit], { cwd: mergeTarget, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+  const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: mergeTarget, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
   if (identity.error || identity.status !== 0 || identity.stdout.trim() !== commit
       || parents.error || parents.status !== 0 || parents.stdout.trim().split(/\s+/).length < 3
       || ancestor.error || ancestor.status !== 0) {
