@@ -61,11 +61,8 @@ try {
   const headRepo = epicPath && resolve(epicPath) !== gateCwd ? epicPath : gateCwd;
   const head = run(['rev-parse', 'HEAD'], headRepo);
   if (head !== sha) throw new Error(`merge-target HEAD (${head}) differs from the merge handoff (${sha}); the merged tree is not at the handoff SHA`);
-  // The gate command may embed an absolute base-repo path (e.g. `cd <repo>/subdir && flutter test`).
-  // Rewrite that prefix to the merge target so an embedded cd lands on the merged tree, not unmerged
-  // main — otherwise the gate runs against unfixed code (false green). Fires whenever target != base.
-  const toSlash = (p) => resolve(p).replaceAll('\\', '/').replace(/\/+$/, '');
-  const effectiveCommand = headRepo === gateCwd ? gateCommand : gateCommand.split(toSlash(gateCwd)).join(toSlash(headRepo));
+  // The gate command is repo-relative (campaign.ts validates this at launch), so spawning it with
+  // cwd = merge target lands it on the merged tree in both modes — no runtime path rewriting.
   // merge-queue-gates (design Decision 1): the prepare-time base stamp is the only moved-main
   // evidence. Missing or empty base evidence fails safe — the gate runs.
   let baseSha = '';
@@ -86,7 +83,7 @@ try {
     await withLock(join(resolve(repo), '.git', 'tf-agile-focus-worktree-gate.lock'), async () => {
       // Same environment rule as the legacy merge test() and gates (lib/suite-env.mjs): the suite sees
       // an operator's environment, never the leaf's TF_MVP_*/TASKFLOW_* identity.
-      const parsed = parseCommand(effectiveCommand);
+      const parsed = parseCommand(gateCommand);
       // A gate command starting with `cd <dir> && ...` (campaign.ts embeds the repo root this way)
       // has no spawnable executable: 'cd' is a shell builtin, so it must run through the shell.
       const useShell = parsed.useShell || parsed.executable === 'cd';

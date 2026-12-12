@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { assertHotPathExports, buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
+import { assertHotPathExports, assertRelativeGateCommand, buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
 import * as inlineLeaf from '../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs';
 import { writeCampaignReport } from '../docs/plans/taskflow-pilot/campaign/report.mjs';
 import { clean } from './fixtures/agile-focus-worktree/index.mjs';
@@ -540,4 +540,14 @@ test('the worktree path keeps epic snapshot, notes, dependency order and the cam
   const report = def.phases.find((phase) => phase.id === 'campaign-report');
   assert.equal(report.final, true);
   assert.ok(notes.every((note) => typeof note === 'string'));
+});
+
+test('assertRelativeGateCommand rejects an absolute repo-root path and allows a relative one', () => {
+  const repo = 'D:/work/Relampa';
+  // A repo-relative gate command is accepted (resolves inside cwd = merge target).
+  assert.doesNotThrow(() => assertRelativeGateCommand('cd PlayTorrioTV-Fork && flutter test', repo));
+  assert.doesNotThrow(() => assertRelativeGateCommand('npm test', repo));
+  // An absolute repo-root path (either separator) is rejected — it would test the unmerged base tree.
+  assert.throws(() => assertRelativeGateCommand('cd D:/work/Relampa/PlayTorrioTV-Fork && flutter test', repo), /repo-relative/);
+  assert.throws(() => assertRelativeGateCommand('cd D:\\work\\Relampa && npm test', repo), /repo-relative/);
 });

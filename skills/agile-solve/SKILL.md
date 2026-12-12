@@ -158,10 +158,17 @@ taskflow({
 })
 ```
 
-`taskText`, `issueCwd`, `blockerDir`, `gateCommand` и `flowSource` передаются
-абсолютными путями и значениями; `taskText`, `issueCwd` и `flowSource`
-обязательны и не имеют machine-specific default. Не опирайся на `cwd` рана:
-detached-ран может остаться привязанным к pi-agile.
+`taskText`, `issueCwd`, `blockerDir` и `flowSource` передаются абсолютными путями
+и значениями; `taskText`, `issueCwd` и `flowSource` обязательны и не имеют
+machine-specific default. Не опирайся на `cwd` рана: detached-ран может остаться
+привязанным к pi-agile.
+
+`gateCommand` (пост-merge гейт) пишется **repo-relative** — например
+`cd PlayTorrioTV-Fork && flutter test`, без абсолютного пути репозитория. Гейт
+гоняется с `cwd = merge-target` (база в task/direct, epic-worktree в epic), поэтому
+одна относительная команда резолвится внутри нужного дерева и не возвращает гейт
+на незамеренный main. `campaign.ts` валидирует это на старте (`assertRelativeGateCommand`)
+и падает fail-fast, если `testCommand` несёт абсолютный путь корня репозитория.
 
 Worktree-вариант — дефы из `docs/plans/taskflow-pilot/agile-focus-worktree.ts`: полный
 `agile-focus-worktree` (девять фаз) и `agile-focus-worktree-focus-only` (три фазы

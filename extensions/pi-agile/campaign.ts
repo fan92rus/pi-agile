@@ -31,6 +31,22 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
 
 const pilotDir = fileURLToPath(new URL("../../docs/plans/taskflow-pilot/", import.meta.url));
 const slash = (value: string) => value.replaceAll("\\", "/");
+
+/** The post-merge gate runs with cwd = merge target (base repo in task mode, epic worktree in epic
+ *  mode), so a gate command must use repo-relative paths — an absolute `<repo>/...` path would pull the
+ *  gate back onto the unmerged base tree and test it. Reject that at launch instead of silently testing
+ *  the wrong tree. Exported for unit tests. */
+export function assertRelativeGateCommand(testCommand: string, repo: string): void {
+  const roots = [...new Set([slash(repo), repo.replaceAll("/", "\\")].map((r) => r.replace(/[\\/]+$/, "")).filter(Boolean))];
+  for (const root of roots) {
+    if (testCommand.includes(root)) {
+      throw new Error(
+        `testCommand must use a repo-relative path: the gate runs from the merge-target worktree via cwd, ` +
+          `so an absolute repo-root path would test the unmerged tree. Remove "${root}" from: ${testCommand}`,
+      );
+    }
+  }
+}
 const phaseRunnerScript = slash(path.join(pilotDir, "mvp", "scripts", "phase-runner.mjs"));
 
 // Owner decision (agile-focus-worktree design, 2026-12-09): the merge agent runs on
@@ -161,6 +177,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   }
 
   const repo = slash(path.resolve(input.repo));
+  assertRelativeGateCommand(input.testCommand, repo);
   const repoKey = hash(repo);
   const root = path.resolve(input.worktreeRoot ?? path.join(tmpdir(), `pi-agile-worktrees-${repoKey}`));
   const ids = [...new Set((input.tasks ?? []).map((id) => id.trim()).filter(Boolean))];
