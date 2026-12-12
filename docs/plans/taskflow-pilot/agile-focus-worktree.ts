@@ -133,9 +133,12 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        // Epic campaigns merge into the epic branch in the epic worktree, not base master: the
+        // post-merge gate must verify the handoff SHA there (same pointer focus-merge merges to).
+        input.epicBranch ? `TF_MVP_MERGE_REPO={args.epicWorktree}` : '',
         `TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock`,
         `TF_MVP_GATE_COMMAND={args.gateCommand}`,
-      ]),
+      ].filter((entry) => entry !== '')),
       script("br-owner", "br-owner", "{args.repoCwd}", [
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
