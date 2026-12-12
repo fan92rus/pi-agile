@@ -47,7 +47,24 @@ try {
   const mergeRepoEnv = process.env.TF_MVP_MERGE_REPO;
   const headRepo = mergeRepoEnv && existsSync(mergeRepoEnv) ? mergeRepoEnv : gateCwd;
   const head = run(['rev-parse', 'HEAD'], headRepo);
-  if (head !== sha) throw new Error(`HEAD (${head}) differs from the merge handoff (${sha}); the base repo changed under the gate`);
+  let effectiveCommand = gateCommand;
+  if (head !== sha) {
+    // Frozen defs predate the TF_MVP_MERGE_REPO binding: discover the merge-target worktree by
+    // handoff SHA and rewrite the repo-root prefix embedded in the gate command (it would otherwise
+    // cd back into unmerged main = false green).
+    let epicPath = '';
+    const list = spawnSync('git', ['-C', gateCwd, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true });
+    let cur = {};
+    for (const line of String(list.stdout || '').split(/\r?\n/)) {
+      if (!line.trim()) { if (cur.head === sha) { epicPath = resolve(cur.path); break; } cur = {}; continue; }
+      const [key, ...rest] = line.split(' ');
+      if (key === 'worktree') cur.path = rest.join(' ');
+      if (key === 'HEAD') cur.head = rest.join(' ').trim();
+    }
+    if (!epicPath) throw new Error(`HEAD (${head}) differs from the merge handoff (${sha}); no worktree holds the handoff SHA; the base repo changed under the gate`);
+    const toSlash = (p) => resolve(p).replaceAll('\\', '/').replace(/\/+$/, '');
+    effectiveCommand = effectiveCommand.split(toSlash(gateCwd)).join(toSlash(epicPath));
+  }
   // merge-queue-gates (design Decision 1): the prepare-time base stamp is the only moved-main
   // evidence. Missing or empty base evidence fails safe — the gate runs.
   let baseSha = '';
@@ -68,7 +85,7 @@ try {
     await withLock(join(resolve(repo), '.git', 'tf-agile-focus-worktree-gate.lock'), async () => {
       // Same environment rule as the legacy merge test() and gates (lib/suite-env.mjs): the suite sees
       // an operator's environment, never the leaf's TF_MVP_*/TASKFLOW_* identity.
-      const { executable, args, useShell } = parseCommand(gateCommand);
+      const { executable, args, useShell } = parseCommand(effectiveCommand);
       const env = suiteEnv(process.env);
       let log = '';
       let result;

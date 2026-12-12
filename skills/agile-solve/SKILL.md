@@ -332,6 +332,11 @@ br show <epic>.3              # S3: Dependencies -> <epic>.2 (blocks)
 - Перед каждым перезапуском после падения чищи остатки: worktrees (`git worktree remove --force`),
   ветки `tf-*`, lock-файлы `.git/tf-*.lock`, записи в `.git/info/exclude` — иначе следующий ран падает
   на guard'ах (`epic-ref-exists`) вместо собственного дефекта.
+- **Post-merge gate в epic-режиме падал структурно** (дефект harness, найден 2026-12-12): gate сверял
+  HEAD главного репо с merge handoff, а focus-merge мержит в epic-ветку — main не двигается → гарантированный
+  фейл «base repo changed under the gate» на первом же leaf-мерже. Локальный патч: head читать из
+  TF_MVP_MERGE_REPO если задан; жди формального фикса от владельца pi-agile. Не путай с внешними
+  коммитами в main во время кампании (они тоже ломают gate).
 
 ## Порядок работы
 
