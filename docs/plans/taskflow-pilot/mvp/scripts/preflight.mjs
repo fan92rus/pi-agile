@@ -593,7 +593,28 @@ export function removePrepareExclusions({ repo, worktree, taskId = 'leaf', runId
  * One call for the new worktree-prepare phase: base SHA, idempotent acquisition, dependency link,
  * dependency-tree check, SHA stamp and exclusions. Returns { mode, baseSha } for the caller.
  */
-export function prepareWorkspace({ repo, worktree, branch, head, taskId = 'leaf', runId = 'unknown-run', resumeRunId, blockerDir = process.env.TF_MVP_BLOCKER_DIR, git = spawnGit, sleep, onAcquired, log = () => {} }) {
+// Dart/Flutter dependency resolution for a fresh worktree. JS repos link node_modules; a Flutter/Dart
+// repo needs `pub get` to produce .dart_tool/package_config.json before any gate runs, or
+// `flutter analyze`/`flutter test` fail instantly (exit 2) with no package resolution (relampa details
+// leaf .1: work-gates died in 0.23s because the worktree had no Dart package config).
+export const DART_PUB_GET_TIMEOUT_MS = 300_000;
+const defaultRunTool = (tool, args, cwd, timeoutMs) => spawnSync(tool, args, {
+  cwd, encoding: 'utf8', shell: process.platform === 'win32', windowsHide: true, timeout: timeoutMs,
+});
+export function ensureDartDeps({ worktree, repo, log = () => {}, runTool = defaultRunTool, timeoutMs = DART_PUB_GET_TIMEOUT_MS }) {
+  const hasPubspec = [worktree, repo].some((root) => root && fs.existsSync(path.join(root, 'pubspec.yaml')));
+  if (!hasPubspec) return { status: 'skipped', message: 'PREFLIGHT: no pubspec.yaml; Dart dependency step skipped' };
+  for (const tool of ['flutter', 'dart']) {
+    const result = runTool(tool, ['pub', 'get'], worktree, timeoutMs);
+    if (!result.error) {
+      if (result.status === 0) { log(`PREFLIGHT: ran ${tool} pub get in the worktree (Dart packages resolved)`); return { status: 'ok', tool }; }
+      throw new Error(`PREFLIGHT: ${tool} pub get failed in ${worktree} (exit ${result.status}): ${(result.stderr || '').trim()}; resolve Dart packages before gates`);
+    }
+  }
+  throw new Error(`PREFLIGHT: neither flutter nor dart resolved to run \`pub get\` in ${worktree}; install the Flutter/Dart SDK`);
+}
+
+export function prepareWorkspace({ repo, worktree, branch, head, taskId = 'leaf', runId = 'unknown-run', resumeRunId, blockerDir = process.env.TF_MVP_BLOCKER_DIR, git = spawnGit, sleep, onAcquired, runTool = defaultRunTool, log = () => {} }) {
   if (!repo || !worktree || !branch) throw new Error('prepareWorkspace: repo, worktree and branch are required');
   const run = (cwd, args) => {
     const result = git(cwd, args);
@@ -621,6 +642,7 @@ export function prepareWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
       log('PREFLIGHT: linked node_modules from the base repo (a worktree has no dependencies of its own)');
     }
   }
+  ensureDartDeps({ worktree, repo, log, runTool });
   const tree = checkDependencyTree({ repo, worktree, log });
   if (tree.status === 'failed') throw new Error(tree.message);
   if (tree.status === 'skipped') log(tree.message);
