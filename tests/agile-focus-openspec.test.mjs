@@ -103,8 +103,9 @@ test("plan-author authors the OpenSpec change from taskText", () => {
   assert.ok(task.includes("{args.blockerDir}/plan.json"));
   assert.ok(task.includes("ctx_read('plan-blockers')"));
   assert.match(task, /fix ONLY those blockers/i);
-  assert.match(task, /\(1\) exact files to touch/);
-  assert.match(task, /\(2\) ordered implementation steps/);
+  assert.match(task, /what and why in one short paragraph/);
+  assert.match(task, /expensive to reverse/);
+  assert.match(task, /Do NOT author `design\.md` or `tasks\.md` upfront/);
   assert.ok(task.includes("{args.gateCommand}"));
   assert.match(task, /does not write product code/);
   assert.ok(phase("plan-author").tools.includes("edit"));

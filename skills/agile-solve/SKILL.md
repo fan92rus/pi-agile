@@ -90,7 +90,7 @@ frontmatter агента.
 `plan-author` работает через OpenSpec: `openspec list --json`, при необходимости
 `openspec init --tools pi --no-copilot-cloud --no-animation --force`, затем
 `openspec new change <slug> --schema spec-driven --json` и артефакты
-`proposal.md`, `specs/<capability>/spec.md`, `design.md`, `tasks.md` по шаблонам
+`proposal.md` и дельту `specs/<capability>/spec.md` по шаблонам (ТОЛЬКО их до кода; `design.md`/`tasks.md` не авторятся заранее — детали уточняются инкрементами)
 `openspec instructions <artifact> --change <slug> --json` (id артефакта — `specs`).
 `<slug>` берётся из `{args.openspecSlug}`, если аргумент непуст; иначе из
 `{args.taskText}` в нижний регистр, каждый участок вне `[a-z0-9]` заменяется на
