@@ -1,8 +1,7 @@
-// A leaf worktree starts without node_modules, and gates runs the real suite inside that worktree.
-// Measured on the ic2 campaign (2026-12-01): three leaves in a row died at gates with "Cannot find
-// package 'fast-check'" — the worker had no dependencies to run against, so the gate could only
-// fail. preflight now links the base repository's node_modules into the worktree before the worker
-// starts, and this test pins that: a real worktree, a real junction, a package resolvable from it.
+// A leaf worktree starts without dependencies; the repo declares how to install them via a
+// committed `.taskflow/setup.sh`, which prepareWorkspace runs inside the worktree before the worker
+// starts. This test pins that: a real worktree whose committed setup script installs a dependency,
+// and that dependency resolves from the worktree (a fresh per-worktree install, not a shared link).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +16,7 @@ const preflight = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-deps-'));
 
-test('preflight links the base node_modules into the worktree, so gates can run the suite there', () => {
+test('prepareWorkspace runs the repo .taskflow/setup.sh so gates can resolve dependencies in the worktree', () => {
   const dir = tempDir();
   try {
     const repo = path.join(dir, 'repo');
@@ -27,16 +26,19 @@ test('preflight links the base node_modules into the worktree, so gates can run 
     assert.equal(git(['init', '-q']).status, 0);
     git(['config', 'user.email', 'test@example.com']);
     git(['config', 'user.name', 'Test']);
-    // The base repo has dependencies; the worktree must inherit them.
-    fs.mkdirSync(path.join(repo, 'node_modules', 'dep'), { recursive: true });
-    fs.writeFileSync(path.join(repo, 'node_modules', 'dep', 'package.json'), '{"name":"dep","main":"index.js"}\n');
-    fs.writeFileSync(path.join(repo, 'node_modules', 'dep', 'index.js'), 'module.exports = 42;\n');
     fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n');
     fs.writeFileSync(path.join(repo, 'README.md'), '# base\n');
+    // The repo declares its own dependency setup; committed so the worktree gets it too.
+    fs.mkdirSync(path.join(repo, '.taskflow'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, '.taskflow', 'setup.sh'),
+      '#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p node_modules/dep\n' +
+        "printf '%s\\n' 'module.exports = 42;' > node_modules/dep/index.js\n" +
+        "printf '%s\\n' '{\"name\":\"dep\",\"main\":\"index.js\"}' > node_modules/dep/package.json\n",
+    );
     assert.equal(git(['add', '.']).status, 0);
     assert.equal(git(['commit', '-qm', 'base']).status, 0);
 
-    // br shim: preflight only needs `show <id> --json` to exit 0.
     const shim = path.join(dir, 'br-shim.mjs');
     fs.writeFileSync(shim, 'console.log("{}");\n');
     const acceptance = path.join(dir, 'acceptance.md');
@@ -44,51 +46,35 @@ test('preflight links the base node_modules into the worktree, so gates can run 
     fs.writeFileSync(acceptance, '# acceptance\n');
     fs.writeFileSync(criteria, '# criteria\n');
 
-    const result = spawnSync(process.execPath, [preflight], {
-      cwd: repo,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        TF_MVP_REPO: repo,
-        TF_MVP_WORKTREE_CWD: worktree,
-        TF_MVP_BRANCH: 'tf-campaign/test-leaf',
-        TF_MVP_TASK_ID: 'test-1',
-        TF_MVP_ACCEPTANCE_FILE: acceptance,
-        TF_MVP_CRITERIA_FILE: criteria,
-        // `br` is split on whitespace, so process.execPath ("C:\Program Files\...") would be
-        // torn in half; bare `node` is on PATH and the shim lives in a space-free temp dir.
-        TF_MVP_BR_BIN: `node ${shim}`,
-      },
-    });
+    const env = {
+      ...process.env,
+      TF_MVP_REPO: repo,
+      TF_MVP_WORKTREE_CWD: worktree,
+      TF_MVP_BRANCH: 'tf-campaign/test-leaf',
+      TF_MVP_TASK_ID: 'test-1',
+      TF_MVP_ACCEPTANCE_FILE: acceptance,
+      TF_MVP_CRITERIA_FILE: criteria,
+      // `br` is split on whitespace, so process.execPath ("C:\Program Files\...") would be torn in
+      // half; bare `node` is on PATH and the shim lives in a space-free temp dir.
+      TF_MVP_BR_BIN: `node ${shim}`,
+    };
+    const result = spawnSync(process.execPath, [preflight], { cwd: repo, encoding: 'utf8', env });
     assert.equal(result.status, 0, `preflight failed: ${result.stderr || result.stdout}`);
-    assert.match(result.stdout, /linked node_modules/, 'the link must be announced, not silent');
+    assert.match(result.stdout, /ran repo \.taskflow\/setup\.sh in the worktree/, 'the repo setup script run must be announced');
 
-    const linked = path.join(worktree, 'node_modules');
-    assert.ok(fs.existsSync(linked), 'the worktree must have node_modules after preflight');
-    // Prove resolution works through the link, not just that the path exists.
+    // The setup script installed the dependency into the worktree (not a link to the base repo).
+    const installed = path.join(worktree, 'node_modules', 'dep', 'index.js');
+    assert.ok(fs.existsSync(installed), 'setup.sh must install dependencies into the worktree');
+    assert.equal(fs.lstatSync(path.join(worktree, 'node_modules')).isSymbolicLink(), false,
+      'dependencies are a fresh per-worktree install, not a symlink to the base repo');
     const probe = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(require("dep")))'], {
-      cwd: worktree,
-      encoding: 'utf8',
+      cwd: worktree, encoding: 'utf8',
     });
     assert.equal(probe.stdout, '42', `dependency is not resolvable from the worktree: ${probe.stderr}`);
 
-    // Idempotent: a second preflight run keeps the existing link and still exits 0.
-    const again = spawnSync(process.execPath, [preflight], {
-      cwd: repo,
-      encoding: 'utf8',
-      env: { ...process.env,
-        TF_MVP_REPO: repo,
-        TF_MVP_WORKTREE_CWD: worktree,
-        TF_MVP_BRANCH: 'tf-campaign/test-leaf',
-        TF_MVP_TASK_ID: 'test-1',
-        TF_MVP_ACCEPTANCE_FILE: acceptance,
-        TF_MVP_CRITERIA_FILE: criteria,
-        // `br` is split on whitespace, so process.execPath ("C:\Program Files\...") would be
-        // torn in half; bare `node` is on PATH and the shim lives in a space-free temp dir.
-        TF_MVP_BR_BIN: `node ${shim}`,
-      },
-    });
-    assert.equal(again.status, 0, `second preflight failed: ${again.stderr || again.stdout}`);
+    // Idempotent: a second prepare keeps the installed tree and still exits 0.
+    const again = spawnSync(process.execPath, [preflight], { cwd: repo, encoding: 'utf8', env });
+    assert.equal(again.status, 0, `second prepare failed: ${again.stderr || again.stdout}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -308,7 +308,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       if (phase?.run) phase.run = bindRunId(phase.run);
     }
     for (const hook of def.hooks?.onFail ?? []) hook.run = bindRunId(hook.run);
-    return { id: phaseId(leaf.id), type: "flow", def, defTrusted: true, output: "json", dependsOn: blockers.get(leaf.id)!.map(phaseId) };
+    return { id: phaseId(leaf.id), type: "flow", def, defTrusted: true, output: "json", dependsOn: ["repo-setup-check", ...blockers.get(leaf.id)!.map(phaseId)] };
   });
   // Epic campaigns: the epic branch + worktree are created first (epic-prepare), and the epic lands
   // on master once at the end (epic-land). A tasks-mode launch has neither phase and keeps the master path.
@@ -316,8 +316,15 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
     phases.unshift({
       id: "epic-prepare", type: "script", cwd: repo, timeout: 300000,
       run: ["node", slash(path.join(pilotDir, "mvp", "scripts", "epic-prepare.mjs")), repo, epicBranch, epicWorktree!, `TF_MVP_TASK_ID=${name}`],
+      dependsOn: ["repo-setup-check"],
     });
   }
+  // Campaign-start gate (owner decision 2026-12-12): the repo must declare .taskflow/setup.sh; a
+  // missing file fails the campaign here, before any leaf/plan work, pointing at the skill section.
+  phases.unshift({
+    id: "repo-setup-check", type: "script", cwd: repo, timeout: 60000,
+    run: ["node", slash(path.join(pilotDir, "mvp", "scripts", "repo-setup-check.mjs")), repo],
+  });
   // Integration runs once, after every leaf merged: the RPC/live-campaign tests spawn real pi
   // processes and die inside leaf gates (measured 2026-12-01), so they belong to the finished
   // result, not to every leaf. The phase never fails the campaign; the report surfaces it.

@@ -46,6 +46,12 @@ function makeRepo(dir) {
   fs.mkdirSync(path.join(repo, 'node_modules', 'dep'), { recursive: true });
   fs.writeFileSync(path.join(repo, 'node_modules', 'dep', 'package.json'), '{"name":"dep","main":"index.js"}\n');
   fs.writeFileSync(path.join(repo, 'node_modules', 'dep', 'index.js'), 'module.exports = 42;\n');
+  // The repo declares its own dependency setup; committed so the worktree runs it too.
+  fs.mkdirSync(path.join(repo, '.taskflow'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.taskflow', 'setup.sh'),
+    '#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p node_modules/dep\n' +
+      "printf '%s\\n' '{\"name\":\"dep\",\"main\":\"index.js\"}' > node_modules/dep/package.json\n" +
+      "echo 'module.exports = 42;' > node_modules/dep/index.js\n");
   fs.mkdirSync(path.join(repo, '.git', 'info'), { recursive: true });
   fs.writeFileSync(path.join(repo, '.git', 'info', 'exclude'), '# operator line\n');
   git(['add', '.'], repo);
@@ -63,9 +69,9 @@ function markerLines(text) {
   return (text.match(new RegExp(`^# >>> ${PREPARE_MARKER} `, 'gm')) ?? []).length;
 }
 
-// A1/A2: fresh prepare resolves a dependency through the junction, stamps the exact base HEAD,
+// A1/A2: fresh prepare runs the repo setup.sh to install a dependency, stamps the exact base HEAD,
 // keeps bookkeeping out of git status and is idempotent for one task/run.
-test('prepareWorkspace creates one linked worktree, one junction and one exclusion block', () => {
+test('prepareWorkspace creates one linked worktree, runs the repo setup script and writes one exclusion block', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afw-prepare-'));
   try {
     const repo = makeRepo(dir);
@@ -85,7 +91,7 @@ test('prepareWorkspace creates one linked worktree, one junction and one exclusi
       cwd: worktree, encoding: 'utf8',
     });
     assert.equal(probe.status, 0, probe.stderr);
-    assert.equal(probe.stdout, '42', 'a fresh worktree resolves a base dependency through the junction');
+    assert.equal(probe.stdout, '42', 'a fresh worktree resolves a dependency installed by the repo setup script');
 
     // Blocker mirrors and Taskflow metadata exist inside the worktree but are not part of its diff.
     fs.mkdirSync(path.join(worktree, '.pi', 'agile-focus-blockers', 'leaf-1'), { recursive: true });
@@ -115,9 +121,9 @@ test('prepareWorkspace creates one linked worktree, one junction and one exclusi
   }
 });
 
-// A2/A3 success: the real phase-runner entry copies artifacts, removes only prepare markers,
-// unlinks the junction before releasing, and checks the base dependency tree afterwards.
-test('success cleanup unlinks before release and removes prepare exclusions', () => {
+// A2/A3 success: the real phase-runner entry copies artifacts, removes only prepare markers, and
+// checks the base dependency tree survived the release (no junction exists to unlink).
+test('success cleanup releases the worktree and removes prepare exclusions', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afw-success-'));
   try {
     const repo = makeRepo(dir);
@@ -140,9 +146,8 @@ test('success cleanup unlinks before release and removes prepare exclusions', ()
       'TF_MVP_TASK_ID=leaf-2', 'TF_MVP_RUN_ID=run-2'], { cwd: repo, encoding: 'utf8' });
     const text = result.stdout + result.stderr;
     assert.equal(result.status, 0, text);
-    const unlinked = text.indexOf('unlinked the worktree node_modules link');
-    const intact = text.indexOf('base dependency tree intact after release');
-    assert.ok(unlinked >= 0 && intact > unlinked, `unlink must precede the intact-tree check: ${text}`);
+    assert.match(text, /base dependency tree intact after release/, 'cleanup confirms the base tree survived');
+    assert.ok(!text.includes('unlinked the worktree node_modules link'), 'no junction to unlink under the setup.sh model');
     assert.equal(fs.existsSync(worktree), false, 'success cleanup releases the worktree');
     assert.equal(fs.existsSync(path.join(repo, 'node_modules', 'dep', 'index.js')), true);
     assert.equal(fs.existsSync(path.join(repo, '.pi', 'taskflows', 'results', 'leaf-2.run-2.json')), true);

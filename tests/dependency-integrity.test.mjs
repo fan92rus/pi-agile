@@ -230,7 +230,7 @@ test('the integrity guard names the phase and the entries a phase deleted', () =
 
 // --- end to end: preflight refuses a leaf whose tree is incomplete -----------------------------
 
-test('preflight fails before gates when the linked tree lost a declared dependency', () => {
+test('preflight fails before gates when the repo setup leaves a declared dependency uninstalled', () => {
   const dir = makeDir('dep-int-preflight-');
   try {
     const { repo, git } = makeRepo(dir);
@@ -239,33 +239,34 @@ test('preflight fails before gates when the linked tree lost a declared dependen
       dependencies: { 'dep-alpha': '1.0.0', 'dep-beta': '1.0.0' },
       devDependencies: { 'dep-dev': '1.0.0' },
     }));
-    git(['add', 'package.json']);
-    git(['commit', '-qm', 'deps']);
-    // The base repository owns the tree; the worktree will link it.
-    for (const name of ['dep-alpha', 'dep-beta', 'dep-dev']) makePackage(repo, name, 1);
+    // The repo declares its own setup, but it installs only two of the three declared deps
+    // (an incomplete install, the y0x shape) — committed so the worktree runs the same script.
+    fs.mkdirSync(path.join(repo, '.taskflow'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, '.taskflow', 'setup.sh'),
+      '#!/usr/bin/env bash\nset -euo pipefail\n' +
+        'mkdir -p node_modules/dep-alpha node_modules/dep-beta\n' +
+        "printf '%s' '{\"name\":\"dep-alpha\",\"main\":\"index.js\"}' > node_modules/dep-alpha/package.json\n" +
+        "echo 'module.exports=1;' > node_modules/dep-alpha/index.js\n" +
+        "printf '%s' '{\"name\":\"dep-beta\",\"main\":\"index.js\"}' > node_modules/dep-beta/package.json\n" +
+        "echo 'module.exports=2;' > node_modules/dep-beta/index.js\n",
+    );
+    git(['add', '.']);
+    git(['commit', '-qm', 'deps + setup']);
     const worktree = path.join(dir, 'wt');
     const env = phaseEnv(dir, { repo, worktree, script: preflight });
 
-    const healthy = runScript(preflight, repo, env);
-    assert.equal(healthy.status, 0, `preflight failed on a complete tree: ${healthy.stderr || healthy.stdout}`);
-    assert.match(healthy.stdout, /PREFLIGHT: all 3 declared dependencies resolve from the worktree/);
-    assert.ok(fs.existsSync(path.join(worktree, 'node_modules', 'dep-dev', 'index.js')),
-      'the entry points must resolve through the link, not merely exist as a path');
-
-    // The y0x shape: one declared package is simply gone from the base tree.
-    fs.rmSync(path.join(repo, 'node_modules', 'dep-dev'), { recursive: true, force: true });
     const broken = runScript(preflight, repo, env);
     const output = `${broken.stderr}\n${broken.stdout}`;
-    assert.notEqual(broken.status, 0, 'an incomplete tree must stop the campaign before gates');
-    assert.match(broken.stderr, /dep-dev/, 'the diagnostic names the missing package');
+    assert.notEqual(broken.status, 0, 'an incomplete dependency install must stop the campaign before gates');
+    assert.match(broken.stderr, /dep-dev/, 'the diagnostic names the uninstalled package');
     assert.match(broken.stderr, /npm install/, 'the diagnostic names the remedy');
     assert.match(broken.stderr, /1 of 3 declared packages/);
     // Acceptance 3: a named diagnostic, not an uncaught exception.
     assert.doesNotMatch(output, /^\s+at /m, 'no stack frames');
     assert.doesNotMatch(output, /node:internal|ERR_MODULE_NOT_FOUND: Cannot find/);
-    // Nothing was installed or pruned to "fix" it: the two surviving packages are untouched.
-    assert.deepEqual(dependencyTreeEntries(repo), ['dep-alpha', 'dep-beta']);
-    assert.equal(fs.readFileSync(path.join(repo, 'node_modules', 'dep-alpha', 'index.js'), 'utf8'), 'module.exports = 1;\n');
+    // Nothing was installed or pruned into the base repo: setup.sh installed into the worktree only.
+    assert.equal(dependencyTreeEntries(repo), null, 'the base repo tree is untouched by the worktree setup');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

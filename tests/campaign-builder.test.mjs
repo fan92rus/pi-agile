@@ -99,7 +99,7 @@ test('epic selects open code leaves in dependency order and wires only blocking 
   assert.deepEqual(new Set(leafIds), new Set(['T-first', 'T-later', 'T-independent', 'T-no-files']));
   assert.ok(leafIds.indexOf('T-first') < leafIds.indexOf('T-later'));
   assert.deepEqual(leaves(def).map((phase) => phase.id), leafIds.map((id) => `leaf-${id}`));
-  assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['leaf-T-first']);
+  assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['repo-setup-check', 'leaf-T-first']);
   assert.ok(notes.some((note) => note.includes('T-no-acceptance')));
   assert.ok(!notes.some((note) => note.includes('T-no-files')));
 });
@@ -283,7 +283,7 @@ test('builds trusted worktree leaf defs from plugin assets without writing files
           assert.equal(phase.defTrusted, true);
           inspect(phase.def);
         }
-      } else if (phase.type === 'script' && !['campaign-report', 'campaign-integration', 'campaign-guard'].includes(phase.id)) {
+      } else if (phase.type === 'script' && !['campaign-report', 'campaign-integration', 'campaign-guard', 'repo-setup-check'].includes(phase.id)) {
         assert.equal(path.normalize(phase.run[1]), runner);
         const cwdArg = /^\{args\.(\w+)\}$/.exec(phase.cwd);
         if (cwdArg) {
@@ -301,12 +301,12 @@ test('builds trusted worktree leaf defs from plugin assets without writing files
   assert.ok(integrationPhase, 'integration is its own phase, not a side effect of the report');
   const tailRunId = (phaseById(a, 'report').run ?? []).find((entry) => entry.startsWith('TF_MVP_RUN_ID=')).slice('TF_MVP_RUN_ID='.length);
   assert.ok(integrationPhase.run.includes(`TF_MVP_RUN_ID=${tailRunId}`), 'the integration artifact must be stamped with this campaign run id, not legacy');
-  assert.deepEqual(integrationPhase.dependsOn, [a.id, b.id]);
+  assert.deepEqual(integrationPhase.dependsOn, ['repo-setup-check', a.id, b.id]);
   assert.equal(integrationPhase.join, 'any', 'a failed leaf must not hide the integration result');
   const guardPhase = def.phases.find((phase) => phase.id === 'campaign-guard');
   assert.ok(guardPhase, 'the summary needs a dependency that always holds');
   assert.equal(reportPhase.join, 'any');
-  assert.deepEqual(reportPhase.dependsOn, [a.id, b.id, integrationPhase.id, guardPhase.id]);
+  assert.deepEqual(reportPhase.dependsOn, ['repo-setup-check', a.id, b.id, integrationPhase.id, guardPhase.id]);
   // No hardcoded repo roots in ARGUMENT DEFAULTS, except the plugin-derived flowSource (the same
   // category as the runner/report script paths, which legitimately derive from the plugin location).
   const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -533,7 +533,7 @@ test('the worktree path keeps epic snapshot, notes, dependency order and the cam
   const { def, leafIds, notes } = await fx.build({ epic: 'E' }, { mergeModel: 'merge/a' });
   assert.deepEqual(leafIds, ['T-first', 'T-later']);
   assert.deepEqual(leaves(def).map((phase) => phase.id), ['leaf-T-first', 'leaf-T-later']);
-  assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['leaf-T-first']);
+  assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['repo-setup-check', 'leaf-T-first']);
   for (const id of ['campaign-integration', 'campaign-guard', 'campaign-report']) {
     assert.ok(def.phases.some((phase) => phase.id === id), `${id} phase preserved`);
   }

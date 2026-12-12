@@ -78,22 +78,25 @@ test("start launches a detached in-memory campaign and its runId is usable by th
   assert.deepEqual(order, ["launch", "attach"], "attach must happen after launch and before return");
   assert.equal(result.attached, true);
   assert.equal(request.define.concurrency, 2);
-  const [epicPrepare, a, b, integration, epicLand, guard, report] = request.define.phases;
-  assert.deepEqual(request.define.phases.map((p) => p.id), ["epic-prepare", "leaf-A", "leaf-B", "campaign-integration", "epic-land", "campaign-guard", "campaign-report"]);
+  const [setupCheck, epicPrepare, a, b, integration, epicLand, guard, report] = request.define.phases;
+  assert.deepEqual(request.define.phases.map((p) => p.id), ["repo-setup-check", "epic-prepare", "leaf-A", "leaf-B", "campaign-integration", "epic-land", "campaign-guard", "campaign-report"]);
+  assert.equal(setupCheck.id, "repo-setup-check", "the campaign-start gate runs before any leaf/plan work");
+  assert.deepEqual(epicPrepare.dependsOn, ["repo-setup-check"], "epic-prepare waits for the setup-file gate");
   assert.equal(epicPrepare.id, "epic-prepare", "an epic campaign prepares the epic branch + worktree first");
   assert.equal(epicLand.id, "epic-land", "an epic campaign lands the epic branch on master once at the end");
   assert.equal(integration.type, "script", "integration runs once after the leaves merged");
   assert.deepEqual(integration.dependsOn, ["epic-land"]);
   assert.equal(integration.join, "any", "one failed leaf must not hide the merged tree's integration result");
   assert.equal(report.join, "any", "the summary is written even when every leaf failed");
-  assert.deepEqual(report.dependsOn, ["epic-prepare", "leaf-A", "leaf-B", "campaign-integration", "epic-land", "campaign-guard"]);
+  assert.deepEqual(report.dependsOn, ["repo-setup-check", "epic-prepare", "leaf-A", "leaf-B", "campaign-integration", "epic-land", "campaign-guard"]);
+  assert.deepEqual(a.dependsOn, ["repo-setup-check"], "the first leaf waits only for the setup gate");
   for (const phase of [a, b]) {
     assert.equal(phase.type, "flow");
     assert.equal(phase.defTrusted, true);
     assert.ok(phase.def.phases.length);
   }
   assert.equal(a.def.phases.find((phase) => phase.id === "focus").use, "agile-focus", "each leaf is an agile-focus-worktree outer def");
-  assert.deepEqual(b.dependsOn, ["leaf-A"]);
+  assert.deepEqual(b.dependsOn, ["repo-setup-check", "leaf-A"]);
   assert.deepEqual(result.leafIds, ["A", "B"]);
   assert.equal(result.runId, state.runId);
   assert.deepEqual(JSON.parse(JSON.stringify(result)).state, state);

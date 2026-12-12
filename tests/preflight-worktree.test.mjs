@@ -420,3 +420,24 @@ test('parallel-10way: prepareWorkspace stamps and checks out the recorded base S
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Campaign-start gate: the repo must declare .taskflow/setup.sh; a missing file fails the campaign
+// with a pointer to the skill, an existing one passes.
+test('repo-setup-check: fails with a skill pointer when .taskflow/setup.sh is missing, passes when present', () => {
+  const script = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'repo-setup-check.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-check-'));
+  try {
+    const missing = spawnSync(process.execPath, [script, dir], { encoding: 'utf8' });
+    assert.equal(missing.status, 1, 'a repo without .taskflow/setup.sh must fail the campaign-start gate');
+    assert.match(missing.stderr, /missing \.taskflow\/setup\.sh/);
+    assert.match(missing.stderr, /skills\/agile-solve/, 'the failure must point at the skill section');
+
+    fs.mkdirSync(path.join(dir, '.taskflow'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.taskflow', 'setup.sh'), '#!/usr/bin/env bash\ntrue\n');
+    const present = spawnSync(process.execPath, [script, dir], { encoding: 'utf8' });
+    assert.equal(present.status, 0, 'a repo declaring .taskflow/setup.sh passes the gate');
+    assert.match(present.stdout, /repo-setup-check ok/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
