@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const preflight = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'preflight.mjs');
-const { acquireWorkspace, worktreeAddTimeoutMs, WORKTREE_ADD_TIMEOUT_DEFAULT_MS, GIT_CALL_TIMEOUT_MS } = await import(pathToFileURL(preflight));
+const { acquireWorkspace, prepareWorkspace, worktreeAddTimeoutMs, WORKTREE_ADD_TIMEOUT_DEFAULT_MS, GIT_CALL_TIMEOUT_MS } = await import(pathToFileURL(preflight));
 
 test('matching resume checkpoint is refused for a foreign common dir', () => {
   assertResumeIdentityRefused('foreign');
@@ -382,6 +382,40 @@ test('T8 the retry schedule is unchanged: three attempts with 500/2000/5000 ms b
     assert.deepEqual(sleeps, [500, 2000, 5000], 'the backoff schedule must be unchanged');
     for (const n of [1, 2, 3]) assert.match(thrown.message, new RegExp(`fake add failure #${n}`), `attempt ${n} stderr must be listed`);
     assert.match(thrown.message, /exit code: 1/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// parallel-10way: prepareWorkspace must stamp AND check out the RECORDED base SHA, not a re-resolved
+// HEAD. A concurrent merge can move main between prepareWorkspace's `rev-parse HEAD` and the worktree
+// creation; using the recorded SHA keeps base-sha.txt equal to the worktree's checkout. This test
+// exercises the full prepareWorkspace path (not just acquireWorkspace) and advances main right before
+// the worktree-add call, then requires both the stamp and the worktree HEAD to equal the pre-move SHA.
+// Mutating either SHA handoff (prepareWorkspace not passing `head`, or addWorktreeWithRetry re-resolving
+// HEAD) turns this test red.
+test('parallel-10way: prepareWorkspace stamps and checks out the recorded base SHA even when main moves before the add', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-race-'));
+  try {
+    const { repo, git, sha } = initRepo(dir);
+    const worktree = path.join(dir, 'wt');
+    const blockerDir = path.join(repo, '.pi', 'agile-focus-blockers', 'race');
+    // Inject a git that advances main (a concurrent merge lands a new commit) right before the
+    // worktree-add call, simulating main moving between prepareWorkspace's base-SHA read and creation.
+    const gitSpy = (cwd, args) => {
+      if (args[0] === 'worktree' && args[1] === 'add') {
+        assert.equal(git(['commit', '--allow-empty', '-qm', 'concurrent merge moved main']).status, 0);
+      }
+      return git(args, cwd);
+    };
+    const prepared = prepareWorkspace({ repo, worktree, branch: 'tf-campaign/race', taskId: 'race', runId: 'run-race', blockerDir, git: gitSpy, log() {} });
+    assert.equal(prepared.mode, 'created');
+    // Both the stamp and the worktree checkout must equal the RECORDED base SHA (commit A), not the
+    // moved HEAD (commit B).
+    assert.equal(fs.readFileSync(path.join(worktree, '.taskflow-mvp', 'base-sha.txt'), 'utf8').trim(), sha,
+      'base-sha.txt must equal the pre-move SHA');
+    assert.equal(git(['rev-parse', 'HEAD'], worktree).stdout.trim(), sha,
+      'the worktree HEAD must equal the recorded base SHA even when main moved before the add');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

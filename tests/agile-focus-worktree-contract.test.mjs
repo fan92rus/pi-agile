@@ -381,3 +381,15 @@ test("post-merge-gate gates the merged SHA once per moved-main, skips an unchang
     assert.doesNotMatch(source, /\b(npm|yarn|pnpm)\b/, `${name}: the pipeline hardcodes no package manager or runner`);
   }
 });
+
+// parallel-10way: the merge-lock wait budget is configurable via TF_MVP_TEST_LOCK_WAIT_MS (additive —
+// unset keeps the 5-minute WAIT_MS default, so direct callers and tests are unchanged). The phase-runner
+// must pass { waitMs } to withLock; removing the wiring turns this test red (mutation pin).
+test("phase-runner wires TF_MVP_TEST_LOCK_WAIT_MS into withLock and keeps the 5-minute default when unset", () => {
+  const source = readFileSync(path.join(repo, "docs", "plans", "taskflow-pilot", "mvp", "scripts", "phase-runner.mjs"), "utf8");
+  assert.match(source, /import \{ withLock, parseLockWaitMs, WAIT_MS \} from '\.\/merge-lock\.mjs'/,
+    "phase-runner imports parseLockWaitMs and WAIT_MS from merge-lock.mjs");
+  assert.match(source, /withLock\(process\.env\.TF_MVP_MERGE_LOCK, runPhase, \{ waitMs: parseLockWaitMs\(process\.env\.TF_MVP_TEST_LOCK_WAIT_MS, WAIT_MS\) \}\)/,
+    "the merge-lock call passes a configurable waitMs budget with WAIT_MS as the fallback");
+  assert.doesNotMatch(source, /DEFAULT_LOCK_WAIT_MS/, "the fallback is WAIT_MS (300000 ms), not DEFAULT_LOCK_WAIT_MS (600000 ms) — additive, default unchanged");
+});

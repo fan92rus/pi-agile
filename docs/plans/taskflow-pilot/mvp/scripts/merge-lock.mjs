@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-const WAIT_MS = 5 * 60 * 1000;
+export const WAIT_MS = 5 * 60 * 1000;
 const STALE_MS = 10 * 60 * 1000;
 const GRACE_MS = 5000;
 const OWNER_FILE = 'owner.json';

@@ -229,10 +229,15 @@ const gitFailure = (args, result, timeoutMs) => [
   (result.stdout || '').trim() ? `stdout: ${result.stdout.trim()}` : null,
 ].filter(Boolean).join('; ');
 
-function addWorktreeWithRetry({ repo, worktree, branch, git, sleep, log, timeoutMs }) {
+function addWorktreeWithRetry({ repo, worktree, branch, head, git, sleep, log, timeoutMs }) {
   const failures = [];
+  // parallel-10way: create the worktree from the recorded base SHA, not a re-resolved HEAD. A
+  // concurrent merge can move main between prepareWorkspace's `rev-parse HEAD` and this call; using
+  // the recorded SHA keeps base-sha.txt equal to the worktree's checkout (the race the unlocked
+  // preflight would otherwise introduce).
+  const startRef = head || 'HEAD';
   for (let attempt = 1; attempt <= WORKTREE_ADD_ATTEMPTS; attempt += 1) {
-    const args = ['worktree', 'add', '-b', branch, worktree, 'HEAD'];
+    const args = ['worktree', 'add', '-b', branch, worktree, startRef];
     // The timeout rides as the third git argument; injected test gits ignore it.
     const result = git(repo, args, timeoutMs);
     if (!result.error && result.status === 0) {
@@ -448,7 +453,7 @@ export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
   }
 
   // 3. Fresh acquisition: retry + full diagnostics live in the boundary, not in the caller.
-  addWorktreeWithRetry({ repo, worktree, branch, git, sleep, log, timeoutMs: addTimeoutMs });
+  addWorktreeWithRetry({ repo, worktree, branch, head, git, sleep, log, timeoutMs: addTimeoutMs });
   return { mode: 'created' };
 }
 

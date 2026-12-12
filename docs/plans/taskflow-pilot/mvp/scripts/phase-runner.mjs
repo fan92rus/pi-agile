@@ -3,7 +3,7 @@
 import { pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { withLock } from './merge-lock.mjs';
+import { withLock, parseLockWaitMs, WAIT_MS } from './merge-lock.mjs';
 
 const [phase, ...pairs] = process.argv.slice(2);
 if (!phase) {
@@ -31,10 +31,18 @@ process.argv.splice(1, 2, scriptPath);
 // merge-queue-gates: br-owner is not a locked phase — br serializes its own writes with its storage
 // write-lock, and the phase's read-only git shape checks need no repository merge lock. The def's
 // TF_MVP_MERGE_LOCK binding on br-owner stays for saved-def byte-stability but is inert here.
+// parallel-10way: the locked set is unchanged. An earlier revision tried to extract `preflight` and
+// `merge-gate`, but both are phases of the legacy `mvp/flow.json` flow, invoked via phase-runner with
+// `TF_MVP_MERGE_LOCK` set, so they are locked phases. Legacy `preflight` (main() in preflight.mjs) also
+// calls normalizeAfterBrWrite, which commits .beads in the base repo — it mutates main, so it must stay
+// locked regardless. The agile-focus-worktree flow does not invoke either; its worktree phase runs
+// `workspace-prepare` (prepare lock, not merge lock), already outside BASE_REPO_PHASES.
 const BASE_REPO_PHASES = new Set(['preflight', 'merge-gate', 'merge', 'focus-merge', 'post-merge-gate', 'br-export', 'cleanup']);
 const runPhase = () => import(pathToFileURL(scriptPath).href);
 if (BASE_REPO_PHASES.has(phase) && process.env.TF_MVP_MERGE_LOCK) {
-  await withLock(process.env.TF_MVP_MERGE_LOCK, runPhase);
+  // parallel-10way: the lock-wait budget is configurable via TF_MVP_TEST_LOCK_WAIT_MS (additive —
+  // unset keeps the 5-minute WAIT_MS default, so direct callers and tests are unchanged).
+  await withLock(process.env.TF_MVP_MERGE_LOCK, runPhase, { waitMs: parseLockWaitMs(process.env.TF_MVP_TEST_LOCK_WAIT_MS, WAIT_MS) });
 } else {
   await runPhase();
 }
