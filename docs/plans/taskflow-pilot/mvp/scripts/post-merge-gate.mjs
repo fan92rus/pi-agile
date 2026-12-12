@@ -44,15 +44,11 @@ try {
   if (!/^[0-9a-f]{7,64}$/i.test(sha)) throw new Error(`merge-commit.txt does not contain a commit SHA: ${sha || '(empty)'}`);
   // Epic campaigns merge into the epic branch in TF_MVP_MERGE_REPO (dedicated epic worktree);
   // main stays put, so the handoff SHA must be checked there, not in the base repo.
+  // Resolve the merge target: the worktree holding the merged tree. Prefer the TF_MVP_MERGE_REPO
+  // pointer; fall back to discovering it by handoff SHA (frozen defs that predate the binding).
   const mergeRepoEnv = process.env.TF_MVP_MERGE_REPO;
-  const headRepo = mergeRepoEnv && existsSync(mergeRepoEnv) ? mergeRepoEnv : gateCwd;
-  const head = run(['rev-parse', 'HEAD'], headRepo);
-  let effectiveCommand = gateCommand;
-  if (head !== sha) {
-    // Frozen defs predate the TF_MVP_MERGE_REPO binding: discover the merge-target worktree by
-    // handoff SHA and rewrite the repo-root prefix embedded in the gate command (it would otherwise
-    // cd back into unmerged main = false green).
-    let epicPath = '';
+  let epicPath = mergeRepoEnv && existsSync(mergeRepoEnv) ? resolve(mergeRepoEnv) : '';
+  if (!epicPath) {
     const list = spawnSync('git', ['-C', gateCwd, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true });
     let cur = {};
     for (const line of String(list.stdout || '').split(/\r?\n/)) {
@@ -61,10 +57,15 @@ try {
       if (key === 'worktree') cur.path = rest.join(' ');
       if (key === 'HEAD') cur.head = rest.join(' ').trim();
     }
-    if (!epicPath) throw new Error(`HEAD (${head}) differs from the merge handoff (${sha}); no worktree holds the handoff SHA; the base repo changed under the gate`);
-    const toSlash = (p) => resolve(p).replaceAll('\\', '/').replace(/\/+$/, '');
-    effectiveCommand = effectiveCommand.split(toSlash(gateCwd)).join(toSlash(epicPath));
   }
+  const headRepo = epicPath && resolve(epicPath) !== gateCwd ? epicPath : gateCwd;
+  const head = run(['rev-parse', 'HEAD'], headRepo);
+  if (head !== sha) throw new Error(`merge-target HEAD (${head}) differs from the merge handoff (${sha}); the merged tree is not at the handoff SHA`);
+  // The gate command may embed an absolute base-repo path (e.g. `cd <repo>/subdir && flutter test`).
+  // Rewrite that prefix to the merge target so an embedded cd lands on the merged tree, not unmerged
+  // main — otherwise the gate runs against unfixed code (false green). Fires whenever target != base.
+  const toSlash = (p) => resolve(p).replaceAll('\\', '/').replace(/\/+$/, '');
+  const effectiveCommand = headRepo === gateCwd ? gateCommand : gateCommand.split(toSlash(gateCwd)).join(toSlash(headRepo));
   // merge-queue-gates (design Decision 1): the prepare-time base stamp is the only moved-main
   // evidence. Missing or empty base evidence fails safe — the gate runs.
   let baseSha = '';

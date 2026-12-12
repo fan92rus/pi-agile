@@ -149,9 +149,14 @@ test('post-merge-gate verifies HEAD in TF_MVP_MERGE_REPO for an epic campaign, n
   // A standalone probe (no inline quotes -> parseCommand-safe): exits 0 only when f.txt is present
   // in the cwd. f.txt exists solely in the epic repo, so a green gate proves it ran on the merged
   // epic tree; running on unmerged base (no f.txt) would exit 1 and fail the gate.
+  // Probe takes a path arg and exits 0 only when f.txt sits there; the gate command embeds the base
+  // repo path as that arg, so a green result proves the prefix was rewritten to the epic worktree.
   const probe = path.join(fx.dir, 'probe.mjs');
-  fs.writeFileSync(probe, "import { existsSync } from 'node:fs'; process.exit(existsSync('f.txt') ? 0 : 1);\n");
-  const epicPairs = [`TF_MVP_MERGE_LOCK=${lock}`, `TF_MVP_GATE_COMMAND=node ${probe}`, `TF_MVP_MERGE_REPO=${epic}`];
+  fs.writeFileSync(probe, "import { existsSync } from 'node:fs'; import { join } from 'node:path'; process.exit(existsSync(join(process.argv[2], 'f.txt')) ? 0 : 1);\n");
+  // Real gate commands carry forward-slash paths (as campaign.ts bakes them); match that form so the
+  // prefix rewrite's slash-normalised split lands on the embedded base path.
+  const slashRepo = fx.repo.split('\\').join('/');
+  const epicPairs = [`TF_MVP_MERGE_LOCK=${lock}`, `TF_MVP_GATE_COMMAND=node ${probe} ${slashRepo}`, `TF_MVP_MERGE_REPO=${epic}`];
   // The base repo HEAD is NOT the handoff SHA, yet the gate must pass: it checks the epic repo.
   const ok = runPhase('post-merge-gate', fx, epicPairs, fx.repo);
   assert.equal(ok.status, 0, ok.stderr || ok.stdout);
