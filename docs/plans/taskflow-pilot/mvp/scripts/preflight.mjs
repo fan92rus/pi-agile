@@ -596,9 +596,23 @@ export function removePrepareExclusions({ repo, worktree, taskId = 'leaf', runId
 // Timeout for the repo-owned .taskflow/setup.sh dependency setup (default 600 s). Cache reuse
 // (--prefer-offline, pnpm store, ~/.pub-cache) is the script's own concern, not enforced here.
 export const SETUP_TIMEOUT_MS = 600_000;
-const defaultRunTool = (tool, args, cwd, timeoutMs) => spawnSync(tool, args, {
-  cwd, encoding: 'utf8', shell: process.platform === 'win32', windowsHide: true, timeout: timeoutMs,
-});
+// On Windows a bare "bash" can resolve to System32\bash.exe (WSL), which dies before
+// reading the script when the default distro disk is locked. Prefer Git Bash explicitly.
+const WIN_BASH_CANDIDATES = [
+  'C:/Program Files/Git/usr/bin/bash.exe',
+  'C:/Program Files (x86)/Git/usr/bin/bash.exe',
+];
+function resolveBash(tool) {
+  if (tool !== 'bash' || process.platform !== 'win32') return tool;
+  const gitBash = WIN_BASH_CANDIDATES.find((p) => fs.existsSync(p));
+  return gitBash ?? tool;
+}
+const defaultRunTool = (tool, args, cwd, timeoutMs) => {
+  const bin = resolveBash(tool);
+  return spawnSync(bin, args, {
+    cwd, encoding: 'utf8', shell: process.platform === 'win32' && bin === tool, windowsHide: true, timeout: timeoutMs,
+  });
+};
 
 export function prepareWorkspace({ repo, worktree, branch, head, taskId = 'leaf', runId = 'unknown-run', resumeRunId, blockerDir = process.env.TF_MVP_BLOCKER_DIR, git = spawnGit, sleep, onAcquired, runTool = defaultRunTool, log = () => {} }) {
   if (!repo || !worktree || !branch) throw new Error('prepareWorkspace: repo, worktree and branch are required');
