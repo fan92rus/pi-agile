@@ -12,6 +12,16 @@ br close <id>         # Complete work
 br sync --flush-only  # Flush issue data before committing
 ```
 
+## Default launch model (agile_run)
+
+Launch every `agile_run` campaign with **`vllm-router/qwen4-35b-a3b:xhigh`** for both
+`workModels` and `reviewerModel` unless explicitly told otherwise. Pass it explicitly:
+the built-in code default (`openai-codex/gpt-6-luna`, extensions/pi-agile/campaign.ts)
+is NOT in this machine's `subagents.modelScope.allow`, so an omitted model fails the leaf
+at launch with «Subagent exited successfully without a final output». The `:xhigh`
+thinking suffix is accepted — model-check strips it for registry matching and keeps it
+for `pi --model` (extensions/pi-agile/model-check.ts).
+
 ## Non-Interactive Shell Commands
 
 **ALWAYS use non-interactive flags** with file operations to avoid hanging on confirmation prompts.
