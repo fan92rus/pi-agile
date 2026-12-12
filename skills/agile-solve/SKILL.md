@@ -158,9 +158,9 @@ taskflow({
 })
 ```
 
-`taskText`, `issueCwd`, `blockerDir` и `flowSource` передаются абсолютными путями
-и значениями; `taskText`, `issueCwd` и `flowSource` обязательны и не имеют
-machine-specific default. Не опирайся на `cwd` рана: detached-ран может остаться
+`taskText`, `issueCwd`, `blockerDir` и `flowSource` передаются
+абсолютными путями и значениями; `taskText`, `issueCwd` и `flowSource` обязательны и не имеют machine-specific default.
+Не опирайся на `cwd` рана: detached-ран может остаться
 привязанным к pi-agile.
 
 `gateCommand` (пост-merge гейт) пишется **repo-relative** — например
