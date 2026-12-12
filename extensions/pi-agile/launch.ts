@@ -90,7 +90,11 @@ const DEFAULT_MAX_PARALLEL = 3;
 export interface LaunchInput {
   action?: "plan" | "start";
   attachUi?: boolean;
-  epic: string;
+  /** br epic id: its open leaves fan out into a campaign (exactly one of epic or tasks). */
+  epic?: string;
+  /** br task ids run directly as leaves, without epic orchestration (exactly one of epic or tasks).
+   *  br pi-agile-c3dj: the campaign builder already had this branch; the launch input is new. */
+  tasks?: string[];
   testCommand: string;
   cwd?: string;
   sprintTasks?: number;
@@ -157,6 +161,13 @@ function positiveInt(value: unknown, fallback: number, name: string): number {
   return n;
 }
 
+/** Trimmed, de-duplicated br task ids from the optional `tasks` launch input. */
+function selectTaskIds(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new Error("tasks must be an array of br task ids");
+  return [...new Set(value.map((id) => String(id).trim()).filter((id) => id !== ""))];
+}
+
 function modelList(value: unknown, name: string): string[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) throw new Error(`${name} must be an array of model ids`);
@@ -200,6 +211,11 @@ function toEngineLeaf(issue: BrIssue, closedIds: Set<string>): EngineLeaf {
  * or br inconsistency. Only read-only br commands are issued (via opts.run, default `br`).
  */
 export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promise<LaunchPlan> {
+  // The dry-run snapshot describes the legacy epic engine only; a tasks-mode start is a Taskflow
+  // worktree def, so simulate it would be a lie. Refuse explicitly instead of returning epic args.
+  if (selectTaskIds(input.tasks).length) {
+    throw new Error("action=plan is a read-only snapshot of the legacy epic engine; tasks mode launches through the Taskflow worktree def, so plan is not supported for tasks — use action=start (it validates the task before creating any run)");
+  }
   const epicId = String(input.epic ?? "").trim();
   const testCommand = String(input.testCommand ?? "").trim();
   if (!epicId) throw new Error("epic is required (br epic id)");
@@ -296,7 +312,11 @@ export async function runLaunch(
   }
 
   const epic = input.epic?.trim();
-  if (!epic) throw new Error("epic is required (br epic id)");
+  const tasks = selectTaskIds(input.tasks);
+  // Same contract the campaign builder enforces, checked before any br read or host launch.
+  if (Boolean(epic) === Boolean(tasks.length)) {
+    throw new Error("provide exactly one of epic or tasks: epic fans out its leaves into a campaign, tasks runs each listed br task directly as a leaf");
+  }
   const launchTimeoutEnv = process.env.PI_AGILE_LAUNCH_TIMEOUT_MS?.trim();
   const launchTimeoutMs = positiveInt(input.launchTimeoutMs ?? (launchTimeoutEnv || undefined), LAUNCH_TIMEOUT_MS, "launchTimeoutMs");
   const cwd = path.resolve(opts.cwd, input.cwd?.trim() || ".");
@@ -340,7 +360,11 @@ export async function runLaunch(
   if (debug) process.env.TASKFLOW_DEBUG = "1";
   try {
     const { def, leafIds, notes } = await buildCampaignDef({
-      epic, repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel, concurrency: input.maxParallel,
+      ...(epic ? { epic } : { tasks }),
+      repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel,
+      // A tasks-mode launch is one leaf per id: a single leaf never claims parallelism, and the
+      // builder only accepts a leaf without a Files: hint at concurrency 1.
+      concurrency: input.maxParallel ?? (epic ? DEFAULT_MAX_PARALLEL : 1),
       ...(mergeModel ? { mergeModel } : {}),
       debug,
     }, { run: opts.run });

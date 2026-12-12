@@ -132,16 +132,19 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "agile_run",
     label: "agile_run",
-    description: "Start a br epic campaign as a detached Taskflow run and return its runId and state. Pass action:\"plan\" for a read-only dry-run snapshot.",
+    description: "Start a br epic campaign, or run br tasks directly as leaves, as a detached Taskflow run and return its runId and state. Pass action:\"plan\" for a read-only epic dry-run snapshot.",
     parameters: Type.Object({
       action: Type.Optional(Type.Union([Type.Literal("start"), Type.Literal("plan")], { description: "start (default) launches the campaign; plan is a read-only dry-run snapshot" })),
       attachUi: Type.Optional(Type.Boolean({ description: "Attach progress to the current UI on start (default true)" })),
-      epic: Type.String({ description: "br epic id whose open leaves form the campaign" }),
+      epic: Type.Optional(Type.String({ description: "br epic id whose open leaves form the campaign (exactly one of epic or tasks)" })),
+      // pi-agile-c3dj: one br task id runs straight through the leaf flow with no epic branch,
+      // no sprints and no epic close; the leaf's own merge and br close is the completion criterion.
+      tasks: Type.Optional(Type.Array(Type.String(), { description: "br task ids to run directly as leaves, without epic orchestration (exactly one of epic or tasks)" })),
       testCommand: Type.String({ description: "Host gate command (the full suite) the campaign must keep green" }),
       cwd: Type.Optional(Type.String({ description: "Repository root (defaults to session cwd)" })),
       sprintTasks: Type.Optional(Type.Integer({ description: "Dry-run snapshot only: tasks per sprint (default 3)" })),
       maxSprints: Type.Optional(Type.Integer({ description: "Dry-run snapshot only: sprint budget (default 3)" })),
-      maxParallel: Type.Optional(Type.Integer({ description: "Max concurrently running tasks (default 3, start supports 1–4)" })),
+      maxParallel: Type.Optional(Type.Integer({ description: "Max concurrently running tasks (default 3 for an epic campaign, 1 for tasks mode; start supports 1–4)" })),
       mergeApproval: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("confirm")], { description: "Dry-run snapshot only: who authorizes merges (default auto)" })),
       workModels: Type.Optional(Type.Array(Type.String(), { description: "Rotation of work models" })),
       reviewModels: Type.Optional(Type.Array(Type.String(), { description: "Review models; start uses only the first" })),
