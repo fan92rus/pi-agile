@@ -86,14 +86,17 @@ try {
     await withLock(join(resolve(repo), '.git', 'tf-agile-focus-worktree-gate.lock'), async () => {
       // Same environment rule as the legacy merge test() and gates (lib/suite-env.mjs): the suite sees
       // an operator's environment, never the leaf's TF_MVP_*/TASKFLOW_* identity.
-      const { executable, args, useShell } = parseCommand(effectiveCommand);
+      const parsed = parseCommand(effectiveCommand);
+      // A gate command starting with `cd <dir> && ...` (campaign.ts embeds the repo root this way)
+      // has no spawnable executable: 'cd' is a shell builtin, so it must run through the shell.
+      const useShell = parsed.useShell || parsed.executable === 'cd';
       const env = suiteEnv(process.env);
       let log = '';
       let result;
       for (let attempt = 1; attempt <= GATE_MAX_ATTEMPTS; attempt += 1) {
         // Run the gate on the merged tree: headRepo is the merge target (epic worktree in epic mode,
         // base repo otherwise). Running on base master would test unmerged code — a false green.
-        result = spawnSync(executable, args, { cwd: headRepo, encoding: 'utf8', shell: useShell, windowsHide: true, env });
+        result = spawnSync(parsed.executable, parsed.args, { cwd: headRepo, encoding: 'utf8', shell: useShell, windowsHide: true, env });
         if (result.error) break; // a spawn failure is not a transient gate red: fail immediately
         log += `=== post-merge gate attempt ${attempt}/${GATE_MAX_ATTEMPTS} ===\n${result.stdout || ''}${result.stderr || ''}`;
         if (result.status === 0) break;
