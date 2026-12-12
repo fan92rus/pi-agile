@@ -371,8 +371,11 @@ export async function runLaunch(
     const host = await opts.getHost(cwd);
     const listRuns = host.listRuns ?? host.list;
     if (typeof listRuns !== "function") throw new Error("Cannot start campaign: Taskflow host must provide listRuns() or list() for duplicate-run protection");
-    const live = listRuns.call(host).find((run) => isLiveCampaignRun(run) && path.resolve(run.cwd) === cwd);
-    if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${cwd}`);
+    // Duplicate guard is scoped to the campaign identity, not just the repo: a different epic/task
+    // (different `agile-campaign-*` name) may run concurrently in the same repo — each has its own
+    // leaves, epic branch and lock. Only a relaunch of the SAME target is refused.
+    const live = listRuns.call(host).find((run) => isLiveCampaignRun(run) && path.resolve(run.cwd) === cwd && run.flowName === def.name);
+    if (live) throw new Error(`Cannot start campaign: live run ${live.runId} for ${def.name} is already running in ${cwd}`);
     const { runId, state } = await launchTaskflow(host, {
       define: def, ownership: "detached", attachUi: undefined,
       timeoutMs: launchTimeoutMs,

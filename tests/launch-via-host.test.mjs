@@ -122,13 +122,19 @@ test("runLaunch skips dead detached campaigns but rejects live and non-detached 
     host.listRuns = () => [{ status: "running", flowName: "agile-campaign-old", cwd: opts.cwd, detached: true, pid: 98765 }];
     await runLaunch({ ...base, action: "start" }, opts);
     assert.equal(launches.length, 1, "stale detached state does not block launch");
-    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-live", cwd: opts.cwd, detached: true, pid: 98766 }];
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-E", cwd: opts.cwd, detached: true, pid: 98766 }];
     process.kill = () => {};
     await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /live run .* already running/);
     process.kill = () => { const error = new Error("denied"); error.code = "EPERM"; throw error; };
     await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /live run .* already running/);
-    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-session", cwd: opts.cwd, detached: false }];
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-E", cwd: opts.cwd, detached: false }];
     await assert.rejects(runLaunch({ ...base, action: "start" }, opts), /live run .* already running/);
+    // A LIVE campaign for a DIFFERENT epic in the same repo must NOT block this launch (concurrent epics).
+    process.kill = () => {};
+    const beforeOther = launches.length;
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-other", cwd: opts.cwd, detached: true, pid: 98768 }];
+    await runLaunch({ ...base, action: "start" }, opts);
+    assert.equal(launches.length, beforeOther + 1, "a different epic's live campaign does not block a concurrent launch");
   } finally { process.kill = originalKill; }
 });
 
@@ -142,9 +148,14 @@ test("taskflow launch duplicate guard skips dead detached runs and retains live/
     host.listRuns = () => [{ status: "running", flowName: "agile-campaign-old", cwd: ctx.cwd, detached: true, pid: 98765 }];
     assert.equal((await manage({ flow: "agile-campaign-new" })).ok, true);
     process.kill = () => {};
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-new", cwd: ctx.cwd, detached: true, pid: 98766 }];
     await assert.rejects(async () => { const result = await manage({ flow: "agile-campaign-new" }); if (!result.ok) throw new Error(result.error.message); }, /live run .* already running/);
-    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-session", cwd: ctx.cwd, detached: false }];
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-new", cwd: ctx.cwd, detached: false }];
     await assert.rejects(async () => { const result = await manage({ flow: "agile-campaign-new" }); if (!result.ok) throw new Error(result.error.message); }, /live run .* already running/);
+    // A different campaign name running live in the same repo is allowed concurrently.
+    process.kill = () => {};
+    host.listRuns = () => [{ status: "running", flowName: "agile-campaign-other", cwd: ctx.cwd, detached: true, pid: 98768 }];
+    assert.equal((await manage({ flow: "agile-campaign-new" })).ok, true);
   } finally { process.kill = originalKill; }
 });
 

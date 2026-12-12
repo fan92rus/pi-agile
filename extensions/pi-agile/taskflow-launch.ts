@@ -295,8 +295,10 @@ export function taskflowLaunchTool(
         if (flow.startsWith("agile-campaign-")) {
           const listRuns = host.listRuns ?? host.list;
           if (typeof listRuns !== "function") throw new Error("Cannot start campaign: Taskflow host must provide listRuns() or list() for duplicate-run protection");
-          const live = listRuns.call(host).find((run) => isLiveCampaignRun(run) && resolve(run.cwd) === resolve(ctx.cwd));
-          if (live) throw new Error(`Cannot start campaign: live run ${live.runId} is already running in ${resolve(ctx.cwd)}`);
+          // Same identity-scoped guard as launch.ts: a different campaign name may run concurrently
+          // in the same repo; only a relaunch of this exact flow is refused.
+          const live = listRuns.call(host).find((run) => isLiveCampaignRun(run) && resolve(run.cwd) === resolve(ctx.cwd) && run.flowName === flow);
+          if (live) throw new Error(`Cannot start campaign: live run ${live.runId} for ${flow} is already running in ${resolve(ctx.cwd)}`);
         }
         return { ok: true as const, result: await launchTaskflow(host, {
           flow, args: input.args, ownership: input.ownership, attachUi: ctx.ui,
