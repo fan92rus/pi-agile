@@ -73,7 +73,9 @@ try {
       let log = '';
       let result;
       for (let attempt = 1; attempt <= GATE_MAX_ATTEMPTS; attempt += 1) {
-        result = spawnSync(executable, args, { cwd: gateCwd, encoding: 'utf8', shell: useShell, windowsHide: true, env });
+        // Run the gate on the merged tree: headRepo is the merge target (epic worktree in epic mode,
+        // base repo otherwise). Running on base master would test unmerged code — a false green.
+        result = spawnSync(executable, args, { cwd: headRepo, encoding: 'utf8', shell: useShell, windowsHide: true, env });
         if (result.error) break; // a spawn failure is not a transient gate red: fail immediately
         log += `=== post-merge gate attempt ${attempt}/${GATE_MAX_ATTEMPTS} ===\n${result.stdout || ''}${result.stderr || ''}`;
         if (result.status === 0) break;

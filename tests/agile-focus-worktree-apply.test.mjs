@@ -146,7 +146,12 @@ test('post-merge-gate verifies HEAD in TF_MVP_MERGE_REPO for an epic campaign, n
   fs.mkdirSync(metaDir, { recursive: true });
   fs.writeFileSync(path.join(metaDir, 'merge-commit.txt'), `${epicSha}\n`);
   const lock = path.join(fx.dir, 'lock');
-  const epicPairs = [`TF_MVP_MERGE_LOCK=${lock}`, 'TF_MVP_GATE_COMMAND=node -e "process.exit(0)"', `TF_MVP_MERGE_REPO=${epic}`];
+  // A standalone probe (no inline quotes -> parseCommand-safe): exits 0 only when f.txt is present
+  // in the cwd. f.txt exists solely in the epic repo, so a green gate proves it ran on the merged
+  // epic tree; running on unmerged base (no f.txt) would exit 1 and fail the gate.
+  const probe = path.join(fx.dir, 'probe.mjs');
+  fs.writeFileSync(probe, "import { existsSync } from 'node:fs'; process.exit(existsSync('f.txt') ? 0 : 1);\n");
+  const epicPairs = [`TF_MVP_MERGE_LOCK=${lock}`, `TF_MVP_GATE_COMMAND=node ${probe}`, `TF_MVP_MERGE_REPO=${epic}`];
   // The base repo HEAD is NOT the handoff SHA, yet the gate must pass: it checks the epic repo.
   const ok = runPhase('post-merge-gate', fx, epicPairs, fx.repo);
   assert.equal(ok.status, 0, ok.stderr || ok.stdout);
