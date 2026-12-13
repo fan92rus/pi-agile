@@ -33,6 +33,15 @@ const sampleArgs = { ...sampleInput };
 const def = buildAgileFocusWorktreeDef(sampleInput);
 const phase = (id) => def.phases.find((candidate) => candidate.id === id);
 
+// W1 (owner decision 2026-12-13): the verdict prompt must state focus-merge's real parser
+// contract, not stricter pins (order/extra-key bans) that can trap the agent in a redispatch loop.
+test("the merge-agent verdict wording matches the parser contract", () => {
+  const task = phase("merge-agent").task;
+  assert.match(task, /key order does not matter and extra keys are ignored/);
+  assert.equal(task.includes("first key"), false, "no order pin remains");
+  assert.equal(task.includes("no extra keys"), false, "no uniqueness pin remains");
+});
+
 const EXPECTED_IDS = [
   "worktree-prepare", "focus", "merge-agent", "focus-merge",
   "post-merge-gate", "br-owner", "br-export", "report", "cleanup",

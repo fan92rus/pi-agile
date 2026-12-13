@@ -103,6 +103,8 @@ test("plan-author authors the OpenSpec change from taskText", () => {
   assert.ok(task.includes("{args.blockerDir}/plan.json"));
   assert.ok(task.includes("ctx_read('plan-blockers')"));
   assert.match(task, /fix ONLY those blockers/i);
+  // W3 (owner decision 2026-12-13): a stale/incompatible change must be replaceable.
+  assert.match(task, /stale or incompatible with the accepted minimal spec, replace it/);
   assert.match(task, /what and why in one short paragraph/);
   assert.match(task, /expensive to reverse/);
   assert.match(task, /Do NOT author `design\.md` or `tasks\.md` upfront/);
@@ -172,6 +174,9 @@ test("work-review checks evidence and gates; the change-dir path list never bloc
   // Owner decision 2026-12-13: the change-dir path blocker was removed — machine-generated
   // metadata (.openspec.yaml) trapped workers in a loop; specFiles stays informational.
   assert.match(task, /`specFiles` list is informational only and never blocks/);
+  // W2 (owner decision 2026-12-13): missing agreement is an explicit exception to the
+  // new-blocker rule so the two clauses stop contradicting each other.
+  assert.match(task, /one allowed exception to the new-blocker rule/);
   assert.equal(/absent from `specFiles` is a blocker/.test(task), false, 'the old path blocker must be gone');
   assert.equal(task.includes('git -C {args.issueCwd} diff --name-only'), false, 'no path-baseline commands remain');
   assert.match(task, /uncovered task/);
