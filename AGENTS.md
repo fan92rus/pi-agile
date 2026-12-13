@@ -22,6 +22,14 @@ at launch with «Subagent exited successfully without a final output». The `:xh
 thinking suffix is accepted — model-check strips it for registry matching and keeps it
 for `pi --model` (extensions/pi-agile/model-check.ts).
 
+**Concurrency on this model:** up to **6 live agents at once** on `vllm-router/qwen4-35b-a3b:xhigh`
+(workers + reviewers together). This overrides the global 2-per-model cap for this model only —
+a full fan-out of a campaign (workers and their reviewers) may run concurrently.
+
+**Simple taskflow launches:** a simple one-off flow runs with an inline `define` — no flow-file
+save (`action=save`) and no separate `verify` pass; those extra round-trips are for reusable or
+multi-phase flows only. Do not pay validation requests for single-shot launches.
+
 ## Non-Interactive Shell Commands
 
 **ALWAYS use non-interactive flags** with file operations to avoid hanging on confirmation prompts.
