@@ -162,6 +162,10 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
+        // Persist the gate verdicts into result.json (exported by cleanup): a BLOCK without
+        // persisted blockers was undiagnosable postmortem (relampa .3, taskflow-ic5).
+        `TF_MVP_REVIEW_GATE_JSON={steps.work-review.output}`,
+        `TF_MVP_GATES_OUTPUT={steps.work-gates.output}`,
         input.epicBranch ? `TF_MVP_MERGE_REPO={args.epicWorktree}` : '',
       ]),
       script("cleanup", "cleanup", "{args.repoCwd}", [
