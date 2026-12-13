@@ -59,7 +59,7 @@
       "cwd": "{args.issueCwd}",
       "model": "vllm-router/qwen4-35b-a3b",
       "tools": ["read", "write", "edit", "taskflow", "bash", "ctx_read", "ctx_write", "ctx_grep", "ctx_search", "ffgrep", "fffind", "recall"],
-      "timeout": 7200000,
+      "timeout": 18000000,
       "idempotent": false,
       "cache": { "scope": "off" },
       "dependsOn": ["plan-author", "plan-review"],
