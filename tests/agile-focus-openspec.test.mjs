@@ -93,6 +93,9 @@ test("taskText is required and no phase reads an issue tracker", () => {
 test("plan-author authors the OpenSpec change from taskText", () => {
   const task = phase("plan-author").task;
   assert.ok(task.includes("{args.taskText}"), "task text is the requirements source");
+  // Class-3 fix (owner decision 2026-12-13): leaf prompts must state there is no escalation
+  // channel — a worker that tried contact_supervisor 9x burned four dispatches on green work.
+  assert.match(task, /no escalation channel/);
   assert.match(task, /openspec list --json/);
   assert.match(task, /openspec new change <slug> --schema spec-driven --json/);
   for (const artifact of ["proposal.md", "specs/<capability>/spec.md", "design.md", "tasks.md"]) {
@@ -160,6 +163,7 @@ test("work-author requires agreement and applies tasks without spec edits", () =
   assert.ok(task.includes("{args.flowSource}"));
   assert.equal(task.includes(banned.helperArg), false);
   assert.ok(worker.tools.includes("taskflow"));
+  assert.match(task, /no escalation channel/);
   const saveCall = 'taskflow({ action: "save", name: "agile-focus", defineFile: "{args.flowSource}", scope: "user" })';
   const verifyCall = 'taskflow({ action: "verify", name: "agile-focus" })';
   assert.ok(task.includes(saveCall), "exact save call is in the worker prompt");
@@ -179,6 +183,9 @@ test("work-review checks evidence and gates; the change-dir path list never bloc
   assert.match(task, /one allowed exception to the new-blocker rule/);
   assert.equal(/absent from `specFiles` is a blocker/.test(task), false, 'the old path blocker must be gone');
   assert.equal(task.includes('git -C {args.issueCwd} diff --name-only'), false, 'no path-baseline commands remain');
+  // Class-4 fix: an infra flake must be re-run once and demoted to a minor.
+  assert.match(task, /re-run it once before recording/);
+  assert.match(task, /infrastructure failure \(port conflict, file lock, timeout\) is a minor/);
   assert.match(task, /uncovered task/);
   assert.match(task, /openspec instructions apply --change <slug> --json/);
   assert.match(task, /openspec validate --all --strict/);

@@ -290,6 +290,27 @@ test('the cleanup entry releases worktree and branch and tolerates a second run'
   }
 });
 
+// Windows long-path failures make `git worktree remove --force` fail on real campaigns;
+// releaseWorkspace must fall back to directory removal + prune instead of stranding the leaf.
+test('releaseWorkspace falls back to directory removal when git worktree remove fails', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-release-fallback-'));
+  try {
+    const { repo, git } = makeRepo(dir);
+    const worktree = path.join(dir, 'wt');
+    assert.equal(git(['worktree', 'add', '-q', '-b', 'tf-campaign/fallback', worktree, 'HEAD']).status, 0);
+    let sawFallbackLog = false;
+    const spy = (cwd, args) => {
+      if (Array.isArray(args) && args[0] === 'worktree' && args[1] === 'remove') return { status: 1, stdout: '', stderr: 'error: Filename too long' };
+      return git(args, cwd);
+    };
+    releaseWorkspace({ repo, worktree, branch: 'tf-campaign/fallback', git: spy, log: (m) => { if (/falling back/.test(m)) sawFallbackLog = true; } });
+    assert.ok(sawFallbackLog, 'the fallback path logs its reason');
+    assert.equal(fs.existsSync(worktree), false, 'directory removal clears the worktree dir');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('releaseWorkspace removes a locked worktree and deletes the branch', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-release-locked-'));
   try {
