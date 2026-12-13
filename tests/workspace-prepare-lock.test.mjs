@@ -107,11 +107,12 @@ test('a fatal prepare releases the lock for the next run', async () => {
     ({ fixture, git } = initFixture(dir));
     const blocker = path.join(dir, 'not-a-worktree');
     fs.mkdirSync(blocker, { recursive: true });
-    const failed = await runPrepare(fixture, 'bad', blocker);
-    assert.equal(failed.code, 1, 'a plain directory at the worktree path must be refused');
-    assert.match(failed.stderr, /not a registered git worktree/);
+    // Option A (pi-agile owner decision 2026-12-13): an unregistered directory at the worktree
+    // path is orphan bookkeeping from a killed run — repair it (remove + prune) and acquire fresh.
+    const repaired = await runPrepare(fixture, 'repaired', blocker);
+    assert.equal(repaired.code, 0, `orphan directory must be repaired, not refused: ${repaired.stderr}`);
     assert.equal(fs.existsSync(path.join(fixture, '.git', 'tf-workspace-prepare.lock')), false,
-      'the prepare lock must be released on process.exit(1)');
+      'the prepare lock must be released after the repair run');
     const ok = await runPrepare(fixture, 'good');
     assert.equal(ok.code, 0, `next prepare must succeed: ${ok.stderr}`);
   } finally {

@@ -421,6 +421,31 @@ test('parallel-10way: prepareWorkspace stamps and checks out the recorded base S
   }
 });
 
+// Option A (owner decision 2026-12-13): a plain directory at the worktree path is orphan
+// bookkeeping from a killed run (no registered git state points at it) — acquireWorkspace must
+// remove it, prune and acquire fresh instead of failing closed with 'remove it and retry'.
+test('T9: an unregistered directory at the worktree path is removed and re-acquired fresh', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-t9-'));
+  try {
+    const { repo, git, sha } = initRepo(dir);
+    const worktree = path.join(dir, 'orphan-worktree');
+    // A half-finished cleanup left a plain directory that git does not know about.
+    fs.mkdirSync(worktree, { recursive: true });
+    fs.writeFileSync(path.join(worktree, 'leftover.txt'), 'stale\n');
+    const logs = [];
+    const outcome = acquireWorkspace({ repo, worktree, branch: 'tf-campaign/t9', head: sha, log: (m) => logs.push(m) });
+    assert.equal(outcome.mode, 'created');
+    assert.ok(logs.some((line) => /not a registered git worktree|orphan/i.test(line)), `repair must be logged loudly: ${logs.join(' | ')}`);
+    assert.equal(fs.existsSync(path.join(worktree, 'leftover.txt')), false, 'the orphan directory must be removed');
+    assert.equal(git(['rev-parse', 'HEAD'], worktree).stdout.trim(), sha, 'fresh acquisition checks out the recorded head');
+    // A second acquire with the same arguments now finds a registered worktree and reuses it.
+    const again = acquireWorkspace({ repo, worktree, branch: 'tf-campaign/t9', head: sha, log() {} });
+    assert.equal(again.mode, 'reused');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Campaign-start gate: the repo must declare .taskflow/setup.sh; a missing file fails the campaign
 // with a pointer to the skill, an existing one passes.
 test('repo-setup-check: fails with a skill pointer when .taskflow/setup.sh is missing, passes when present', () => {

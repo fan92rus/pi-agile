@@ -426,7 +426,12 @@ export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
 
   const entry = entries.find((candidate) => samePath(candidate.path, worktree));
   if (fs.existsSync(worktree) && !entry) {
-    throw new Error(`path ${worktree} exists but is not a registered git worktree; remove it and retry`);
+    // Option A (owner decision 2026-12-13, re-runs after failed cleanup): an unregistered directory
+    // is orphan bookkeeping — no git state points at it and at most a partial checkout remains,
+    // so removal holds no mergeable work (same rationale as the stale-locked case below).
+    log(`WORKSPACE: path ${worktree} exists but is not a registered git worktree; removing the orphan directory and re-acquiring`);
+    fs.rmSync(worktree, { recursive: true, force: true });
+    run(repo, ['worktree', 'prune']);
   }
   if (entry && !entry.locked) {
     return reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, resumeRunId, git, log });
