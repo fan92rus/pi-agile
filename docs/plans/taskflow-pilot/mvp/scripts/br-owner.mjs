@@ -28,6 +28,14 @@ try {
       || ancestor.error || ancestor.status !== 0) {
     throw new Error('merge commit is not a valid merged commit; refusing to close issue');
   }
+  // Substance guard (pi-agile-7z9u): a leaf whose worker produced only spec/tracking artifacts
+  // would merge trivially and pass the gate on an unmodified tree; refuse to close that as work.
+  const NON_WORK_PREFIXES = ['openspec/', '.beads/', 'docs/'];
+  const diffStat = spawnSync('git', ['diff', '--name-only', `${commit}^1`, commit], { cwd: mergeTarget, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+  if (diffStat.error || diffStat.status !== 0) throw new Error('merge diff could not be read; refusing to close issue');
+  const workFiles = diffStat.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+    .filter((f) => !NON_WORK_PREFIXES.some((p) => f.startsWith(p)));
+  if (workFiles.length === 0) throw new Error('merge carries no implementation work; refusing to close issue');
   try {
     runBr(['close', id, '--transition-comment', `taskflow MVP: ${commit}`], { repo });
   } catch (error) {

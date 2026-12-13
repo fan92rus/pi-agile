@@ -274,6 +274,38 @@ test('br-owner validates the merge commit against the epic worktree in epic mode
   assert.match(direct.stderr, /not a valid merged commit/);
 });
 
+test('br-owner refuses to close a merge that carries no implementation work, keeping the handoff', (t) => {
+  const fx = clean(t);
+  // An epic merge whose side branch adds only spec/tracking artifacts: no code, no tests.
+  const epic = path.join(fx.dir, 'epic-repo');
+  fs.mkdirSync(epic, { recursive: true });
+  git(epic, ['init', '-q']);
+  git(epic, ['config', 'user.email', 'e@e.com']);
+  git(epic, ['config', 'user.name', 'E']);
+  fs.writeFileSync(path.join(epic, 'a.txt'), 'a\n');
+  git(epic, ['add', '.']);
+  git(epic, ['commit', '-qm', 'a']);
+  const mainBranch = git(epic, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+  git(epic, ['checkout', '-qb', 'side']);
+  fs.mkdirSync(path.join(epic, 'openspec', 'changes', 'demo'), { recursive: true });
+  fs.writeFileSync(path.join(epic, 'openspec', 'changes', 'demo', 'spec.md'), 'spec\n');
+  git(epic, ['add', '.']);
+  git(epic, ['commit', '-qm', 'specs only']);
+  git(epic, ['checkout', mainBranch]);
+  git(epic, ['merge', '--no-ff', 'side', '-m', 'merge']);
+  const epicSha = git(epic, ['rev-parse', 'HEAD']).trim();
+  const metaDir = path.join(fx.worktree, '.taskflow-mvp');
+  fs.mkdirSync(metaDir, { recursive: true });
+  fs.writeFileSync(path.join(metaDir, 'merge-commit.txt'), `${epicSha}\n`);
+  const shim = path.join(fx.dir, 'br-shim.mjs');
+  fs.writeFileSync(shim, 'process.exit(0);\n');
+  const result = runPhase('br-owner', fx, [`TF_MVP_BR_BIN="${process.execPath}" "${shim}"`, `TF_MVP_MERGE_REPO=${epic}`]);
+  assert.notEqual(result.status, 0, 'a spec-only merge must not close the issue');
+  assert.match(result.stderr, /no implementation work/);
+  assert.equal(fs.existsSync(path.join(metaDir, 'merge-commit.txt')), true, 'the handoff is retained for the operator');
+  assert.equal(fs.existsSync(path.join(metaDir, 'br-owner.json')), false, 'no close happened');
+});
+
 test('a rebase or fast-forward handoff is refused before close and the handoff is retained', (t) => {
   const fx = makeFocusFixture(t);
   // A single-parent commit standing in for a rebase/fast-forward merge.
