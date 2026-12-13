@@ -41,10 +41,13 @@ const phaseRunner = fileURLToPath(new URL("./mvp/scripts/phase-runner.mjs", impo
 
 /** Build the nine-phase `agile-focus-worktree` def. Portable: cwd/branch/lock are `{args.X}`. */
 export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
-  const script = (id: string, phaseName: string, cwd: string, env: string[]) => ({
+  const script = (id: string, phaseName: string, cwd: string, env: string[], timeout?: number) => ({
     id,
     type: "script",
     cwd,
+    // Long internal budgets need an explicit cap above the engine default 600 s:
+    // a slow-but-healthy gate must not be killed mid-phase (audit r4 H3).
+    ...(timeout ? { timeout } : {}),
     run: ["node", phaseRunner, phaseName, ...env],
   });
 
@@ -128,7 +131,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         // validated), not the model-written file. Smoke campaigns mxht3b70/mxhynj68 died on the
         // model writing its own shape to the file instead of the pinned verdict object.
         `TF_MVP_DECISIONS_JSON={steps.merge-agent.json}`,
-      ].filter((entry) => entry !== '')),
+      ].filter((entry) => entry !== ''), 1_800_000),
       script("post-merge-gate", "post-merge-gate", "{args.repoCwd}", [
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
@@ -138,7 +141,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         input.epicBranch ? `TF_MVP_MERGE_REPO={args.epicWorktree}` : '',
         `TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock`,
         `TF_MVP_GATE_COMMAND={args.gateCommand}`,
-      ].filter((entry) => entry !== '')),
+      ].filter((entry) => entry !== ''), 1_800_000),
       script("br-owner", "br-owner", "{args.repoCwd}", [
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
@@ -164,7 +167,9 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
         // Persist the gate verdicts into result.json (exported by cleanup): a BLOCK without
         // persisted blockers was undiagnosable postmortem (relampa .3, taskflow-ic5).
-        `TF_MVP_REVIEW_GATE_JSON={steps.work-review.output}`,
+        // .json (parsed object) not .output: report.mjs JSON.parses strictly and a trailing
+        // VERDICT line would kill the persistence silently (audit r4 M4).
+        `TF_MVP_REVIEW_GATE_JSON={steps.work-review.json}`,
         `TF_MVP_GATES_OUTPUT={steps.work-gates.output}`,
         input.epicBranch ? `TF_MVP_MERGE_REPO={args.epicWorktree}` : '',
       ]),
@@ -205,10 +210,13 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
  * Portable like the nine-phase def: cwd/branch are `{args.X}` references.
  */
 export function buildWorktreeFocusDef(input: WorktreeFocusDefInput) {
-  const script = (id: string, phaseName: string, cwd: string, env: string[]) => ({
+  const script = (id: string, phaseName: string, cwd: string, env: string[], timeout?: number) => ({
     id,
     type: "script",
     cwd,
+    // Long internal budgets need an explicit cap above the engine default 600 s:
+    // a slow-but-healthy gate must not be killed mid-phase (audit r4 H3).
+    ...(timeout ? { timeout } : {}),
     run: ["node", phaseRunner, phaseName, ...env],
   });
 

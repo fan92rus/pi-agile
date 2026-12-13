@@ -334,7 +334,9 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   if (epicBranch) {
     phases.unshift({
       id: "epic-prepare", type: "script", cwd: repo, timeout: 300000,
-      run: ["node", slash(path.join(pilotDir, "mvp", "scripts", "epic-prepare.mjs")), repo, epicBranch, epicWorktree!, `TF_MVP_TASK_ID=${name}`],
+      // phase-runner converts KEY=value pairs to env; a direct node invocation left
+      // TF_MVP_TASK_ID inert (same class as the r2 epic-land BLOCKER, audit r4 L6).
+      run: ["node", phaseRunnerScript, "epic-prepare", repo, epicBranch, epicWorktree!, `TF_MVP_TASK_ID=${name}`],
       dependsOn: ["repo-setup-check"],
     });
   }
