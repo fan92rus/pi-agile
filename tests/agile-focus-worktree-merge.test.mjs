@@ -53,7 +53,7 @@ test('merge-agent phase carries the locked tool set, mergeModel, the verdict sch
   const def = buildAgileFocusWorktreeDef(sampleInput);
   const mergeAgent = def.phases.find((entry) => entry.id === 'merge-agent');
   assert.equal(mergeAgent.type, 'agent');
-  assert.deepEqual(mergeAgent.tools, ['bash', 'read', 'write', 'edit', 'intercom', 'contact_supervisor', 'ctx_read', 'ctx_grep', 'ctx_find', 'ctx_ls', 'ctx_shell', 'ffgrep', 'fffind']);
+  assert.deepEqual(mergeAgent.tools, ['bash', 'read', 'write', 'edit', 'intercom', 'ctx_read', 'ctx_grep', 'ctx_find', 'ctx_ls', 'ctx_shell', 'ffgrep', 'fffind']);
   assert.equal(mergeAgent.model, sampleInput.mergeModel, 'merge agent uses mergeModel');
   assert.ok(mergeAgent.task.includes('top-level keys verdict (non-empty string), decisions (array), commit, conflicts, gates, pushed'),
     'the task text names the JSON verdict schema');

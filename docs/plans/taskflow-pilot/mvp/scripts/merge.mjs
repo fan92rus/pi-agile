@@ -17,14 +17,17 @@ import { assertDependencyTreeIntact, dependencyTreeEntries } from './preflight.m
 const runId = String(process.env.TF_MVP_RUN_ID || '');
 const stamp = /^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {};
 
+// Bounded git calls (script-audit r2 LOW): these helpers run under the merge lock in
+// focus-merge/epic-land, so a hung git must not pin the lock until siblings' WAIT_MS expires.
+const GIT_TIMEOUT_MS = 30_000;
 function run(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(gitFailureDetail(r, cwd));
   return r.stdout.trim();
 }
 function runAllow(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
   if (r.error) throw r.error;
   return r;
 }

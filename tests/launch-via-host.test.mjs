@@ -84,6 +84,10 @@ test("start launches a detached in-memory campaign and its runId is usable by th
   assert.deepEqual(epicPrepare.dependsOn, ["repo-setup-check"], "epic-prepare waits for the setup-file gate");
   assert.equal(epicPrepare.id, "epic-prepare", "an epic campaign prepares the epic branch + worktree first");
   assert.equal(epicLand.id, "epic-land", "an epic campaign lands the epic branch on master once at the end");
+  // The engine spawns script phases with inherited env and raw argv: KEY=value pairs only become
+  // env through phase-runner (script-audit r2 BLOCKER — direct node invocation killed every landing).
+  assert.ok(epicLand.run.some((token) => token.endsWith("phase-runner.mjs")), "epic-land is routed through phase-runner");
+  assert.ok(epicLand.run.includes("epic-land") && epicLand.run.some((t) => t.startsWith("TF_MVP_RUN_ID=")) && epicLand.run.some((t) => t.startsWith("TF_MVP_MERGE_LOCK=")), "epic-land env pairs go through phase-runner args");
   assert.equal(integration.type, "script", "integration runs once after the leaves merged");
   assert.deepEqual(integration.dependsOn, ["epic-land"]);
   assert.equal(integration.join, "any", "one failed leaf must not hide the merged tree's integration result");

@@ -1,8 +1,9 @@
 // Epic-campaign landing phase: merge the epic branch into master under the master merge lock, once
-// per epic (owner decision 2026-12-12, D5). The landing refuses to proceed when any exported leaf
-// gate evidence for THIS run is red — a red leaf is not carried to master. Absent evidence logs a
-// warning instead of blocking: cleanup exports post-merge-gate.json per leaf, so absence means an
-// export failure, and silently stalling the single landing on it would be worse than surfacing it.
+// per epic (owner decision 2026-12-12, D5). Belt-and-braces red-evidence guard: refuses when any
+// exported leaf gate artifact for THIS run carries status != ok/skipped. A failed leaf normally
+// never reaches here at all — epic-land has no join:'any', so a failed leaf flow skips it; the
+// guard exists for artifacts that exist while the phase still runs. Absent evidence logs a warning
+// instead of blocking (absence means an export failure, stalling the landing on it is worse).
 // A tasks-mode launch never reaches this phase (campaign.ts only emits it for an epic launch).
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';

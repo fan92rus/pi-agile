@@ -98,7 +98,11 @@ try {
         // Run the gate on the merged tree: headRepo is the merge target (epic worktree in epic mode,
         // base repo otherwise). Running on base master would test unmerged code — a false green.
         result = spawnSync(parsed.executable, parsed.args, { cwd: headRepo, encoding: 'utf8', shell: useShell, windowsHide: true, env, timeout: GATE_TIMEOUT_MS });
-        if (result.error) break; // a spawn failure is not a transient gate red: fail immediately
+        if (result.error) {
+          // Keep the partial output of a timed-out/failed attempt in the log before breaking.
+          log += `=== post-merge gate attempt ${attempt}/${GATE_MAX_ATTEMPTS} ===\n${result.stdout || ''}${result.stderr || ''}`;
+          break; // a spawn failure is not a transient gate red: fail immediately
+        }
         log += `=== post-merge gate attempt ${attempt}/${GATE_MAX_ATTEMPTS} ===\n${result.stdout || ''}${result.stderr || ''}`;
         if (result.status === 0) break;
       }

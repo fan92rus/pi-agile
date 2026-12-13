@@ -101,7 +101,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         type: "agent",
         agent: "worker",
         model: input.mergeModel,
-        tools: ["bash", "read", "write", "edit", "intercom", "contact_supervisor", "ctx_read", "ctx_grep", "ctx_find", "ctx_ls", "ctx_shell", "ffgrep", "fffind"],
+        tools: ["bash", "read", "write", "edit", "intercom", "ctx_read", "ctx_grep", "ctx_find", "ctx_ls", "ctx_shell", "ffgrep", "fffind"],
         cwd: "{args.worktreeCwd}",
         timeout: 1800000,
         output: "json",

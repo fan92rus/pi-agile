@@ -359,10 +359,13 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   });
   if (epicBranch) {
     // The epic lands on master once, under the master merge lock, after every leaf merged into the
-    // epic branch. It refuses to land when any landed commit lacks acceptable leaf-gate evidence.
+    // epic branch; it refuses to land on red leaf gate evidence of this run (belt-and-braces: a
+    // failed leaf flow normally skips epic-land by dependency semantics). Routed through
+    // phase-runner so KEY=value pairs become env — a direct node invocation left TF_MVP_MERGE_LOCK
+    // unset and killed every epic landing (script-audit r2 BLOCKER).
     phases.push({
       id: "epic-land", type: "script", cwd: repo, timeout: 600000,
-      run: ["node", slash(path.join(pilotDir, "mvp", "scripts", "epic-land.mjs")), repo, epicBranch, `TF_MVP_TASK_ID=${name}`, `TF_MVP_MERGE_LOCK=${repo}/.git/tf-agile-focus-worktree.lock`],
+      run: ["node", phaseRunnerScript, "epic-land", repo, epicBranch, `TF_MVP_TASK_ID=${name}`, `TF_MVP_RUN_ID=${tailRunId}`, `TF_MVP_MERGE_LOCK=${repo}/.git/tf-agile-focus-worktree.lock`],
       dependsOn: phases.filter((phase) => phase.id.startsWith("leaf-")).map((phase) => phase.id),
     });
   }
