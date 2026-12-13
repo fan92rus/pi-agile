@@ -69,7 +69,8 @@ try {
   // fatal — merge-resolution.json is written only by the legacy merge and merge-conflict.json only
   // on the unresolved-conflict path, so their absence is normal. Exported BEFORE exclusion removal
   // and release, so keep mode retains the pointer AND the evidence.
-  for (const name of ['focus-merge-decisions.json', 'merge-conflict.json', 'merge-resolution.json']) {
+  // post-merge-gate.json is exported so epic-land can refuse a red leaf at landing time.
+  for (const name of ['focus-merge-decisions.json', 'merge-conflict.json', 'merge-resolution.json', 'post-merge-gate.json']) {
     const source = path.join(worktree, '.taskflow-mvp', name);
     if (!fs.existsSync(source)) {
       console.log(`CLEANUP: evidence artifact absent; skipping copy (${source})`);

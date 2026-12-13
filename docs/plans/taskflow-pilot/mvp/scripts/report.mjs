@@ -82,9 +82,13 @@ try {
   const needsAttentionFromCycle = finalCycle?.needsAttention || null;
   let mergeVerified = false;
   if (commit) {
-    const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
-    const parents = spawnSync('git', ['rev-list', '--parents', '-n', '1', commit], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
-    const identity = spawnSync('git', ['rev-parse', `${commit}^{commit}`], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true });
+    // The merge commit lives on the merge target (epic worktree in epic mode), not base HEAD —
+    // same resolution as br-owner.mjs; validating against the base repo marked every correctly
+    // merged leaf 'failed' (script-audit HIGH, 2026-12-13).
+    const mergeTarget = process.env.TF_MVP_MERGE_REPO && existsSync(process.env.TF_MVP_MERGE_REPO) ? process.env.TF_MVP_MERGE_REPO : repo;
+    const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: mergeTarget, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+    const parents = spawnSync('git', ['rev-list', '--parents', '-n', '1', commit], { cwd: mergeTarget, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+    const identity = spawnSync('git', ['rev-parse', `${commit}^{commit}`], { cwd: mergeTarget, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
     const owner = artifact(join(dir, 'br-owner.json'));
     mergeVerified = !ancestor.error && ancestor.status === 0
       && !parents.error && parents.status === 0 && parents.stdout.trim().split(/\s+/).length >= 3

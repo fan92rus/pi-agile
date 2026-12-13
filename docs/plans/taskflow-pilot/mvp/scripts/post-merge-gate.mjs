@@ -18,8 +18,12 @@ import { withLock } from './merge-lock.mjs';
 // retries of the gate-command spawn; precondition failures above fail without retry.
 const GATE_MAX_ATTEMPTS = 3;
 
+// Bounded git calls (script-audit MED): the gate phase holds its own lock; a hung git must not
+// pin it until the engine script cap.
+const GIT_TIMEOUT_MS = 30_000;
+const GATE_TIMEOUT_MS = Number(process.env.TF_MVP_GATE_TIMEOUT_MS) > 0 ? Number(process.env.TF_MVP_GATE_TIMEOUT_MS) : 1_500_000;
 function run(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error((r.stderr || r.stdout || `git exited ${r.status}`).trim());
   return r.stdout.trim();
@@ -49,7 +53,7 @@ try {
   const mergeRepoEnv = process.env.TF_MVP_MERGE_REPO;
   let epicPath = mergeRepoEnv && existsSync(mergeRepoEnv) ? resolve(mergeRepoEnv) : '';
   if (!epicPath) {
-    const list = spawnSync('git', ['-C', gateCwd, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true });
+    const list = spawnSync('git', ['-C', gateCwd, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true, timeout: GIT_TIMEOUT_MS });
     let cur = {};
     for (const line of String(list.stdout || '').split(/\r?\n/)) {
       if (!line.trim()) { if (cur.head === sha) { epicPath = resolve(cur.path); break; } cur = {}; continue; }
@@ -93,7 +97,7 @@ try {
       for (let attempt = 1; attempt <= GATE_MAX_ATTEMPTS; attempt += 1) {
         // Run the gate on the merged tree: headRepo is the merge target (epic worktree in epic mode,
         // base repo otherwise). Running on base master would test unmerged code — a false green.
-        result = spawnSync(parsed.executable, parsed.args, { cwd: headRepo, encoding: 'utf8', shell: useShell, windowsHide: true, env });
+        result = spawnSync(parsed.executable, parsed.args, { cwd: headRepo, encoding: 'utf8', shell: useShell, windowsHide: true, env, timeout: GATE_TIMEOUT_MS });
         if (result.error) break; // a spawn failure is not a transient gate red: fail immediately
         log += `=== post-merge gate attempt ${attempt}/${GATE_MAX_ATTEMPTS} ===\n${result.stdout || ''}${result.stderr || ''}`;
         if (result.status === 0) break;

@@ -429,3 +429,76 @@ test('absent evidence artifacts are skipped with a log line and never fatal', (t
   assert.equal(fs.existsSync(path.join(resultsDir, `${fx.taskId}.run-clean.merge-conflict.json`)), false, 'merge-conflict.json is written only on the unresolved-conflict path');
   assert.equal(fs.existsSync(path.join(resultsDir, `${fx.taskId}.run-clean.merge-resolution.json`)), false, 'merge-resolution.json is written only by the legacy merge');
 });
+test('report verifies the merge commit against the epic worktree in epic mode, not base HEAD', (t) => {
+  const fx = clean(t);
+  // An epic repo with a real two-parent merge; base HEAD stays elsewhere. br-owner.json is the
+  // evidence report reads for the close half of mergeVerified.
+  const epic = path.join(fx.dir, 'epic-repo');
+  fs.mkdirSync(epic, { recursive: true });
+  git(epic, ['init', '-q']);
+  git(epic, ['config', 'user.email', 'e@e.com']);
+  git(epic, ['config', 'user.name', 'E']);
+  fs.writeFileSync(path.join(epic, 'a.txt'), 'a\n');
+  git(epic, ['add', '.']);
+  git(epic, ['commit', '-qm', 'a']);
+  const mainBranch = git(epic, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+  git(epic, ['checkout', '-qb', 'side']);
+  fs.writeFileSync(path.join(epic, 'b.txt'), 'b\n');
+  git(epic, ['add', '.']);
+  git(epic, ['commit', '-qm', 'b']);
+  git(epic, ['checkout', mainBranch]);
+  git(epic, ['merge', '--no-ff', 'side', '-m', 'merge']);
+  const epicSha = git(epic, ['rev-parse', 'HEAD']).trim();
+  const metaDir = path.join(fx.worktree, '.taskflow-mvp');
+  fs.mkdirSync(metaDir, { recursive: true });
+  fs.writeFileSync(path.join(metaDir, 'merge-commit.txt'), `${epicSha}\n`);
+  fs.writeFileSync(path.join(metaDir, 'br-owner.json'), JSON.stringify({ closed: true, commit: epicSha }));
+  const ok = runPhase('report', fx, [`TF_MVP_MERGE_REPO=${epic}`]);
+  assert.equal(ok.status, 0, ok.stderr || ok.stdout);
+  const result = JSON.parse(fs.readFileSync(path.join(metaDir, 'result.json'), 'utf8'));
+  assert.equal(result.status, 'merged', `epic-mode report must see the merge on the target: ${JSON.stringify(result.needsAttention)}`);
+  // Without the epic pointer the same handoff fails validation against base HEAD.
+  const direct = runPhase('report', fx, []);
+  assert.equal(direct.status, 0, direct.stderr || direct.stdout);
+  const failed = JSON.parse(fs.readFileSync(path.join(metaDir, 'result.json'), 'utf8'));
+  assert.notEqual(failed.status, 'merged', 'without TF_MVP_MERGE_REPO the base-HEAD check must not pass');
+});
+
+test('epic-land refuses a red leaf gate evidence of the same run and lands on green', (t) => {
+  const fx = clean(t);
+  const dir = fs.mkdtempSync(path.join(process.env.TEMP || path.join(fx.dir, 'tmp'), 'epic-land-'));
+  try {
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(repo, { recursive: true });
+    git(repo, ['init', '-q']);
+    git(repo, ['config', 'user.email', 'l@l.com']);
+    git(repo, ['config', 'user.name', 'L']);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+    git(repo, ['add', '.']);
+    git(repo, ['commit', '-qm', 'base']);
+    git(repo, ['checkout', '-qb', 'tf-epic/demo']);
+    fs.writeFileSync(path.join(repo, 'e.txt'), 'e\n');
+    git(repo, ['add', '.']);
+    git(repo, ['commit', '-qm', 'epic work']);
+    git(repo, ['checkout', '-']);
+    const baseSha = git(repo, ['rev-parse', 'HEAD']);
+    const resultsDir = path.join(repo, '.pi', 'taskflows', 'results');
+    fs.mkdirSync(resultsDir, { recursive: true });
+    const lock = path.join(dir, 'merge.lock');
+    const env = { ...process.env, TF_MVP_MERGE_LOCK: lock, TF_MVP_RUN_ID: 'runX', TF_MVP_TASK_ID: 'camp' };
+    const evidence = (status) => fs.writeFileSync(path.join(resultsDir, `leaf.1.runX.post-merge-gate.json`), JSON.stringify({ status }));
+    // Red evidence of THIS run refuses the landing by name and leaves master untouched.
+    evidence('failed');
+    let out = spawnSync(process.execPath, [path.join(scripts, 'epic-land.mjs'), repo, 'tf-epic/demo'], { encoding: 'utf8', env, windowsHide: true });
+    assert.notEqual(out.status, 0);
+    assert.match(out.stderr + out.stdout, /refusing to land red leaf evidence.*leaf\.1\.runX/);
+    assert.equal(git(repo, ['rev-parse', 'HEAD']), baseSha, 'master did not move');
+    // Green evidence lands the epic branch.
+    evidence('ok');
+    out = spawnSync(process.execPath, [path.join(scripts, 'epic-land.mjs'), repo, 'tf-epic/demo'], { encoding: 'utf8', env, windowsHide: true });
+    assert.equal(out.status, 0, out.stderr || out.stdout);
+    assert.match(out.stdout, /EPIC LAND OK/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

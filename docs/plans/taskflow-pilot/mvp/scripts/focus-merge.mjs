@@ -17,14 +17,17 @@ import {
   stashOperatorWip,
 } from './merge.mjs';
 
+// Bounded git calls (script-audit MED): a hung git under the merge lock would cascade into
+// sibling leaves' withLock timeouts; preflight caps ordinary git calls at 30 s for the same reason.
+const GIT_TIMEOUT_MS = 30_000;
 function run(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error((r.stderr || r.stdout || `git exited ${r.status}`).trim());
   return r.stdout.trim();
 }
 function runAllow(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
   if (r.error) throw r.error;
   return r;
 }
@@ -156,7 +159,7 @@ try {
         status: 'stash-retained',
         reason: popError,
         wip: operatorWip.split(/\r?\n/).filter(Boolean),
-        recover: `git -C ${repo} stash pop  # conflicts: resolve, then git stash drop`,
+        recover: `git -C ${mergeRepo} stash pop  # conflicts: resolve, then git stash drop`,
       }, null, 2)}\n`, 'utf8');
     } catch { /* diagnostics must never mask the merge result */ }
   }

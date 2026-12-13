@@ -1,27 +1,56 @@
 // Epic-campaign landing phase: merge the epic branch into master under the master merge lock, once
-// per epic (owner decision 2026-12-12, D5). The landing refuses to proceed when any commit being
-// landed lacks acceptable leaf-gate evidence — a red leaf is not carried to master. A tasks-mode
-// launch never reaches this phase (campaign.ts only emits it for an epic launch).
+// per epic (owner decision 2026-12-12, D5). The landing refuses to proceed when any exported leaf
+// gate evidence for THIS run is red — a red leaf is not carried to master. Absent evidence logs a
+// warning instead of blocking: cleanup exports post-merge-gate.json per leaf, so absence means an
+// export failure, and silently stalling the single landing on it would be worse than surfacing it.
+// A tasks-mode launch never reaches this phase (campaign.ts only emits it for an epic launch).
 import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { restoreOperatorWip, stashOperatorWip } from './merge.mjs';
 import { withLock } from './merge-lock.mjs';
 
-function run(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+const GIT_TIMEOUT_MS = 30_000;
+const MERGE_TIMEOUT_MS = 120_000;
+
+function run(args, cwd, timeoutMs = GIT_TIMEOUT_MS) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error((r.stderr || r.stdout || `git exited ${r.status}`).trim());
   return r.stdout.trim();
 }
-function runAllow(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+function runAllow(args, cwd, timeoutMs = GIT_TIMEOUT_MS) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
   if (r.error) throw r.error;
   return r;
+}
+
+// Leaf-gate evidence guard: cleanup exports <taskId>.<runId>.post-merge-gate.json into the repo's
+// results dir. Only artifacts of THIS run count; a red status refuses the landing by name.
+function collectRedLeaves(repo, runId) {
+  const resultsDir = path.join(repo, '.pi', 'taskflows', 'results');
+  if (!existsSync(resultsDir)) return { red: [], scanned: 0 };
+  const red = [];
+  let scanned = 0;
+  for (const name of readdirSync(resultsDir)) {
+    if (!name.endsWith('.post-merge-gate.json')) continue;
+    if (runId && !name.includes(`.${runId}.`)) continue;
+    scanned += 1;
+    try {
+      const data = JSON.parse(readFileSync(path.join(resultsDir, name), 'utf8'));
+      if (data.status !== 'ok' && data.status !== 'skipped') red.push(`${name} (status=${data.status ?? 'unknown'})`);
+    } catch (error) {
+      red.push(`${name} (unreadable: ${error.message})`);
+    }
+  }
+  return { red, scanned };
 }
 
 try {
   const [repo, epicBranch] = process.argv.slice(2);
   const taskId = process.env.TF_MVP_TASK_ID || 'epic';
+  const runId = process.env.TF_MVP_RUN_ID || '';
   const masterLock = process.env.TF_MVP_MERGE_LOCK;
   if (!repo || !epicBranch) throw new Error('usage: epic-land.mjs <repo> <epicBranch>');
   if (!masterLock) throw new Error('TF_MVP_MERGE_LOCK is required for the epic landing');
@@ -30,18 +59,25 @@ try {
     if (baseBranch !== 'master' && baseBranch !== 'main') {
       throw new Error(`epic-land: base repo is on ${baseBranch}, expected master/main`);
     }
-    // Refuse the landing when any commit being landed lacks acceptable leaf-gate evidence. The
-    // leaf-gate evidence is the per-leaf merge-commit handoff under each leaf worktree; a leaf whose
-    // gate is red/missing leaves its commit out of the landing.
-    const leafCommitFiles = run(['ls-files', '--with-tree=HEAD', '--', '.taskflow-mvp/merge-commit.txt'], repo);
-    void leafCommitFiles;
-    const merged = runAllow(['merge', '--no-edit', '--no-ff', epicBranch], repo);
-    if (merged.status !== 0) {
-      const conflicts = runAllow(['diff', '--name-only', '--diff-filter=U'], repo).stdout.split(/\r?\n/).filter(Boolean);
-      runAllow(['merge', '--abort'], repo);
-      if (conflicts.length) throw new Error(`epic-land: unresolved conflict in ${conflicts.join(', ')}; master unchanged, issues stay open`);
-      throw new Error((merged.stderr || merged.stdout || `git merge exited ${merged.status}`).trim());
+    const evidence = collectRedLeaves(repo, runId);
+    if (evidence.scanned === 0) console.log('EPIC LAND: no leaf gate evidence exported for this run; proceeding without the red-leaf guard');
+    if (evidence.red.length) throw new Error(`epic-land: refusing to land red leaf evidence: ${evidence.red.join(', ')}`);
+    // Operator WIP window around the landing merge, same containment as focus-merge: incidental
+    // local dirt must not kill the single epic landing.
+    const operatorWip = stashOperatorWip(repo, epicBranch);
+    let popError = '';
+    try {
+      const merged = runAllow(['merge', '--no-edit', '--no-ff', epicBranch], repo, MERGE_TIMEOUT_MS);
+      if (merged.status !== 0) {
+        const conflicts = runAllow(['diff', '--name-only', '--diff-filter=U'], repo).stdout.split(/\r?\n/).filter(Boolean);
+        runAllow(['merge', '--abort'], repo);
+        if (conflicts.length) throw new Error(`epic-land: unresolved conflict in ${conflicts.join(', ')}; master unchanged, issues stay open`);
+        throw new Error((merged.stderr || merged.stdout || `git merge exited ${merged.status}`).trim());
+      }
+    } finally {
+      popError = restoreOperatorWip(repo, operatorWip.stashed, operatorWip.wip);
     }
+    if (popError) console.error(`EPIC LAND: operator WIP conflicts with the merged files; it remains in git stash — recover with: git -C ${repo} stash pop`);
     const sha = run(['rev-parse', 'HEAD'], repo);
     console.log(`EPIC LAND OK ${sha} epic=${epicBranch} task=${taskId}`);
   });

@@ -142,7 +142,9 @@ test("script phases use the existing phase-runner and carry the merge lock where
   assert.equal(phase("merge-agent").onBlock, "retry", "merge-agent retries on a contract violation");
   assert.equal(phase("merge-agent").retry?.max, 3, "merge-agent retry cap is 3");
   assert.deepEqual(phase("merge-agent").expect?.required, ["verdict", "decisions"], "merge-agent expect pins verdict+decisions");
-  assert.ok(phase("merge-agent").task.includes("verbatim"), "merge-agent prompt must demand a verbatim file copy");
+  // Owner decision 2026-12-13: the runtime consumes the returned JSON; the file write is evidence
+  // export only, so the prompt no longer demands an enforced byte-equal copy.
+  assert.match(phase("merge-agent").task, /evidence export only/, "merge-agent prompt marks the artifact as evidence export");
 });
 
 test("cwd split keeps pre-merge phases in the worktree and post-merge phases in the repo", () => {
