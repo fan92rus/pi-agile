@@ -227,7 +227,9 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       leaves.set(issue.id, { ...issue, ...parsed });
     } else notes.push(`skipped ${issue.id}: missing a non-empty Acceptance: field`);
   }
-  if (!leaves.size) throw new Error(`${epic ? `epic ${epic}` : "task selection"} has no eligible open br leaves`);
+  // Name the skip reasons when nothing survived: 'no eligible open br leaves' alone left the
+  // caller guessing which field was missing (relampa-worker report, 2026-12-13).
+  if (!leaves.size) throw new Error(`${epic ? `epic ${epic}` : "task selection"} has no eligible open br leaves${notes.length ? `; ${notes.join('; ')}` : ''}`);
   if (nonLeaves?.length) notes.push(`epic ${epic}: children with their own children are NOT campaign leaves: ${nonLeaves.join(", ")}`);
 
   if (concurrency > 1) {

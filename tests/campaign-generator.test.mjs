@@ -70,7 +70,8 @@ test('epic selects both marker spellings without writing a campaign or leaf copy
 test('fails closed on broken epic children JSON or no eligible leaves', async (t) => {
   const { build, repo } = fixture(t);
   await assert.rejects(build({ epic: 'E-BAD' }), SyntaxError);
-  await assert.rejects(build({ epic: 'E-NOACC' }), /no eligible open br leaves/);
+  // The reason is named: a skip-only selection must say WHICH field killed the leaves.
+  await assert.rejects(build({ epic: 'E-NOACC' }), /no eligible open br leaves; skipped .*missing a non-empty Acceptance:/);
   await assert.rejects(build({ tasks: ['T-CLOSED'] }), /no eligible open br leaves/);
   assert.deepEqual(fs.readdirSync(repo), []);
 });
