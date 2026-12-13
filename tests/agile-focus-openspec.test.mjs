@@ -164,15 +164,16 @@ test("work-author requires agreement and applies tasks without spec edits", () =
   assert.ok(task.includes(verifyCall), "exact verify call is in the worker prompt");
 });
 
-test("work-review checks evidence, gates and a git path baseline without hashes", () => {
+test("work-review checks evidence and gates; the change-dir path list never blocks", () => {
   const task = phase("work-review").task;
   assert.ok(task.includes("{args.taskText}"));
   assert.ok(task.includes("ctx_read('plan-agreement')"));
   assert.ok(task.includes("{args.blockerDir}/work.json"));
-  assert.match(task, /git -C \{args\.issueCwd\} diff --name-only -- openspec\/changes\/<slug>\//);
-  assert.match(task, /git -C \{args\.issueCwd\} status --porcelain --untracked-files=all -- openspec\/changes\/<slug>\//);
-  assert.match(task, /absent from `specFiles` is a blocker/);
-  assert.match(task, /Do not compare hashes or staged snapshots/);
+  // Owner decision 2026-12-13: the change-dir path blocker was removed — machine-generated
+  // metadata (.openspec.yaml) trapped workers in a loop; specFiles stays informational.
+  assert.match(task, /`specFiles` list is informational only and never blocks/);
+  assert.equal(/absent from `specFiles` is a blocker/.test(task), false, 'the old path blocker must be gone');
+  assert.equal(task.includes('git -C {args.issueCwd} diff --name-only'), false, 'no path-baseline commands remain');
   assert.match(task, /uncovered task/);
   assert.match(task, /openspec instructions apply --change <slug> --json/);
   assert.match(task, /openspec validate --all --strict/);

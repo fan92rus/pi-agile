@@ -115,12 +115,11 @@ change без отпечатков; тот же объект пишется в `
 `openspec instructions apply --change <slug> --json`, не пишет под
 `openspec/changes/<slug>/`, не отмечает чекбоксы в `tasks.md`, а дефект spec
 сообщает блокером вместо правки спеки. `work-review` сопоставляет каждый task с
-доказательствами, независимо гонит полный гейт и strict validation и проверяет
-`git -C {args.issueCwd} diff --name-only -- openspec/changes/<slug>/` плюс
-`git -C {args.issueCwd} status --porcelain --untracked-files=all -- openspec/changes/<slug>/`
-против `specFiles`: новый путь вне baseline — блокер, пути внутри baseline —
-информативны, потому что правки planner предшествуют согласию. Сравнения
-отпечатков нет; review также сверяет сохранённый флоу с исходником.
+доказательствами, независимо гонит полный гейт и strict validation.
+`specFiles` в согласии — чисто информационный список, он никогда не даёт
+блокер: machine-generated метаданные каталога change (например `.openspec.yaml`)
+появляются без намерения воркера. Сравнения отпечатков нет; review также сверяет
+сохранённый флоу с исходником.
 
 В search-фазах флоу явно разрешены `ctx_grep`, `ctx_search`, `ffgrep`, `fffind`;
 `grep` / `find` / `ls` из shell-команд не используются.
