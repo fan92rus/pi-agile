@@ -96,8 +96,21 @@ try {
   if (!baseBranch) throw new Error('merge target repo is in detached HEAD state');
   const targetSha = run(['rev-parse', `refs/heads/${baseBranch}`], mergeRepo);
   if (targetSha !== baseSha) {
-    const moved = baseBranch === 'master' ? 'base-moved' : 'epic-moved';
-    throw new Error(`${moved}: ${baseBranch} moved from ${baseSha} to ${targetSha} after the decision; target untouched, worktree retained`);
+    // H1 (audit r4): a sibling leaf landing under the lock moved the target between prepare and
+    // this merge. Instead of dying on strict equality (which killed every non-first parallel leaf),
+    // rebase the leaf branch onto the fresh tip once; on conflict keep the target untouched, record
+    // the named artifact for the worker loop, and fail visibly.
+    const rebased = runAllow(['rebase', targetSha], worktree);
+    if (rebased.status !== 0) {
+      runAllow(['rebase', '--abort'], worktree);
+      try {
+        writeFileSync(join(worktree, '.taskflow-mvp', 'rebase-conflict.json'),
+          JSON.stringify({ taskId, target: mergeRepo, branch: baseBranch, movedFrom: baseSha, movedTo: targetSha, stderr: String(rebased.stderr || rebased.stdout || '').slice(0, 4000) }, null, 2) + '\n');
+      } catch { /* the marker throw below is the primary signal */ }
+      throw new Error(`REBASE_CONFLICT: ${baseBranch} moved ${baseSha.slice(0, 12)} -> ${targetSha.slice(0, 12)} and rebasing the leaf branch onto the fresh tip conflicts; target untouched, rebase-conflict.json written for the worker resolution loop`);
+    }
+    // Rebased cleanly: continue against the fresh tip. The merge below uses the leaf branch name,
+    // so no further state depends on the recorded base.
   }
   // 3. Apply the agent's recorded resolutions inside the worktree ONLY.
   const baseDependencies = fingerprintDependencyTree(mergeRepo);

@@ -99,7 +99,7 @@ test('epic selects open code leaves in dependency order and wires only blocking 
   assert.deepEqual(new Set(leafIds), new Set(['T-first', 'T-later', 'T-independent', 'T-no-files']));
   assert.ok(leafIds.indexOf('T-first') < leafIds.indexOf('T-later'));
   assert.deepEqual(leaves(def).map((phase) => phase.id), leafIds.map((id) => `leaf-${id}`));
-  assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['repo-setup-check', 'leaf-T-first']);
+  assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['repo-setup-check', 'epic-prepare', 'leaf-T-first']);
   assert.ok(notes.some((note) => note.includes('T-no-acceptance')));
   assert.ok(!notes.some((note) => note.includes('T-no-files')));
 });
@@ -533,7 +533,7 @@ test('the worktree path keeps epic snapshot, notes, dependency order and the cam
   const { def, leafIds, notes } = await fx.build({ epic: 'E' }, { mergeModel: 'merge/a' });
   assert.deepEqual(leafIds, ['T-first', 'T-later']);
   assert.deepEqual(leaves(def).map((phase) => phase.id), ['leaf-T-first', 'leaf-T-later']);
-  assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['repo-setup-check', 'leaf-T-first']);
+  assert.deepEqual(leaves(def).find((phase) => phase.id === 'leaf-T-later').dependsOn, ['repo-setup-check', 'epic-prepare', 'leaf-T-first']);
   for (const id of ['campaign-integration', 'campaign-guard', 'campaign-report']) {
     assert.ok(def.phases.some((phase) => phase.id === id), `${id} phase preserved`);
   }

@@ -93,14 +93,15 @@ test("start launches a detached in-memory campaign and its runId is usable by th
   assert.equal(integration.join, "any", "one failed leaf must not hide the merged tree's integration result");
   assert.equal(report.join, "any", "the summary is written even when every leaf failed");
   assert.deepEqual(report.dependsOn, ["repo-setup-check", "epic-prepare", "leaf-A", "leaf-B", "campaign-integration", "epic-land", "campaign-guard"]);
-  assert.deepEqual(a.dependsOn, ["repo-setup-check"], "the first leaf waits only for the setup gate");
+  assert.deepEqual(a.dependsOn, ["repo-setup-check", "epic-prepare"],
+    "H2: epic leaves wait for the setup gate AND epic-prepare (no prepare/epic-resolve race)");
   for (const phase of [a, b]) {
     assert.equal(phase.type, "flow");
     assert.equal(phase.defTrusted, true);
     assert.ok(phase.def.phases.length);
   }
   assert.equal(a.def.phases.find((phase) => phase.id === "focus").use, "agile-focus", "each leaf is an agile-focus-worktree outer def");
-  assert.deepEqual(b.dependsOn, ["repo-setup-check", "leaf-A"]);
+  assert.deepEqual(b.dependsOn, ["repo-setup-check", "epic-prepare", "leaf-A"]);
   assert.deepEqual(result.leafIds, ["A", "B"]);
   assert.equal(result.runId, state.runId);
   assert.deepEqual(JSON.parse(JSON.stringify(result)).state, state);

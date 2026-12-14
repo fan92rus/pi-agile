@@ -327,7 +327,11 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       if (phase?.run) phase.run = bindRunId(phase.run);
     }
     for (const hook of def.hooks?.onFail ?? []) hook.run = bindRunId(hook.run);
-    return { id: phaseId(leaf.id), type: "flow", def, defTrusted: true, output: "json", dependsOn: ["repo-setup-check", ...blockers.get(leaf.id)!.map(phaseId)] };
+    return { id: phaseId(leaf.id), type: "flow", def, defTrusted: true, output: "json",
+      // H2 (audit r4): a leaf must never resolve the epic branch before epic-prepare creates it —
+      // without this edge parallel launches raced prepare against leaf-prep and died "не удаётся
+      // найти ветку" with no retry. Epic leaves wait for both gates.
+      dependsOn: [...new Set(["repo-setup-check", ...(epicBranch ? ["epic-prepare"] : []), ...blockers.get(leaf.id)!.map(phaseId)])] };
   });
   // Epic campaigns: the epic branch + worktree are created first (epic-prepare), and the epic lands
   // on master once at the end (epic-land). A tasks-mode launch has neither phase and keeps the master path.

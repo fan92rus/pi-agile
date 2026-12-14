@@ -502,3 +502,25 @@ test('epic-land refuses a red leaf gate evidence of the same run and lands on gr
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('H1: focus-merge rebases onto a sibling-moved target instead of dying base-moved', (t) => {
+  const fx = clean(t);
+  // A sibling leaf lands under the lock and moves the target branch forward.
+  git(fx.repo, ['commit', '--allow-empty', '-m', 'sibling merge']);
+  const out = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${path.join(fx.dir, 'lock')}`]);
+  assert.equal(out.status, 0, out.stderr || out.stdout);
+  assert.ok(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt')),
+    'the leaf merges onto the fresh tip after a clean rebase');
+});
+
+test('H1: a conflicting rebase leaves the target untouched and writes rebase-conflict.json', (t) => {
+  const fx = clean(t); // leaf changes app.mjs to value=2
+  fs.writeFileSync(path.join(fx.repo, 'app.mjs'), 'export const value = 3;\n');
+  git(fx.repo, ['add', '--', 'app.mjs']);
+  git(fx.repo, ['commit', '-m', 'sibling edits the same file']);
+  const out = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${path.join(fx.dir, 'lock')}`]);
+  assert.notEqual(out.status, 0);
+  assert.match(`${out.stderr}\n${out.stdout}`, /REBASE_CONFLICT/);
+  assert.ok(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'rebase-conflict.json')),
+    'the named artifact points the worker resolution loop at the conflict');
+});

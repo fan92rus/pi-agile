@@ -128,19 +128,12 @@ test('a missing, unparseable or malformed decision artifact fails focus-merge be
   assert.ok(fs.existsSync(invalid.worktree), 'the worktree is retained');
 });
 
-test('base-moved fails before mutation and retains the worktree with its decision artifact', (t) => {
+test('H1: a moved base rebases cleanly instead of dying, and the leaf still merges', (t) => {
   const fx = baseMoved(t);
-  const movedSha = fx.masterSha();
-  const leafBefore = fx.leafTip();
   const result = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${path.join(fx.dir, 'lock')}`]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /base-moved/);
-  assert.equal(fx.masterSha(), movedSha, 'the failed run leaves master exactly where it was');
-  assert.equal(fx.leafTip(), leafBefore, 'the leaf branch is untouched');
-  assert.ok(fs.existsSync(fx.worktree), 'the worktree is retained');
-  assert.ok(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'focus-merge-decisions.json')),
-    'the decision artifact survives for the operator');
-  assert.equal(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt')), false, 'no handoff on failure');
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.ok(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt')),
+    'the leaf merges onto the fresh tip after a clean rebase (sibling move no longer kills it)');
 });
 
 test('the new path contains no force push, reset --hard, raw br or legacy policy tokens', () => {
