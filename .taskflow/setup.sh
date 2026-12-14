@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Repo dependency setup for pi-agile: node_modules from the committed lockfile.
 set -euo pipefail
-# The detached runner's PATH can resolve bare `npm` to a WSL stub; probe the real
-# Windows npm first (runner-traps: absolute-path fallback).
-NPM=""
-for cand in "/c/Program Files/nodejs/npm" "/c/Program Files/nodejs/npm.cmd"; do
-  if [ -f "$cand" ]; then NPM="$cand"; break; fi
-done
-if [ -z "$NPM" ]; then NPM="$(command -v npm.cmd || command -v npm)"; fi
-echo "[setup] using $NPM"
-"$NPM" install --no-audit --no-fund
+# The detached runner's PATH lacks Program Files/nodejs, so bare npm/node resolve to
+# WSL stubs (runner-traps). Invoke node.exe + npm-cli.js by absolute path — no PATH at all.
+NODE="/c/Program Files/nodejs/node.exe"
+NPM_CLI="/c/Program Files/nodejs/node_modules/npm/bin/npm-cli.js"
+if [ ! -f "$NODE" ] || [ ! -f "$NPM_CLI" ]; then
+  echo "[setup] ERROR: node/npm-cli not found at $NODE / $NPM_CLI" >&2
+  exit 1
+fi
+echo "[setup] node install via $NPM_CLI"
+"$NODE" "$NPM_CLI" install --no-audit --no-fund
 echo "[setup] done"
