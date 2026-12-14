@@ -283,7 +283,7 @@ test('legacyBlocks removes older same-task blocks with evidence; the default is 
 // Group 11 A2/A3: a successful code-changing focus-only run keeps its worktree - the def's
 // success cleanup binds TF_MVP_KEEP_WORKTREE=1 with the pending-integration reason, and the run
 // id is the one phase-runner derives from TASKFLOW_DETACHED_CONTROL_RUN_ID in the spawn env.
-test('success keep cleanup retains the worktree with a readable uncommitted diff', () => {
+test('success keep cleanup retains the worktree with its pending diff rescued onto the branch', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afw-success-keep-'));
   try {
     const repo = makeRepo(dir);
@@ -307,14 +307,15 @@ test('success keep cleanup retains the worktree with a readable uncommitted diff
     assert.ok(!text.includes('unlinked the worktree node_modules link'), 'keep mode never releases');
     assert.ok(!text.includes('base dependency tree intact'), 'the release branch never ran');
 
-    // A2: the worktree and its branch exist and the uncommitted diff stays readable.
+    // A2: the worktree and its branch exist; cleanup's d1pa rescue committed the pending
+    // change onto the branch, so it stays readable as a commit instead of dirty state.
     assert.equal(fs.existsSync(worktree), true, 'the retained worktree still exists');
+    assert.ok(text.includes('CLEANUP: rescued 1 pending path(s) onto tf-focus/leaf-7'), `the rescue commit names what it preserved: ${text}`);
     assert.equal(git(['rev-parse', '--verify', 'refs/heads/tf-focus/leaf-7'], repo), git(['rev-parse', 'HEAD'], worktree), 'the branch is retained');
-    const status = git(['status', '--porcelain'], worktree);
-    // The git() helper trims stdout, so the first line loses its leading index-space; match both.
-    assert.match(status, /^ ?M README\.md$/m, `the uncommitted change is visible in git status: ${status}`);
-    const diff = git(['diff'], worktree);
-    assert.ok(diff.includes('leaf work'), 'the uncommitted diff content is readable via git diff');
+    const subject = git(['log', '--format=%s', '-1'], worktree);
+    assert.match(subject, /^chore\(rescue\): preserve uncommitted leaf work \(leaf-7 run-7\)$/m, `the rescue commit is on the leaf branch: ${subject}`);
+    const shown = git(['show', '--format=', 'HEAD'], worktree);
+    assert.ok(shown.includes('leaf work'), 'the preserved content is readable via git show');
     assert.equal(git(['rev-parse', 'HEAD'], repo), baseHead, 'master is untouched');
 
     // A3: the pointer names the worktree, branch, task id, the derived real run id and the reason.

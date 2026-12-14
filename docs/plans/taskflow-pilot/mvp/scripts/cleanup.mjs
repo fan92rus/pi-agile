@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { spawnSync } from 'node:child_process';
 // The workspace boundary (preflight.mjs) owns every git worktree/branch mutation (pi-agile-y0x.1):
 // cleanup keeps the result-artifact bookkeeping and delegates the workspace release, so the
 // success path and the campaign's fatal-path onFail hook (extensions/pi-agile/campaign.ts) run
@@ -98,6 +99,25 @@ try {
     // Failure containment (agile-focus-worktree 2.3): the retention pointer belongs to cleanup,
     // not to the failing agent. Nothing is released, so the worktree, its branch and the blocker
     // artifacts stay available for inspection after a blocked focus stage.
+    // d1pa: preserve pending leaf work on the leaf branch (bookkeeping .taskflow-mvp stays out).
+    // Rescue failures are logged, never fatal — containment must not turn into a second failure.
+    try {
+      if (fs.existsSync(path.join(worktree, '.git'))) {
+        const status = spawnSync('git', ['status', '--porcelain'], { cwd: worktree, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+        const pending = (status.status === 0 ? status.stdout : '')
+          .split(/\r?\n/).map((line) => line.slice(3)).filter(Boolean)
+          .filter((entry) => entry !== '.taskflow-mvp' && !entry.startsWith('.taskflow-mvp/'));
+        if (pending.length > 0) {
+          const added = spawnSync('git', ['add', '-A', '--', '.', ':(exclude).taskflow-mvp'], { cwd: worktree, shell: false, windowsHide: true, timeout: 30_000 });
+          const committed = spawnSync('git', ['commit', '-m', `chore(rescue): preserve uncommitted leaf work (${taskId} ${runId})`], { cwd: worktree, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+          console.log(committed.status === 0
+            ? `CLEANUP: rescued ${pending.length} pending path(s) onto ${branch}`
+            : `CLEANUP: rescue commit failed: ${(committed.stderr || committed.stdout || '').trim()}`);
+        } else if (status.status !== 0) {
+          console.log('CLEANUP: rescue probe skipped — git status failed');
+        }
+      }
+    } catch (e) { console.log(`CLEANUP: rescue skipped (${e.message})`); }
     fs.mkdirSync(resultsDir, { recursive: true });
     const pointer = path.join(resultsDir, `${taskId}.retained-worktree.json`);
     fs.writeFileSync(pointer, `${JSON.stringify({

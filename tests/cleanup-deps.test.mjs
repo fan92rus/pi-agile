@@ -15,6 +15,43 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cleanup = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'cleanup.mjs');
 
+test('retained-worktree cleanup (KEEP_WORKTREE=1) rescues pending leaf work onto the branch', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cleanup-rescue-'));
+  try {
+    const repo = path.join(dir, 'repo');
+    const worktree = path.join(dir, 'wt');
+    fs.mkdirSync(repo, { recursive: true });
+    const git = (args, cwd = repo) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+    assert.equal(git(['init', '-q']).status, 0);
+    git(['config', 'user.email', 'test@example.com']);
+    git(['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# base\n');
+    assert.equal(git(['add', '.']).status, 0);
+    assert.equal(git(['commit', '-qm', 'base']).status, 0);
+    assert.equal(git(['worktree', 'add', '-q', '-b', 'tf-focus/rescue-leaf', worktree, 'HEAD']).status, 0);
+
+    // d1pa: a blocked-before-merge leaf leaves edits behind; retention must rescue them.
+    fs.writeFileSync(path.join(worktree, 'a.txt'), 'modified\n');
+    fs.appendFileSync(path.join(worktree, 'README.md'), '# edited\n');
+    const meta = path.join(worktree, '.taskflow-mvp');
+    fs.mkdirSync(meta, { recursive: true });
+    fs.writeFileSync(path.join(meta, 'scratch.tmp'), 'bookkeeping stays out of the rescue commit\n');
+
+    const result = spawnSync(process.execPath, [cleanup], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...process.env, TF_MVP_REPO: repo, TF_MVP_WORKTREE_CWD: worktree, TF_MVP_BRANCH: 'tf-focus/rescue-leaf', TF_MVP_TASK_ID: 'rescue-1', TF_MVP_KEEP_WORKTREE: '1' },
+    });
+    const text = result.stdout + result.stderr;
+    assert.equal(result.status, 0, `cleanup failed: ${text}`);
+    assert.match(text, /CLEANUP: rescued 2 pending path\(s\) onto tf-focus\/rescue-leaf/, 'the rescue commit must name what it preserved');
+    const log = git(['log', '--format=%s', '-1'], worktree).stdout.trim();
+    assert.match(log, /^chore\(rescue\): preserve uncommitted leaf work \(rescue-1 legacy\)$/);
+    const dirty = git(['status', '--porcelain'], worktree).stdout;
+    assert.deepEqual(dirty.trim().split(/\r?\n/).filter(Boolean), ['?? .taskflow-mvp/'], 'only the bookkeeping directory may remain uncommitted');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('cleanup copies gates.log byte-for-byte, including named failure details, before releasing the worktree', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cleanup-deps-'));
   try {
