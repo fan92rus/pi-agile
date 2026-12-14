@@ -5,6 +5,8 @@
 // of them was right. The pipeline stores commands as strings in br/config, so the parser is the
 // boundary: it must be total, explain itself, and never silently drop a token.
 
+import { existsSync } from 'node:fs';
+
 /**
  * @param {string} command
  * @returns {{executable: string, args: string[], useShell: boolean}}
@@ -53,7 +55,14 @@ export function parseCommand(command) {
   // `pnpm run test && pnpm run typecheck` form — the shell also interprets the `&&` separator.
   const SHIMS = new Set(['npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'corepack']);
   const base = executable.replace(/\.cmd$/i, '');
-  const resolved = process.platform === 'win32' && SHIMS.has(base.toLowerCase()) ? `${base}.cmd` : executable;
+  let resolved = process.platform === 'win32' && SHIMS.has(base.toLowerCase()) ? `${base}.cmd` : executable;
+  // Bare `bash` on Windows resolves to System32\bash.exe (the WSL launcher) which dies with
+  // "WSL2: не удаётся присоединиться" — pin the Git Bash binary instead when it exists.
+  if (!/[\\/]/.test(resolved) && process.platform === 'win32' && resolved.toLowerCase() === 'bash') {
+    for (const candidate of ['C:/Program Files/Git/bin/bash.exe', 'C:/Program Files (x86)/Git/bin/bash.exe']) {
+      if (existsSync(candidate)) { resolved = candidate; break; }
+    }
+  }
   // A chained command (`cargo test && cd web && npm test`) is ONE string but needs a shell:
   // without one the separators and `cd` land in argv (observed: cargo rejected argument 'cd').
   const hasChain = args.some((arg) => arg === '&&' || arg === ';' || arg === '|');
