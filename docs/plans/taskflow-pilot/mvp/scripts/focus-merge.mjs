@@ -120,6 +120,20 @@ try {
     // this merge. Instead of dying on strict equality (which killed every non-first parallel leaf),
     // rebase the leaf branch onto the fresh tip once; on conflict keep the target untouched, record
     // the named artifact for the worker loop, and fail visibly.
+    // R8 (owner report b4a-vsd.2): git rebase refuses on a dirty tree — commit the worker's pending
+    // changes first instead of dying with REBASE_CONFLICT and losing finished work out of the run.
+    // Bookkeeping files (.taskflow-mvp/*) stay untracked: tracking them makes the rebase checkout
+    // delete them mid-replay, so the conflict marker below would ENOENT.
+    const wipTracked = run(['diff', '--name-only', 'HEAD'], worktree).split(/\r?\n/).filter(Boolean);
+    const wipUntracked = run(['ls-files', '--others', '--exclude-standard', '--', '.'], worktree)
+      .split(/\r?\n/).filter(Boolean);
+    const wipChanged = [...new Set([...wipTracked, ...wipUntracked])].filter((file) => !isBookkeeping(file));
+    if (wipChanged.length) {
+      run(['add', '--', ...wipChanged], worktree);
+      if (runAllow(['diff', '--cached', '--quiet'], worktree).status !== 0) {
+        commitInternal(['-m', `taskflow focus: ${taskId} pre-rebase WIP`], worktree, 'pre-rebase WIP commit');
+      }
+    }
     const rebased = runAllow(['rebase', targetSha], worktree);
     if (rebased.status !== 0) {
       // r7 NIT: write the marker BEFORE the abort — a spawn failure there must not swallow the
