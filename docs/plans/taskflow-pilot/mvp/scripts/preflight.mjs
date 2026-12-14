@@ -349,7 +349,21 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, re
   }
   const status = run(worktree, ['status', '--porcelain', '--untracked-files=all']);
   if (status.status !== 0) throw new Error(`Could not inspect existing worktree at ${worktree}: ${(status.stderr || '').trim()}`);
-  if (status.stdout.trim()) {
+  // Self-heal of a stale reused base (owner decision 2026-12-14, self-healing-leaf-workspaces):
+  // a clean reuse whose branch carries zero commits beyond origin/main holds no new work, so it
+  // is reset onto the fresh main tip instead of the recorded base — that base can lag main across
+  // runs (observed: worktree base two commits behind main, gate red only in the worktree). Dirty
+  // trees and branches with real commits keep the salvage-and-repoint path below unchanged, and a
+  // repository without a resolvable origin/main keeps it too, so remote-less fixtures are safe.
+  const freshMain = git(worktree, ['rev-parse', '--verify', 'origin/main']);
+  let resetTarget = null;
+  if (!freshMain.error && freshMain.status === 0 && !status.stdout.trim()) {
+    const freshSha = freshMain.stdout.trim();
+    const ahead = git(worktree, ['rev-list', '--count', `${freshSha}..HEAD`]);
+    if (freshSha && !ahead.error && ahead.status === 0 && ahead.stdout.trim() === '0') resetTarget = freshSha;
+  }
+  if (resetTarget) log(`WORKSPACE: resetting the clean zero-ahead reuse at ${worktree} onto the fresh origin/main tip ${resetTarget}`);
+  if (!resetTarget && status.stdout.trim()) {
     const safe = (value) => String(value).replace(/[^a-zA-Z0-9._-]/g, '_');
     const patchPath = path.join(path.dirname(worktree), `${path.basename(worktree)}-salvage-${safe(taskId)}-${safe(runId)}.patch`);
     const tracked = run(worktree, ['diff', '--binary', 'HEAD']);
@@ -367,7 +381,7 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, re
     try { fs.writeFileSync(patchPath, patch, { encoding: 'utf8', flag: 'wx' }); }
     catch (error) { throw new Error(`Cannot preserve dirty worktree for task ${taskId}, run ${runId}, path ${worktree}; patch path ${patchPath}: ${error.message}`); }
   }
-  const moved = run(worktree, ['checkout', '--force', '-B', branch, baseSha]);
+  const moved = run(worktree, ['checkout', '--force', '-B', branch, resetTarget ?? baseSha]);
   if (moved.status !== 0) throw new Error(`Could not move existing worktree to the new base: ${(moved.stderr || '').trim()}`);
   const cleaned = run(worktree, ['clean', '-fd']);
   if (cleaned.status !== 0) throw new Error(`Could not clean reused worktree after salvage: ${(cleaned.stderr || '').trim()}`);

@@ -213,12 +213,12 @@ test("a direct saved agile-focus launch forwards only flow, args, ownership and 
   assert.equal(isFocusWorktreeFlow("agile-focus"), false, "the base flow is not a worktree flow");
 });
 
-test("the base agile-focus flow stays six-phase with its negative statement and inherited log example", () => {
+test("the base agile-focus flow stays seven-phase with its negative statement and inherited log example", () => {
   const base = JSON.parse(fs.readFileSync(path.join(repoRoot, "docs", "plans", "taskflow-pilot", "agile-focus.json"), "utf8"));
   assert.equal(base.name, "agile-focus");
   assert.deepEqual(base.phases.map((entry) => entry.id),
-    ["plan-author", "plan-review", "work-author", "work-gates", "work-review", "final"],
-    "six phases: no worktree, no commit, no push, no issue close");
+    ["plan-author", "plan-review", "work-author", "work-gates", "work-review", "persist-verdict", "final"],
+    "seven phases: no worktree, no commit, no push, no issue close");
   const workAuthor = base.phases.find((entry) => entry.id === "work-author");
   assert.ok(workAuthor.task.includes("D:/tmp/<name>.log"), "the inherited log example stays in work-author");
   const final = base.phases.find((entry) => entry.id === "final");
