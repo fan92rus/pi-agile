@@ -76,3 +76,14 @@ test('R2: REATTACH refuses to delete a surviving unregistered directory', (t) =>
   assert.match(r.out, /epic-worktree-dir-exists/);
   assert.ok(fs.existsSync(path.join(path.dirname(repo), 'epic-r2', 'precious.txt')), 'the surviving directory is untouched');
 });
+
+test('NIT: a registered-but-missing worktree directory fails with a named error, not ENOENT', (t) => {
+  const repo = makeRepo(t);
+  const wtDir = path.join(path.dirname(repo), 'epic-nit').split(path.sep).join('/');
+  assert.equal(run([repo, 'tf-epic/nit', wtDir], repo).status, 0);
+  // Keep the registration, drop only the directory: registered-but-missing hits RESUME.
+  fs.rmSync(path.dirname(repo).split(path.sep).join('/') + '/epic-nit', { recursive: true, force: true });
+  const r = run([repo, 'tf-epic/nit', wtDir], repo);
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /epic-worktree-unreadable/);
+});

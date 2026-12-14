@@ -122,11 +122,13 @@ try {
     // the named artifact for the worker loop, and fail visibly.
     const rebased = runAllow(['rebase', targetSha], worktree);
     if (rebased.status !== 0) {
-      runAllow(['rebase', '--abort'], worktree);
+      // r7 NIT: write the marker BEFORE the abort — a spawn failure there must not swallow the
+      // artifact the worker resolution loop reads.
       try {
         writeFileSync(join(worktree, '.taskflow-mvp', 'rebase-conflict.json'),
           JSON.stringify({ taskId, target: mergeRepo, branch: baseBranch, movedFrom: baseSha, movedTo: targetSha, stderr: String(rebased.stderr || rebased.stdout || '').slice(0, 4000) }, null, 2) + '\n');
       } catch { /* the marker throw below is the primary signal */ }
+      runAllow(['rebase', '--abort'], worktree);
       throw new Error(`REBASE_CONFLICT: ${baseBranch} moved ${baseSha.slice(0, 12)} -> ${targetSha.slice(0, 12)} and rebasing the leaf branch onto the fresh tip conflicts; target untouched, rebase-conflict.json written for the worker resolution loop`);
     }
     // Rebased cleanly: continue against the fresh tip. The merge below uses the leaf branch name,

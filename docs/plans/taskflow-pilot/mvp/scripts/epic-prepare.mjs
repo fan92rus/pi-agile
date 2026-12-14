@@ -43,7 +43,12 @@ try {
     // B1: the registered worktree must actually have the epic branch checked out — adopting a
     // directory on another branch would silently redirect every leaf merge (focus-merge merges
     // into whatever is checked out in TF_MVP_MERGE_REPO).
-    const current = run(['rev-parse', '--abbrev-ref', 'HEAD'], epicWorktree);
+    let current;
+    try { current = run(['rev-parse', '--abbrev-ref', 'HEAD'], epicWorktree); }
+    catch (e) {
+      // r7 NIT: a missing/unreadable worktree directory must name itself, not leak raw ENOENT.
+      throw new Error(`epic-worktree-unreadable: ${epicWorktree} is registered but not usable (${e.message}); refusing to adopt`);
+    }
     if (current !== epicBranch) {
       throw new Error(`epic-worktree-branch-mismatch: ${epicWorktree} has '${current}' checked out, not '${epicBranch}'; refusing to adopt`);
     }

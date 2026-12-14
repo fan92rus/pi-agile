@@ -552,6 +552,12 @@ test('R3: TF_MVP_ALLOW_NO_WORK=1 skips the substance guard and closes a spec-onl
   const result = runPhase('br-owner', fx, [`TF_MVP_BR_BIN="${process.execPath}" "${shim}"`, `TF_MVP_MERGE_REPO=${epic}`, 'TF_MVP_ALLOW_NO_WORK=1']);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.match(result.stdout + result.stderr, /substance guard skipped/);
+  // r7 NIT: the counterfactual lives in the SAME test — without the flag the identical merge
+  // must still be refused, so an inverted guard condition cannot stay green.
+  fs.writeFileSync(path.join(metaDir, 'merge-commit.txt'), `${epicSha}\n`);
+  const withoutFlag = runPhase('br-owner', fx, [`TF_MVP_BR_BIN="${process.execPath}" "${shim}"`, `TF_MVP_MERGE_REPO=${epic}`]);
+  assert.notEqual(withoutFlag.status, 0, 'without the flag the substance guard still refuses');
+  assert.match(withoutFlag.stderr, /no implementation work/);
 });
 
 test('B2: focus-merge refuses a blocked merge-agent verdict before any mutation', (t) => {
