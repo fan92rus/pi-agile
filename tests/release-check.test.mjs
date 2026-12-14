@@ -31,9 +31,22 @@ const HELPER = `export const helper = (pi) => pi;\n`;
 const gitEnvFor = (root) => ({ ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gc"), GIT_TERMINAL_PROMPT: "0" });
 
 /** `git` in `cwd` under the hermetic env. Every exit code is asserted: a failed commit can never pass
- *  for a successful one (it did once while writing these tests). */
+ *  for a successful one (it did once while writing these tests). Windows resource pressure
+ *  (0xC0000142 STATUS_DLL_INIT_FAILED when concurrency=4 exhausts process slots, pi-agile-ftqk)
+ *  retries bounded; any other non-zero status still fails the assertion — no blanket masking. */
+const TRANSIENT_GIT_STATUS = new Set([3221225794]); // 0xC0000142
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const spawnGitTolerant = (args, opts) => {
+  for (let attempt = 1; ; attempt += 1) {
+    const r = spawnSync("git", args, opts);
+    const transient = TRANSIENT_GIT_STATUS.has(r.status ?? -1)
+      || ["ENOENT", "EAGAIN", "EMFILE", "ENFILE"].includes(r.error?.code);
+    if (!transient || attempt >= 4) return r;
+    sleepMs(150 * attempt);
+  }
+};
 const gitIn = (root, cwd) => (...a) => {
-  const r = spawnSync("git", a, { cwd, encoding: "utf8", env: gitEnvFor(root) });
+  const r = spawnGitTolerant(a, { cwd, encoding: "utf8", env: gitEnvFor(root) });
   assert.equal(r.status, 0, `git ${a.join(" ")} in ${cwd}:\n${r.stderr}`);
   return r;
 };
