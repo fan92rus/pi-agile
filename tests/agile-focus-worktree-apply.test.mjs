@@ -524,3 +524,41 @@ test('H1: a conflicting rebase leaves the target untouched and writes rebase-con
   assert.ok(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'rebase-conflict.json')),
     'the named artifact points the worker resolution loop at the conflict');
 });
+
+test('R3: TF_MVP_ALLOW_NO_WORK=1 skips the substance guard and closes a spec-only merge', (t) => {
+  const fx = clean(t);
+  const epic = path.join(fx.dir, 'epic-repo');
+  fs.mkdirSync(epic, { recursive: true });
+  git(epic, ['init', '-q']);
+  git(epic, ['config', 'user.email', 'e@e.com']);
+  git(epic, ['config', 'user.name', 'E']);
+  fs.writeFileSync(path.join(epic, 'a.txt'), 'a\n');
+  git(epic, ['add', '.']);
+  git(epic, ['commit', '-qm', 'a']);
+  const mainBranch = git(epic, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+  git(epic, ['checkout', '-qb', 'side']);
+  fs.mkdirSync(path.join(epic, 'openspec', 'changes', 'demo'), { recursive: true });
+  fs.writeFileSync(path.join(epic, 'openspec', 'changes', 'demo', 'spec.md'), 'spec\n');
+  git(epic, ['add', '.']);
+  git(epic, ['commit', '-qm', 'specs only']);
+  git(epic, ['checkout', mainBranch]);
+  git(epic, ['merge', '--no-ff', 'side', '-m', 'merge']);
+  const epicSha = git(epic, ['rev-parse', 'HEAD']).trim();
+  const metaDir = path.join(fx.worktree, '.taskflow-mvp');
+  fs.mkdirSync(metaDir, { recursive: true });
+  fs.writeFileSync(path.join(metaDir, 'merge-commit.txt'), `${epicSha}\n`);
+  const shim = path.join(fx.dir, 'br-shim.mjs');
+  fs.writeFileSync(shim, 'process.exit(0);\n');
+  const result = runPhase('br-owner', fx, [`TF_MVP_BR_BIN="${process.execPath}" "${shim}"`, `TF_MVP_MERGE_REPO=${epic}`, 'TF_MVP_ALLOW_NO_WORK=1']);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout + result.stderr, /substance guard skipped/);
+});
+
+test('B2: focus-merge refuses a blocked merge-agent verdict before any mutation', (t) => {
+  const fx = clean(t);
+  writeDecisions(fx, { verdict: 'blocked', decisions: [{ file: 'app.mjs', evidence: 'conflict unresolved' }], conflicts: ['app.mjs'], gates: 'red', pushed: false });
+  const out = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${path.join(fx.dir, 'lock')}`]);
+  assert.notEqual(out.status, 0);
+  assert.match(`${out.stderr}\n${out.stdout}`, /verdict=blocked.*merge refused|merge refused/);
+  assert.equal(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt')), false, 'no handoff on a refused merge');
+});

@@ -53,3 +53,26 @@ test('branch without worktree re-attaches at the existing tip; never resets', (t
   assert.equal(third.status, 0, third.out);
   assert.match(third.out, /EPIC PREPARE REATTACH/);
 });
+
+test('B1: RESUME refuses a worktree with a different branch checked out', (t) => {
+  const repo = makeRepo(t);
+  const wtDir = path.join(path.dirname(repo), 'epic-b1').split(path.sep).join('/');
+  git(repo, ['worktree', 'add', '-b', 'other-branch', wtDir]);
+  git(repo, ['branch', 'tf-epic/b1']);
+  const r = run([repo, 'tf-epic/b1', wtDir], repo);
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /epic-worktree-branch-mismatch/);
+});
+
+test('R2: REATTACH refuses to delete a surviving unregistered directory', (t) => {
+  const repo = makeRepo(t);
+  const wtDir = path.join(path.dirname(repo), 'epic-r2').split(path.sep).join('/');
+  assert.equal(run([repo, 'tf-epic/r2', wtDir], repo).status, 0);
+  // Drop the registration by hand: `git worktree prune` is a no-op while the directory exists.
+  fs.rmSync(path.join(repo, '.git', 'worktrees'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(path.dirname(repo), 'epic-r2', 'precious.txt'), 'keep me\n');
+  const r = run([repo, 'tf-epic/r2', wtDir], repo);
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /epic-worktree-dir-exists/);
+  assert.ok(fs.existsSync(path.join(path.dirname(repo), 'epic-r2', 'precious.txt')), 'the surviving directory is untouched');
+});

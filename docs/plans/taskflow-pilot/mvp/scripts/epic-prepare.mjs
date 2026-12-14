@@ -5,7 +5,7 @@
 // the accumulated epic tip, so this phase refuses instead of mutating. A tasks-mode launch never
 // reaches this phase (campaign.ts only emits it for an epic launch).
 import { spawnSync } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { withLock } from './merge-lock.mjs';
@@ -40,6 +40,13 @@ try {
   if (branchExists && worktreeOwned) {
     // Resume semantics (relampa class-2): a crashed run leaves its own epic ref + worktree behind;
     // a restart adopts them instead of demanding manual cleanup. Merged leaves survive.
+    // B1: the registered worktree must actually have the epic branch checked out — adopting a
+    // directory on another branch would silently redirect every leaf merge (focus-merge merges
+    // into whatever is checked out in TF_MVP_MERGE_REPO).
+    const current = run(['rev-parse', '--abbrev-ref', 'HEAD'], epicWorktree);
+    if (current !== epicBranch) {
+      throw new Error(`epic-worktree-branch-mismatch: ${epicWorktree} has '${current}' checked out, not '${epicBranch}'; refusing to adopt`);
+    }
     const head = run(['rev-parse', `refs/heads/${epicBranch}`], repo);
     console.log(`EPIC PREPARE RESUME branch=${epicBranch} worktree=${epicWorktree} head=${head}`);
   } else if (!branchExists && !worktreeOwned) {
@@ -52,8 +59,11 @@ try {
       console.log(`EPIC PREPARE OK branch=${epicBranch} worktree=${epicWorktree} base=${masterSha}`);
     });
   } else if (branchExists && !worktreeOwned) {
-    // Branch survives but its worktree is gone/orphaned: re-attach at the existing tip (never reset).
-    if (existsSync(epicWorktree)) rmSync(epicWorktree, { recursive: true, force: true });
+    // Branch survives but its worktree registration is gone. R2: never delete a surviving
+    // directory — it may hold uncommitted work; refuse and let the operator decide.
+    if (existsSync(epicWorktree)) {
+      throw new Error(`epic-worktree-dir-exists: ${epicWorktree} exists without its worktree registration; refusing to delete it (operator decides)`);
+    }
     const prepareLock = path.join(repo, '.git', 'tf-workspace-prepare.lock');
     await withLock(prepareLock, () => {
       runAllow(['worktree', 'prune'], repo);

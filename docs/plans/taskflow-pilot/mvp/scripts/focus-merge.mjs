@@ -39,7 +39,11 @@ function run(args, cwd) {
   return r.stdout.trim();
 }
 function runAllow(args, cwd) {
-  return spawnGit(args, cwd);
+  const r = spawnGit(args, cwd);
+  // N1 (audit r6): keep the legacy error contract — a spawn failure must throw, never return a
+  // raw result whose status/stderr callers misread as a git-level conflict.
+  if (r.error) throw r.error;
+  return r;
 }
 
 /**
@@ -96,6 +100,12 @@ try {
   const stamp = /^[A-Za-z0-9._-]+$/.test(runId) ? { runId } : {};
   // 1. The decision artifact first: an invalid shape fails before any mutation.
   const decisions = readDecisions(worktree);
+  // B2: a blocked verdict means the merge agent could not resolve its conflicts — refuse the
+  // merge instead of landing unreviewed work (there is no engine-level verdict retry for agent
+  // phases; this throw IS the refusal channel).
+  if (String(decisions.verdict).trim().toLowerCase() === 'blocked') {
+    throw new Error('merge-agent reported unresolved conflicts (verdict=blocked); merge refused, decisions retained as evidence');
+  }
   // 2. The base SHA: master must still equal the recorded base, else base-moved before any
   // mutation — master untouched, the worktree with its decision artifact retained.
   const baseFile = join(worktree, '.taskflow-mvp', 'base-sha.txt');

@@ -123,10 +123,11 @@ test("script phases use the existing phase-runner and carry the merge lock where
     phase("focus-merge").run.some((part) => part === "TF_MVP_DECISIONS_JSON={steps.merge-agent.json}"),
     "focus-merge binds the merge-agent verdict from env",
   );
-  // Gate-verdict persistence (relampa .3 postmortem, taskflow-ic5): report carries the work-review
-  // gate output and the gates log so result.json keeps the verdict+blockers after cleanup export.
-  for (const pair of ["TF_MVP_REVIEW_GATE_JSON={steps.work-review.json}", "TF_MVP_GATES_OUTPUT={steps.work-gates.output}"]) {
-    assert.ok(phase("report").run.includes(pair), `report persists ${pair.split("=")[0]}`);
+  // R1 (audit r6): the old verdict/gates bindings were INERT — work-review/work-gates live in the
+  // nested flow, so {steps.*} never resolves here. Pin their absence; report.mjs uses its artifact
+  // fallback instead.
+  for (const dead of ["TF_MVP_REVIEW_GATE_JSON", "TF_MVP_GATES_OUTPUT"]) {
+    assert.ok(!phase("report").run.some((part) => part.startsWith(dead)), `report carries no inert ${dead} binding`);
   }
   // Focus success retention (11.2): the nine-phase def keeps releasing on success - its merge
   // phases commit the leaf work to master before cleanup - so its cleanup binds neither
