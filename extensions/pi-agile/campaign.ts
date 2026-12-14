@@ -23,6 +23,8 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
   /** Model id for each leaf's merge-agent phase (agile-focus-worktree 6.1). Validated at launch;
    *  when absent the owner-decided DEFAULT_MERGE_MODEL is baked into the leaf def. */
   mergeModel?: string;
+  /** Thinking level for leaf agent phases; owner default 2026-12-14: "xhigh" when absent. */
+  thinking?: string;
   concurrency?: number;
   worktreeRoot?: string;
   /** M3 (audit r4): spec/docs-only leaves opt out of the br-owner substance guard; default strict. */
@@ -301,6 +303,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       taskText,
       flowSource,
       mergeModel,
+      thinking: input.thinking ?? "xhigh",
       push: false,
       allowNoWork: input.allowNoWork === true,
       epicBranch,

@@ -35,6 +35,8 @@ export interface WorktreeFocusDefInput {
   openspecSlug: string;
   taskText: string;
   flowSource: string;
+  /** Owner default 2026-12-14: launches bake xhigh unless the caller overrides it. */
+  thinking?: string;
 }
 
 const phaseRunner = fileURLToPath(new URL("./mvp/scripts/phase-runner.mjs", import.meta.url)).replaceAll("\\", "/");
@@ -105,6 +107,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         type: "agent",
         agent: "worker",
         model: input.mergeModel,
+        thinking: input.thinking,
         tools: ["bash", "read", "write", "edit", "intercom", "ctx_read", "ctx_grep", "ctx_find", "ctx_ls", "ctx_shell", "ffgrep", "fffind"],
         cwd: "{args.worktreeCwd}",
         timeout: 1800000,
