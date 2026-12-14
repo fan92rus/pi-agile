@@ -107,6 +107,18 @@ $env:PI_TASKFLOW_PI_ENTRY = "$env:APPDATA\npm\node_modules\@earendil-works\pi-co
 - **Do not commit to the base repo while a campaign runs.** Operator commits landing mid-run failed
   a concurrent leaf's preflight (`Base repo must be clean`). Fix the pipeline first, then relaunch.
 
+### Post-merge gate baseline (`.taskflow/gate-baseline.json`)
+
+The post-merge gate compares its failing test names against the repo-root `.taskflow/gate-baseline.json`
+(`{"failingTests": ["..."]}`) and fails only on names absent from it; a missing or malformed baseline keeps
+the strict any-failure behavior. Regenerate the baseline after the known-failure set changes — one gate-command
+run at repo root, no lock taken, refused on a silent crash (baseline left unchanged):
+
+```powershell
+$env:TF_MVP_REPO = '.'; $env:TF_MVP_GATE_COMMAND = 'npm run test:unit'
+node docs/plans/taskflow-pilot/mvp/scripts/post-merge-gate.mjs --refresh-baseline
+```
+
 ## After the campaign
 
 `.pi/taskflows/results/campaign-<name>.json` is the verdict: `status: merged` requires every leaf

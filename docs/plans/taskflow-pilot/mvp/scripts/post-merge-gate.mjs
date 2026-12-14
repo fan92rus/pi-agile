@@ -47,6 +47,24 @@ try {
   if (resolve(repo) !== gateCwd) {
     throw new Error(`the post-merge gate cwd must be the repository (${repo}); got ${gateCwd}`);
   }
+  // baseline-diff-merge-gate: the documented refresh command regenerates .taskflow/gate-baseline.json
+  // from one gate-command run at repo root. No merge handoff, no gate lock; a silent red run (no
+  // parseable 'not ok' names) refuses instead of overwriting the baseline with an empty set.
+  if (process.argv.includes('--refresh-baseline')) {
+    const parsed = parseCommand(gateCommand);
+    const useShell = parsed.useShell || parsed.executable === 'cd';
+    const result = spawnSync(parsed.executable, parsed.args, { cwd: gateCwd, encoding: 'utf8', shell: useShell, windowsHide: true, env: suiteEnv(process.env), timeout: GATE_TIMEOUT_MS });
+    if (result.error) throw result.error;
+    const names = [...new Set(`${result.stdout || ''}${result.stderr || ''}`.split(/\r?\n/)
+      .filter((line) => /^not ok /.test(line))
+      .map((line) => /^not ok\s+\d+\s+-\s+(.+)$/.exec(line)?.[1].trim()).filter(Boolean))].sort();
+    if (result.status !== 0 && names.length === 0) throw new Error(`refresh refused: gate command exited ${result.status} with no parseable 'not ok' names; baseline left unchanged`);
+    const baselineDir = join(gateCwd, '.taskflow');
+    mkdirSync(baselineDir, { recursive: true });
+    writeFileSync(join(baselineDir, 'gate-baseline.json'), `${JSON.stringify({ failingTests: names }, null, 2)}\n`, 'utf8');
+    console.log(`GATE BASELINE REFRESHED: ${names.length} known failure(s) -> ${join(baselineDir, 'gate-baseline.json')}`);
+    process.exit(0);
+  }
   const handoff = worktree ? join(worktree, '.taskflow-mvp', 'merge-commit.txt') : '';
   if (!handoff || !existsSync(handoff)) throw new Error('merge-commit.txt handoff is missing; the merge phase did not complete');
   const sha = readFileSync(handoff, 'utf8').trim();
@@ -121,14 +139,35 @@ try {
         writeFileSync(join(artifactDir, 'post-merge-gate.log'), log, 'utf8');
       } catch { /* diagnostics must never mask the real result */ }
       if (result.error) throw result.error;
+      const output = `${result.stdout || ''}${result.stderr || ''}`;
+      const logPath = join(artifactDir, 'post-merge-gate.log');
+      // baseline-diff-merge-gate: parse EVERY failing name from the TAP lines — the display slice in
+      // the error message is capped at 10, the name-set comparison sees all of them.
+      const failedLines = output.split(/\r?\n/).filter((line) => /^not ok /.test(line));
+      const failingNames = failedLines.map((line) => /^not ok\s+\d+\s+-\s+(.+)$/.exec(line)?.[1].trim()).filter(Boolean);
+      // The baseline is repo-root-relative in BOTH modes (epic mode only moves where the command
+      // runs, not where the baseline lives). Absent/unreadable/malformed -> strict legacy behavior.
+      const baselinePath = join(gateCwd, '.taskflow', 'gate-baseline.json');
+      let baseline = null;
+      try {
+        const parsedBaseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+        if (Array.isArray(parsedBaseline?.failingTests) && parsedBaseline.failingTests.every((name) => typeof name === 'string')) baseline = new Set(parsedBaseline.failingTests);
+      } catch { /* keep the strict any-failure behavior */ }
       if (result.status !== 0) {
-        const failed = `${result.stdout || ''}${result.stderr || ''}`.split(/\r?\n/).filter((line) => /^not ok /.test(line)).slice(0, 10);
-        const detail = failed.length ? `\nfailing tests:\n${failed.join('\n')}` : '';
-        throw new Error(`gate command failed (${result.status})${detail}\nlog: ${join(artifactDir, 'post-merge-gate.log')}`);
+        // Zero parsed names is a pre-TAP crash: fail like the legacy path even when a baseline exists.
+        if (!baseline || failingNames.length === 0) {
+          const failed = failedLines.slice(0, 10);
+          const detail = failed.length ? `\nfailing tests:\n${failed.join('\n')}` : '';
+          throw new Error(`gate command failed (${result.status})${detail}\nlog: ${logPath}`);
+        }
+        const newFailures = failingNames.filter((name) => !baseline.has(name));
+        if (newFailures.length) {
+          throw new Error(`gate command failed (${result.status}); new failures not in ${baselinePath}:\n${newFailures.join('\n')}\nlog: ${logPath}`);
+        }
       }
       // Pin the verified SHA in the leaf-result artifacts: the report phase reads the run-scoped files.
       mkdirSync(artifactDir, { recursive: true });
-      writeFileSync(join(artifactDir, 'post-merge-gate.json'), `${JSON.stringify({ ...stamp, status: 'ok', sha, command: gateCommand.trim(), cwd: gateCwd }, null, 2)}\n`, 'utf8');
+      writeFileSync(join(artifactDir, 'post-merge-gate.json'), `${JSON.stringify({ ...stamp, status: 'ok', sha, command: gateCommand.trim(), cwd: gateCwd, knownFailures: failingNames }, null, 2)}\n`, 'utf8');
       console.log(`POST-MERGE GATE OK ${sha}`);
     });
   }

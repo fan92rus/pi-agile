@@ -176,6 +176,81 @@ test('a red gate fails the phase before any br close and keeps the log', (t) => 
   assert.equal(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'br-owner.json')), false, 'br close was never reached');
 });
 
+// baseline-diff-merge-gate: the post-merge gate diffs its failing test names against the repo-root
+// .taskflow/gate-baseline.json and fails only on names absent from it; a missing baseline keeps the
+// strict any-failure behavior pinned above. The probe scripts below emit TAP 'not ok' lines verbatim.
+test('post-merge-gate passes failing names listed in the repo baseline and records them as evidence', (t) => {
+  const fx = clean(t);
+  const lock = path.join(fx.dir, 'lock');
+  const merged = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${lock}`]);
+  assert.equal(merged.status, 0, merged.stderr || merged.stdout);
+  const probe = path.join(fx.dir, 'tap-red.mjs');
+  fs.writeFileSync(probe, "console.log('not ok 1 - tests/known-a.test.mjs');\nconsole.log('not ok 2 - tests/known-b.test.mjs');\nprocess.exit(1);\n");
+  const baseline = path.join(fx.repo, '.taskflow', 'gate-baseline.json');
+  fs.mkdirSync(path.dirname(baseline), { recursive: true });
+  fs.writeFileSync(baseline, `${JSON.stringify({ failingTests: ['tests/known-a.test.mjs', 'tests/known-b.test.mjs'] }, null, 2)}\n`);
+  const out = runPhase('post-merge-gate', fx, [`TF_MVP_MERGE_LOCK=${lock}`, `TF_MVP_GATE_COMMAND=node ${probe}`], fx.repo);
+  assert.equal(out.status, 0, out.stderr || out.stdout);
+  assert.match(out.stdout, new RegExp(`POST-MERGE GATE OK`));
+  const artifact = JSON.parse(fs.readFileSync(path.join(fx.worktree, '.taskflow-mvp', 'post-merge-gate.json'), 'utf8'));
+  assert.equal(artifact.status, 'ok');
+  assert.deepEqual([...artifact.knownFailures].sort(), ['tests/known-a.test.mjs', 'tests/known-b.test.mjs'],
+    'the baseline-matched failures are recorded in the success artifact');
+});
+
+test('post-merge-gate fails only on names absent from the baseline and never vacuously passes a silent crash', (t) => {
+  const fx = clean(t);
+  const lock = path.join(fx.dir, 'lock');
+  const merged = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${lock}`]);
+  assert.equal(merged.status, 0, merged.stderr || merged.stdout);
+  // One failure is baseline-listed, one is new: only the NEW name may be reported.
+  const probe = path.join(fx.dir, 'tap-new.mjs');
+  fs.writeFileSync(probe, "console.log('not ok 1 - tests/known-a.test.mjs');\nconsole.log('not ok 2 - tests/brand-new.test.mjs');\nprocess.exit(1);\n");
+  const baseline = path.join(fx.repo, '.taskflow', 'gate-baseline.json');
+  fs.mkdirSync(path.dirname(baseline), { recursive: true });
+  fs.writeFileSync(baseline, `${JSON.stringify({ failingTests: ['tests/known-a.test.mjs'] }, null, 2)}\n`);
+  const red = runPhase('post-merge-gate', fx, [`TF_MVP_MERGE_LOCK=${lock}`, `TF_MVP_GATE_COMMAND=node ${probe}`], fx.repo);
+  assert.notEqual(red.status, 0, 'a failure name absent from the baseline fails the phase');
+  const text = `${red.stderr}\n${red.stdout}`;
+  assert.match(text, /tests\/brand-new\.test\.mjs/, 'the new failure is named');
+  assert.doesNotMatch(text, /tests\/known-a\.test\.mjs/, 'the baseline-listed name is not reported as a failure');
+  assert.ok(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'post-merge-gate.log')), 'the gate log is retained');
+  assert.equal(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'post-merge-gate.json')), false, 'no success artifact on a new failure');
+  // Crash semantics preserved: a nonzero exit with ZERO parseable 'not ok' names must still fail
+  // even when a baseline exists (a pre-TAP crash must not pass vacuously).
+  const silent = path.join(fx.dir, 'silent.mjs');
+  fs.writeFileSync(silent, 'process.exit(3);\n');
+  const crash = runPhase('post-merge-gate', fx, [`TF_MVP_MERGE_LOCK=${lock}`, `TF_MVP_GATE_COMMAND=node ${silent}`], fx.repo);
+  assert.notEqual(crash.status, 0, 'a silent crash fails the phase even with a baseline present');
+  assert.match(`${crash.stderr}\n${crash.stdout}`, /gate command failed \(3\)/);
+});
+
+// baseline-diff-merge-gate: the documented refresh command regenerates the baseline from one
+// gate-command run at repo root and refuses to overwrite it on a silent crash.
+test('the documented refresh command regenerates .taskflow/gate-baseline.json and refuses a silent crash', (t) => {
+  const fx = clean(t);
+  const probe = path.join(fx.dir, 'tap-red.mjs');
+  fs.writeFileSync(probe, "console.log('not ok 2 - b.test.mjs');\nconsole.log('not ok 1 - a.test.mjs');\nprocess.exit(1);\n");
+  const refresh = (cmd) => spawnSync(process.execPath, [path.join(scripts, 'post-merge-gate.mjs'), '--refresh-baseline'], {
+    cwd: fx.repo, encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, TF_MVP_REPO: fx.repo, TF_MVP_GATE_COMMAND: cmd },
+  });
+  const baseline = path.join(fx.repo, '.taskflow', 'gate-baseline.json');
+  const done = refresh(`node ${probe}`);
+  assert.equal(done.status, 0, done.stderr || done.stdout);
+  assert.match(done.stdout, /GATE BASELINE REFRESHED/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(baseline, 'utf8')).failingTests, ['a.test.mjs', 'b.test.mjs'],
+    'the failing names are recorded sorted');
+  // Crash refusal: a silent red run must not overwrite the baseline with an empty set.
+  const silent = path.join(fx.dir, 'silent.mjs');
+  fs.writeFileSync(silent, 'process.exit(3);\n');
+  const refused = refresh(`node ${silent}`);
+  assert.notEqual(refused.status, 0, 'a crash with zero parseable names refuses the refresh');
+  assert.match(`${refused.stderr}\n${refused.stdout}`, /refresh refused/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(baseline, 'utf8')).failingTests, ['a.test.mjs', 'b.test.mjs'],
+    'the baseline is left unchanged after a refused refresh');
+});
+
 test('another leaf cannot merge while the post-merge gate holds the lock', async (t) => {
   const fx = clean(t);
   const lock = path.join(fx.dir, 'lock');
