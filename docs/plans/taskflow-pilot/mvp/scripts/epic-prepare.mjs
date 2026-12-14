@@ -5,6 +5,7 @@
 // the accumulated epic tip, so this phase refuses instead of mutating. A tasks-mode launch never
 // reaches this phase (campaign.ts only emits it for an epic launch).
 import { spawnSync } from 'node:child_process';
+import { existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { withLock } from './merge-lock.mjs';
@@ -27,18 +28,40 @@ try {
   if (!repo || !epicBranch || !epicWorktree) throw new Error('usage: epic-prepare.mjs <repo> <epicBranch> <epicWorktree>');
   const branchExists = runAllow(['rev-parse', '--verify', `refs/heads/${epicBranch}`], repo).status === 0;
   const worktreeList = runAllow(['worktree', 'list', '--porcelain'], repo).stdout;
-  const worktreeOwned = worktreeList.split(/\r?\n/).some((line) => line.startsWith(`worktree ${epicWorktree}`));
-  if (branchExists || worktreeOwned) {
-    // Refuse without mutation: the epic ref/worktree is not owned by a live campaign for this epic.
-    throw new Error(`epic-ref-exists: ${epicBranch} / ${epicWorktree} already exists and is not owned by a live campaign; refusing without mutation (no force-delete, no reset)`);
-  }
-  // Worktree acquisition serializes per base repo (the same lock workspace-prepare uses), so two
-  // epics preparing concurrently do not race `git worktree add`.
-  const prepareLock = path.join(repo, '.git', 'tf-workspace-prepare.lock');
-  await withLock(prepareLock, () => {
-    const masterSha = run(['rev-parse', 'HEAD'], repo);
-    run(['branch', epicBranch, masterSha], repo);
-    run(['worktree', 'add', epicWorktree, epicBranch], repo);
-    console.log(`EPIC PREPARE OK branch=${epicBranch} worktree=${epicWorktree} base=${masterSha}`);
+  // Git prints registered paths with its own case (D:/temp vs input D:/Temp on Windows), so the
+  // ownership probe must compare case-insensitively or a resume falls into REATTACH.
+  const norm = (p) => String(p).split('\\').join('/').toLowerCase();
+  const worktreeOwned = worktreeList.split(/\r?\n/).some((line) => {
+    if (!line.startsWith('worktree ')) return false;
+    const registered = norm(line.slice('worktree '.length));
+    const wanted = norm(epicWorktree);
+    return registered === wanted || registered.startsWith(`${wanted}/`) || wanted.startsWith(`${registered}/`);
   });
+  if (branchExists && worktreeOwned) {
+    // Resume semantics (relampa class-2): a crashed run leaves its own epic ref + worktree behind;
+    // a restart adopts them instead of demanding manual cleanup. Merged leaves survive.
+    const head = run(['rev-parse', `refs/heads/${epicBranch}`], repo);
+    console.log(`EPIC PREPARE RESUME branch=${epicBranch} worktree=${epicWorktree} head=${head}`);
+  } else if (!branchExists && !worktreeOwned) {
+    // Fresh epic: create the ref and worktree under the prepare lock.
+    const prepareLock = path.join(repo, '.git', 'tf-workspace-prepare.lock');
+    await withLock(prepareLock, () => {
+      const masterSha = run(['rev-parse', 'HEAD'], repo);
+      run(['branch', epicBranch, masterSha], repo);
+      run(['worktree', 'add', epicWorktree, epicBranch], repo);
+      console.log(`EPIC PREPARE OK branch=${epicBranch} worktree=${epicWorktree} base=${masterSha}`);
+    });
+  } else if (branchExists && !worktreeOwned) {
+    // Branch survives but its worktree is gone/orphaned: re-attach at the existing tip (never reset).
+    if (existsSync(epicWorktree)) rmSync(epicWorktree, { recursive: true, force: true });
+    const prepareLock = path.join(repo, '.git', 'tf-workspace-prepare.lock');
+    await withLock(prepareLock, () => {
+      runAllow(['worktree', 'prune'], repo);
+      run(['worktree', 'add', epicWorktree, epicBranch], repo);
+      console.log(`EPIC PREPARE REATTACH branch=${epicBranch} worktree=${epicWorktree}`);
+    });
+  } else {
+    // Worktree registered without its branch: refuse — deleting the operator's directory is not ours.
+    throw new Error(`epic-ref-exists: ${epicWorktree} exists but ${epicBranch} does not; refusing without mutation`);
+  }
 } catch (e) { console.error(`EPIC PREPARE FAIL: ${e.message}`); process.exit(1); }
