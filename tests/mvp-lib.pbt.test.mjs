@@ -29,7 +29,7 @@ test('a change set is a partition: every path lands in exactly one bucket', () =
     fc.array(hint, { maxLength: 4 }),
     (changed, hints) => {
       const buckets = classifyChanges({ changed, hints });
-      const all = [...buckets.scoped, ...buckets.ignored, ...buckets.forbidden, ...buckets.outOfScope];
+      const all = [...buckets.scoped, ...buckets.ignored, ...buckets.forbidden];
       // classifyChanges deduplicates case-insensitively on win32 (one file, two spellings),
       // so the expected partition must use the same identity — not byte-distinct paths.
       const compare = (path) => process.platform === 'win32' ? path.toLowerCase() : path;
@@ -51,18 +51,20 @@ test('a change set is a partition: every path lands in exactly one bucket', () =
   );
 });
 
-test('scoped files are always inside the hint, and the verdict matches the buckets', () => {
+// pi-agile-ex4o: no scope fence exists any more — every non-ignored, non-forbidden path is
+// scoped regardless of hints, and the only problem message is the forbidden one.
+test('scoped paths ignore hints and the verdict matches the buckets', () => {
   fc.assert(fc.property(
     fc.array(relativePath, { maxLength: 12 }),
     fc.array(hint, { maxLength: 4 }),
     (changed, hints) => {
       const buckets = classifyChanges({ changed, hints });
       for (const file of buckets.scoped) {
-        // An empty hint is deliberately not a fence: every non-pipeline change is scoped.
-        if (hints.length) assert.ok(inScope(file, hints), `${file} is scoped but not inside any hint`);
+        // hints never constrain the change set any more; scoped membership is hint-independent.
+        assert.ok(typeof file === 'string' && file.length > 0);
       }
       const problem = describeChangeSetProblem(buckets);
-      const clean = buckets.forbidden.length === 0 && buckets.outOfScope.length === 0;
+      const clean = buckets.forbidden.length === 0;
       assert.equal(problem === null, clean, 'a clean change set must have no problem message');
     },
   ), { numRuns: RUNS });
@@ -89,7 +91,6 @@ test('pipeline metadata is bucketed by role, whatever the hint says', () => {
       assert.deepEqual(buckets.ignored, [`${ignoredPrefix}issues.jsonl`], 'br side effect is ignored, never fatal');
       assert.deepEqual(buckets.forbidden, [`${forbiddenPrefix}gates.log`], 'leaf bookkeeping never becomes a change');
       assert.deepEqual(buckets.scoped, ['src/a.mjs']);
-      assert.deepEqual(buckets.outOfScope, []);
       assert.match(describeChangeSetProblem(buckets) ?? '', /forbidden changed file/);
     },
   ), { numRuns: RUNS });
@@ -228,17 +229,18 @@ test('change-set normalises paths and de-duplicates (kills normalisation mutants
   assert.equal(normalizePath('./src/a.mjs'), 'src/a.mjs');
   const buckets = classifyChanges({ changed: ['src/a.mjs', 'src\\a.mjs', '.\\src/a.mjs'], hints: ['src'] });
   assert.deepEqual(buckets.scoped, ['src/a.mjs']);
-  // An empty hint is not a scope fence: a leaf without Files: derives its scope from the issue.
-  assert.deepEqual(classifyChanges({ changed: ['a.mjs'], hints: [] }), { scoped: ['a.mjs'], ignored: [], forbidden: [], outOfScope: [] });
-  assert.deepEqual(classifyChanges({ changed: ['.beads/issues.jsonl', '.taskflow-mvp/x', 'a.mjs'], hints: [] }), {
-    scoped: ['a.mjs'], ignored: ['.beads/issues.jsonl'], forbidden: ['.taskflow-mvp/x'], outOfScope: [],
+  // No fence exists: hints never restrict the change set (pi-agile-ex4o).
+  assert.deepEqual(classifyChanges({ changed: ['a.mjs'] }), { scoped: ['a.mjs'], ignored: [], forbidden: [] });
+  assert.deepEqual(classifyChanges({ changed: ['.beads/issues.jsonl', '.taskflow-mvp/x', 'node_modules/y.js', 'a.mjs'] }), {
+    scoped: ['a.mjs'], ignored: ['.beads/issues.jsonl'], forbidden: ['.taskflow-mvp/x', 'node_modules/y.js'],
   });
   assert.deepEqual(classifyChanges({ changed: [], hints: ['src'] }).scoped, []);
   assert.ok(inScope('src/a.mjs', ['src']));
   assert.ok(inScope('src/a.mjs', ['src/']));
   assert.equal(inScope('srcx/a.mjs', ['src']), false, 'a prefix is not a directory');
   assert.equal(inScope('a.mjs', ['']), false, 'an empty hint matches nothing');
-  assert.match(describeChangeSetProblem({ forbidden: [], outOfScope: ['x'], scoped: [], ignored: [] }), /file outside filesHint: x/);
+  assert.match(describeChangeSetProblem({ forbidden: ['x'], scoped: [], ignored: [] }), /forbidden changed file: x/);
+  assert.equal(describeChangeSetProblem({ forbidden: [], scoped: ['a'], ignored: [] }), null);
 });
 
 test('change-set compares paths case-insensitively on win32 only', (t) => {
@@ -248,11 +250,10 @@ test('change-set compares paths case-insensitively on win32 only', (t) => {
   }
   const buckets = classifyChanges({
     changed: ['docs/CAMPAIGN.md', 'docs/OTHER.md', '.BEADS/issues.jsonl'],
-    hints: ['docs/campaign.md'],
   });
-  assert.deepEqual(buckets.scoped, ['docs/CAMPAIGN.md']);
+  // Both spellings are the same file on win32 and both stay scoped: no fence remains.
+  assert.deepEqual(buckets.scoped, ['docs/CAMPAIGN.md', 'docs/OTHER.md']);
   assert.deepEqual(buckets.ignored, ['.BEADS/issues.jsonl']);
-  assert.deepEqual(buckets.outOfScope, ['docs/OTHER.md']);
 });
 
 test('the command parser reports the resolved executable and shell need', () => {

@@ -148,93 +148,34 @@ test('the campaign leaf delegates review to the nested agile-focus flow, not inl
   }
 });
 
-test('shared-state leaves are refused above maxParallel 1 and accepted serially', async () => {
-  const repo = path.join(os.tmpdir(), 'campaign-builder-fixture-repo');
-  // A rooted path into the BASE checkout is shared even when it resolves inside the repo:
-  // the leaf worktree is elsewhere (review finding on mx a456h4 cleanup).
-  const rootedBase = `/${path.relative(path.parse(repo).root, repo).replaceAll('\\', '/')}/tests/campaign-builder.test.mjs`;
+// pi-agile-ex4o: the Files:/filesHint mechanism is removed entirely — shared-state scope and
+// missing-hint refusals no longer gate parallel waves; every wave builds and bakes no Files line.
+test('Files:/filesHint scope no longer gates parallel waves', async () => {
   const cases = [
     ['T-vendor', 'Files: vendor/taskflow-core-1.0.0.tgz\nAcceptance: repack the tarball'],
-    ['T-deps', 'Files: node_modules/pi-taskflow/dist/detached-view.js\nAcceptance: rebuild dist'],
     ['T-lock', 'Files: package-lock.json\nAcceptance: pin the lock'],
-    ['T-fork', 'Files: ../taskflow/packages/taskflow-core/src/hooks.ts\nAcceptance: patch the fork'],
-    ['T-root', `Files: ${rootedBase}\nAcceptance: patch the base checkout`],
-    ['T-dot-vendor', 'Files: ./vendor/taskflow-core-1.0.0.tgz\nAcceptance: repack through a dot alias'],
-    ['T-dot-deps', 'Files: ./node_modules/pi-taskflow/dist/detached-view.js\nAcceptance: rebuild through a dot alias'],
-    ['T-dot-lock', 'Files: ./package-lock.json\nAcceptance: pin through a dot alias'],
-    ['T-parent-vendor', 'Files: tests/../vendor/leaf.tgz\nAcceptance: repack through a parent alias'],
-    ['T-parent-deps', 'Files: tests/../node_modules/pi-taskflow/package.json\nAcceptance: rebuild through a parent alias'],
-    ['T-parent-lock', 'Files: tests/../package-lock.json\nAcceptance: pin through a parent alias'],
-    ['T-trailing-dot-lock', 'Files: package-lock.json..\nAcceptance: pin through a Windows trailing-dot alias'],
-    ['T-junction-parent', 'Files: node_modules/../only-base.txt\nAcceptance: traverse the shared junction'],
     ['T-parent-bare', 'Files: ..\nAcceptance: escape the worktree root'],
-    ['T-parent-chain', 'Files: tests/../..\nAcceptance: escape the worktree root through tests'],
   ];
   for (const [id, description] of cases) {
     const fx = fixture([row(id, { description })]);
-    await assert.rejects(fx.build({ tasks: [id], concurrency: 2 }), (error) => {
-      assert.match(error.message, /shared-state scope/);
-      assert.ok(error.message.includes(id), `${id} must be named in the diagnostic`);
-      const hint = description.slice('Files: '.length).split('\n')[0];
-      // The Files parser itself strips one trailing dot, so the diagnostic names the parsed form.
-      assert.ok(error.message.includes(hint) || error.message.includes(hint.replace(/\.+$/, "")),
-        'the offending scope must be named, not just the leaf');
-      assert.match(error.message, /maxParallel 1/);
-      return true;
-    });
+    const { def, leafIds } = await fx.build({ tasks: [id], concurrency: 2 });
+    assert.deepEqual(leafIds, [id]);
+    const taskText = leaves(def)[0].def.args.taskText.default;
+    const lastLine = taskText.trimEnd().split('\n').pop() ?? '';
+    assert.ok(!lastLine.startsWith('Files:'), `${id}: no Files line is baked as the last taskText segment`);
   }
-  // A relative escape into the base checkout is shared when the worktree root sits beside it.
-  const escapeHint = `../${path.basename(repo)}/tests/campaign-builder.test.mjs`;
-  const escape = fixture([row('T-escape', { description: `Files: ${escapeHint}\nAcceptance: patch the base checkout` })]);
-  await assert.rejects(escape.build({ tasks: ['T-escape'], worktreeRoot: path.dirname(repo), concurrency: 2 }), (error) => {
-    assert.match(error.message, /T-escape.*shared-state scope/);
-    assert.ok(error.message.includes(escapeHint));
-    return true;
-  });
-  // A mixed wave must be rejected under the same rule, not only two shared-state leaves.
-  const mixed = fixture([row('T-vendor', { description: cases[0][1] }), row('T-plain')]);
-  await assert.rejects(mixed.build({ tasks: ['T-plain', 'T-vendor'], concurrency: 2 }), /T-vendor.*shared-state scope/);
-  const serial = fixture([row('T-vendor', { description: cases[0][1] }), row('T-plain')]);
-  const { def, leafIds } = await serial.build({ tasks: ['T-vendor', 'T-plain'], concurrency: 1 });
-  assert.equal(def.concurrency, 1);
-  assert.deepEqual(leafIds, ['T-vendor', 'T-plain']);
 });
 
-test('a junction alias in a reused worktree is refused above maxParallel 1', { skip: process.platform !== 'win32' }, async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'xa06-build-alias-'));
-  const repo = path.join(dir, 'base');
-  const worktreeRoot = path.join(dir, 'wts');
-  const worktree = path.join(worktreeRoot, 'T-alias');
-  const alias = path.join(worktree, 'deps-alias');
-  const newWorktree = path.join(worktreeRoot, 'T-new');
-  const newAlias = path.join(newWorktree, 'deps-alias');
-  try {
-    await fs.mkdir(path.join(repo, 'node_modules'), { recursive: true });
-    await fs.writeFile(path.join(repo, 'node_modules', 'shared.txt'), 'base only');
-    await fs.mkdir(worktree, { recursive: true });
-    await fs.symlink(path.join(repo, 'node_modules'), alias, 'junction');
-    await fs.mkdir(newWorktree, { recursive: true });
-    await fs.symlink(path.join(repo, 'node_modules'), newAlias, 'junction');
-    const rows = () => [
-      row('T-alias', { description: 'Files: deps-alias/shared.txt\nAcceptance: traverse the shared junction' }),
-      row('T-new', { description: 'Files: deps-alias/new.txt\nAcceptance: create a file through the shared junction' }),
-      row('T-normal'),
-    ];
-    const parallel = fixture(rows(), {}, repo);
-    await assert.rejects(
-      parallel.build({ tasks: ['T-alias', 'T-normal'], worktreeRoot, concurrency: 2 }),
-      /T-alias.*shared-state scope.*deps-alias\/shared\.txt/);
-    await assert.rejects(
-      parallel.build({ tasks: ['T-new', 'T-normal'], worktreeRoot, concurrency: 2 }),
-      /T-new.*shared-state scope.*deps-alias\/new\.txt/);
-    const serial = fixture(rows(), {}, repo);
-    const { leafIds } = await serial.build({ tasks: ['T-new', 'T-normal'], worktreeRoot, concurrency: 1 });
-    assert.deepEqual(leafIds, ['T-new', 'T-normal']);
-  } finally {
-    try { await fs.unlink(alias); } catch { /* already gone */ }
-    try { await fs.unlink(newAlias); } catch { /* already gone */ }
-    await fs.rm(dir, { recursive: true, force: true });
-  }
+// pi-agile-ex4o: junction-alias shared-state refusal is removed with the whole mechanism.
+test('junction-alias leaves build without a shared-state refusal', async () => {
+  const rows = () => [
+    row('T-alias', { description: 'Files: deps-alias/shared.txt\nAcceptance: traverse the shared junction' }),
+    row('T-new', { description: 'Files: deps-alias/new.txt\nAcceptance: create a file through the shared junction' }),
+    row('T-normal'),
+  ];
+  const fx = fixture(rows());
+  const { leafIds } = await fx.build({ tasks: ['T-alias', 'T-new', 'T-normal'], concurrency: 2 });
+  assert.deepEqual(leafIds, ['T-alias', 'T-new', 'T-normal']);
 });
 
 test('explicit task ids are deduplicated and parents are not scheduled', async () => {
@@ -329,20 +270,21 @@ test('the worktree leaf def carries no legacy inline-leaf phases', async (t) => 
   }
 });
 
-test('literal backslash-n in br descriptions does not leak into the baked Files line', async () => {
-  // Real defect (pi-agile-vc3 runs mx66j3qn/mx66mrdx/mx67akjt): an issue description created with
-  // escaped newlines made codeFields yield filesHint "docs/CAMPAIGN.md\n"; the parser must unescape
-  // the literal two-char sequence. On the worktree path the unescaped hint lands in the baked
-  // taskText Files line (the last segment), never with a trailing literal \n.
+// pi-agile-ex4o: no Files line is baked at all; escaped-newline descriptions must not leak
+// literal \n sequences into the taskText Acceptance segment.
+test('literal backslash-n in br descriptions does not leak into the baked taskText', async () => {
   const description = 'The gates path needs evidence.\\n\\nФайлы: docs/CAMPAIGN.md\\nFiles: docs/CAMPAIGN.md\\nAcceptance: one run is recorded where a gate goes red and the leaf merges.';
   const fx = fixture([row('T-a', { description })]);
   const { def } = await fx.build({ tasks: ['T-a'] });
   const taskText = leaves(def)[0].def.args.taskText.default;
-  assert.ok(taskText.endsWith('Files: docs/CAMPAIGN.md'), 'the baked Files line is the unescaped normalized path');
+  const lastLine = taskText.trimEnd().split('\n').pop() ?? '';
+  assert.ok(!lastLine.startsWith('Files:'), 'no Files line is baked as the last segment');
   assert.match(taskText, /Acceptance: one run is recorded where a gate goes red and the leaf merges/);
 });
 
-test('Files: brace groups, markdown lists and quoted tokens normalize to a literal CSV in the leaf taskText', async () => {
+// pi-agile-ex4o: brace-group normalization stays in codeFields for informational readers only;
+// the campaign bakes no Files line.
+test('Files: brace groups never reach the leaf taskText', async () => {
   const description = [
     'Implement a leaf.',
     'Files: docs/{preflight,merge-gate}.mjs,`tests/`; "extensions/other/index.ts"',
@@ -351,32 +293,29 @@ test('Files: brace groups, markdown lists and quoted tokens normalize to a liter
   const fx = fixture([row('T-brace', { description })]);
   const { def } = await fx.build({ tasks: ['T-brace'] });
   const taskText = leaves(def)[0].def.args.taskText.default;
-  assert.ok(taskText.endsWith('Files: docs/preflight.mjs,docs/merge-gate.mjs,tests/,extensions/other/index.ts'),
-    'the baked Files line is the normalized literal CSV');
+  const lastLine = taskText.trimEnd().split('\n').pop() ?? '';
+  assert.ok(!lastLine.startsWith('Files:') && !taskText.includes('docs/preflight.mjs'),
+    'no normalized Files CSV is baked into the leaf taskText');
 });
 
-test('Files: prose that cannot be a path fails the launch, not the leaf gates', async () => {
+// pi-agile-ex4o: unparseable Files prose no longer fails the launch.
+test('Files: prose that cannot be a path no longer fails the launch', async () => {
   const description = 'Files: extensions/pi-agile/{index,status}.ts + tests. Use the normal pipeline.\nAcceptance: still builds';
   const fx = fixture([row('T-prose', { description })]);
-  await assert.rejects(() => fx.build({ tasks: ['T-prose'] }),
-    /unparseable Files: tokens .*Use the normal pipeline/);
+  const { leafIds } = await fx.build({ tasks: ['T-prose'] });
+  assert.deepEqual(leafIds, ['T-prose']);
 });
 
-test('installed hot-path scopes are refused at launch, ordinary paths are allowed', async () => {
-  for (const path of [
+// pi-agile-ex4o: the installed-hot-path launch refusal is removed with the hint mechanism.
+test('installed hot-path Files hints no longer refuse the launch', async () => {
+  for (const p of [
     'docs/plans/taskflow-pilot/mvp/scripts/merge.mjs',
-    'docs/plans/taskflow-pilot/campaign/integration.mjs',
     'extensions/pi-agile/campaign.ts',
-    'docs/plans/taskflow-pilot/mvp/flow.json',
   ]) {
-    const fx = fixture([row('T-hot', { description: `Files: ${path}\nAcceptance: fix the pipeline` })]);
-    await assert.rejects(() => fx.build({ tasks: ['T-hot'] }), (error) =>
-      /leaf T-hot: installed hot-path scope/.test(error.message)
-      && /land it directly on main and run release sync/.test(error.message));
+    const fx = fixture([row('T-hot', { description: `Files: ${p}\nAcceptance: fix the pipeline` })]);
+    const { leafIds } = await fx.build({ tasks: ['T-hot'] });
+    assert.deepEqual(leafIds, ['T-hot'], `${p} must build without a hot-path refusal`);
   }
-  const fx = fixture([row('T-ok', { description: 'Files: tests/foo.test.mjs,docs/plans/taskflow-pilot/campaign/epic-context.mjs\nAcceptance: normal work' })]);
-  const { leafIds } = await fx.build({ tasks: ['T-ok'] });
-  assert.deepEqual(leafIds, ['T-ok']);
 });
 
 test('campaign generator hot path exports every symbol it uses', () => {

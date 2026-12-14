@@ -188,7 +188,7 @@ test('tail scripts receive required environment values or produce them in-run', 
     { script: 'br-owner', phase: 'br-owner', required: ['TF_MVP_TASK_ID'], produced: ['TF_MVP_COMMIT'] },
     { script: 'br-export', phase: 'br-export', required: ['TF_MVP_REPO', 'TF_MVP_TASK_ID'] },
     { script: 'report', phase: 'report', required: ['TF_MVP_WORKTREE_CWD', 'TF_MVP_TASK_ID'] },
-    { script: 'merge', phase: 'merge', required: ['TF_MVP_REPO', 'TF_MVP_WORKTREE_CWD', 'TF_MVP_BRANCH', 'TF_MVP_FILES_HINT'] },
+    { script: 'merge', phase: 'merge', required: ['TF_MVP_REPO', 'TF_MVP_WORKTREE_CWD', 'TF_MVP_BRANCH'] },
   ];
   const phaseById = new Map(flow.phases.map((phase) => [phase.id, phase]));
   for (const contract of contracts) {

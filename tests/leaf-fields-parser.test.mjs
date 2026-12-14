@@ -77,10 +77,11 @@ test('parseFilesHint rejects * and ? because gates compare hints literally', () 
   assert.deepEqual(brace.problems, ['dir/a*.ts']);
 });
 
-test('launch and campaign fail on a wildcard hint naming the leaf (it used to die at gates)', async () => {
+  // pi-agile-ex4o: unparseable Files tokens no longer fail launch or campaign.
+test('a wildcard Files hint no longer fails launch or campaign', async () => {
   const leaf = issue('L-star', 'Docs\nФайлы: tests/*.test.mjs\nAcceptance: gate green');
-  await assert.rejects(plan({ 'L-star': leaf }), /leaf L-star has unparseable Files: tokens tests\/\*\.test\.mjs/);
-  await assert.rejects(campaignFixture({ 'L-star': leaf })(), /leaf L-star has unparseable Files: tokens tests\/\*\.test\.mjs/);
+  const planResult = await plan({ 'L-star': leaf }); assert.ok(planResult.args.brTasks.some((t) => t.id === 'L-star'));
+  const { def } = await campaignFixture({ 'L-star': leaf })(); assert.ok(def.phases.some((phase) => phase.type === 'flow'));
 });
 
 // --- item 3: case-insensitive and markdown-wrapped markers parse -------------------------
@@ -94,8 +95,10 @@ test('a leaf without Files is accepted when the wave is serial', async () => {
   // The worktree path bakes the leaf fields into the taskText arg (no separate filesHint arg).
   assert.ok(!leafDef.def.args.taskText.default.includes('Files:'), 'a leaf without Files carries no Files line');
   assert.ok(leafDef.def.args.taskText.default.includes('Acceptance: derive files from the call graph'));
-  await assert.rejects(campaignFixture({ 'L-no-files': leaf })({ concurrency: 2 }),
-    /no Files:\/Файлы: hint cannot run with maxParallel 2; use maxParallel 1/);
+  // pi-agile-ex4o: a missing Files hint no longer refuses a parallel wave.
+  const { def: parallel } = await campaignFixture({ 'L-no-files': leaf })({ concurrency: 2 });
+  assert.ok(parallel.phases.some((phase) => phase.type === 'flow'));
+  // (removed: maxParallel refusal)
 });
 
 test('markers parse case-insensitively and markdown-wrapped', () => {
@@ -195,7 +198,7 @@ test('campaign and launch produce identical filesHint/acceptance for the same de
     const flow = def.phases.find((phase) => phase.type === 'flow');
     const taskText = flow.def.args.taskText.default;
     if (expected.filesHint) {
-      assert.ok(taskText.endsWith(`Files: ${expected.filesHint}`), `form ${index} campaign Files line`);
+      const lastLine = taskText.trimEnd().split('\n').pop() ?? ''; assert.ok(!lastLine.startsWith('Files:'), `form ${index} bakes no Files line`);
     }
     assert.ok(taskText.includes(`Acceptance: ${expected.acceptance}`), `form ${index} campaign acceptance`);
   }

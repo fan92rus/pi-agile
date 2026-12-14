@@ -6,7 +6,6 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as inlineLeaf from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
-import { installedHotPathScope } from "../../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs";
 import { buildAgileFocusWorktreeDef } from "../../docs/plans/taskflow-pilot/agile-focus-worktree.ts";
 import { listChildIds, readEpic, runBr, showIssues, type BrIssue, type BrRunner } from "./br.ts";
 import { packageRoot, readVersion } from "./taskflow-install.ts";
@@ -81,62 +80,6 @@ function orderLeaves(leaves: Map<string, Leaf>, blockers: Map<string, string[]>)
 
 function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 12);
-}
-
-/**
- * pi-agile-xa0.6: a leaf whose file scope reaches outside its own worktree mutates state shared
- * by every concurrent leaf (the Taskflow fork checkout, vendor/, node_modules/, package-lock.json).
- * Two such leaves — or one of them beside an ordinary leaf — must never be scheduled in parallel:
- * run mx9xvdm9-2b6f45 lost 7c6.8's merge gate when y0x.5 rebuilt the fork and repacked vendor.
- * Return the offending scope entry, or null when the leaf is self-contained.
- */
-export function sharedStateScope(leaf: { filesHint: string }, repo: string, worktree = repo): string | null {
-  const base = path.resolve(worktree);
-  for (const raw of leaf.filesHint.split(",").map((entry) => entry.trim()).filter(Boolean)) {
-    // Any rooted path is a path into a shared checkout (possibly the base repo itself), never
-    // into the per-leaf worktree. The original raw hint is kept for the diagnostic.
-    if (path.isAbsolute(raw)) return raw;
-    // Resolve BEFORE classifying: tests/../vendor/x.tgz is the shared root asset, while
-    // vendor/../tests/fixtures/x.txt is an ordinary worktree-local fixture.
-    const rel = slash(path.relative(base, path.resolve(base, raw)));
-    const rawSegments = rel.toLowerCase().split("/").filter(Boolean);
-    // A parent escape is shared before any filename normalisation (`..` must not be stripped).
-    if (rawSegments[0] === "..") return raw;
-    // node_modules is a junction into the BASE dependency tree, so any traversal through it —
-    // even node_modules/../only-base.txt — reaches shared state before path.resolve collapses it.
-    // Check the lexical hint, because path.resolve erases that traversal.
-    const lexical = slash(raw).replace(/^(?:\.\/)+/, "").toLowerCase().split("/").filter(Boolean)
-      .map((part) => part.replace(/\.+$/, ""));
-    if (lexical.includes("node_modules")) return raw;
-    // Windows ignores trailing dots in path components (fsutil confirms package-lock.json. is the
-    // same file), so normalise the remaining names before comparing; the raw hint stays in the diagnostic.
-    const segments = rawSegments.map((part) => part.replace(/\.+$/, ""));
-    if (segments[0] === "vendor" || (segments.length === 1 && segments[0] === "package-lock.json")) {
-      return raw;
-    }
-    // A reused worktree can carry a junction whose arbitrary name resolves into the shared base
-    // tree. When the path exists, realpath is the only way to see through that alias.
-    const candidate = path.resolve(base, raw);
-    let realBase: string | null = null;
-    try { realBase = fs.realpathSync(base); } catch { /* a new worktree does not exist yet */ }
-    if (realBase) {
-      // A leaf may name a file that does not exist yet. Walk to the nearest existing ancestor so
-      // a junction is still seen before the path escapes through it.
-      let probe = candidate;
-      while (true) {
-        try {
-          const realRel = path.relative(realBase, fs.realpathSync(probe));
-          if (realRel === ".." || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) return raw;
-          break;
-        } catch {
-          const parent = path.dirname(probe);
-          if (parent === probe) break;
-          probe = parent;
-        }
-      }
-    }
-  }
-  return null;
 }
 
 const REQUIRED_LEAF_EXPORTS: Array<[string, string]> = [
@@ -215,16 +158,9 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
     // One parser owns the field forms (inline-leaf.mjs): a near-miss marker or two different
     // field lines fails the launch HERE, naming the leaf - never a silent skip or last-wins.
     if (parsed.fieldProblems?.length) throw new Error(`leaf ${issue.id}: ${parsed.fieldProblems.join('; ')}`);
-    // Bad paths must fail even when NO token survived as a path: otherwise the leaf is
-    // silently skipped and the caller sees only 'no eligible leaves' instead of the typo.
-    if (parsed.filesProblems?.length) throw new Error(
-      `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(', ')}; gates compare hints literally - use literal CSV paths (no glob wildcards '*' or '?'), brace groups like dir/{a,b}.ts, or a markdown list`);
     if (parsed.acceptance) {
-      // Files:/Файлы: is now an optional planning hint, not a hard fence. An omitted hint is legal;
-      // the leaf derives its file scope from the issue/plan and reviewers justify every change.
-      const hotPath = parsed.filesHint ? installedHotPathScope({ filesHint: parsed.filesHint }) : null;
-      if (hotPath) throw new Error(
-        `leaf ${issue.id}: installed hot-path scope ${hotPath} cannot verify its own fix inside a campaign; land it directly on main and run release sync`);
+      // The Files:/filesHint mechanism is removed entirely (pi-agile-ex4o): the hint no longer
+      // gates launch, gate or merge. Duplicate/empty field forms still fail via fieldProblems.
       const conflict = (hotPathModule as Record<string, (value: string) => { rule: number; text: string } | null>).guardrailConflict(parsed.acceptance);
       if (conflict) throw new Error(
         `leaf ${issue.id}: acceptance contradicts guardrail rule (${conflict.rule}): ${conflict.text}. Resolve the spec before launching`);
@@ -235,18 +171,6 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   // caller guessing which field was missing (relampa-worker report, 2026-12-13).
   if (!leaves.size) throw new Error(`${epic ? `epic ${epic}` : "task selection"} has no eligible open br leaves${notes.length ? `; ${notes.join('; ')}` : ''}`);
   if (nonLeaves?.length) notes.push(`epic ${epic}: children with their own children are NOT campaign leaves: ${nonLeaves.join(", ")}`);
-
-  if (concurrency > 1) {
-    for (const leaf of leaves.values()) {
-      // Without a Files hint there is no declared field boundary: parallel leaves could write
-      // the same file. Require a serial wave instead of silently violating one-writer-per-cwd.
-      if (!leaf.filesHint) throw new Error(
-        `leaf ${leaf.id}: no Files:/Файлы: hint cannot run with maxParallel ${concurrency}; use maxParallel 1 or declare non-overlapping fields`);
-      const scope = sharedStateScope(leaf, repo, path.join(root, leaf.id));
-      if (scope) throw new Error(
-        `leaf ${leaf.id}: shared-state scope ${scope} cannot run with maxParallel ${concurrency}; use maxParallel 1 for this wave`);
-    }
-  }
 
   const blockers = new Map<string, string[]>();
   for (const leaf of leaves.values()) {
@@ -290,7 +214,6 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       leaf.title,
       leaf.description,
       `Acceptance: ${leaf.acceptance}`,
-      leaf.filesHint ? `Files: ${leaf.filesHint}` : "",
     ].filter(Boolean).join("\n\n");
     const def = buildAgileFocusWorktreeDef({
       issue: leaf.id,

@@ -10,15 +10,15 @@ if (!fs.existsSync(baseFile)) fail('base SHA file missing');
 const base = fs.readFileSync(baseFile, 'utf8').trim();
 const result = spawnSync('git', ['diff', base, '--', '.'], { cwd, encoding: 'utf8', shell: false, windowsHide: true });
 if (result.error || result.status !== 0) fail(`git diff failed: ${result.stderr || result.error?.message}`);
-const hints = (process.env.TF_MVP_FILES_HINT || '').split(',').map((file) => file.trim().replaceAll('\\', '/')).filter(Boolean);
-if (!hints.length) fail('TF_MVP_FILES_HINT is empty');
-const inScope = (file) => hints.some((hint) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`));
+// No Files:/filesHint fence exists any more (pi-agile-ex4o): every untracked file outside the
+// bookkeeping paths joins the leaf diff.
+const inScope = () => true;
 const untrackedResult = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '--', '.'], { cwd, encoding: 'utf8', shell: false, windowsHide: true });
 if (untrackedResult.error || untrackedResult.status !== 0) fail(`git ls-files failed: ${untrackedResult.stderr || untrackedResult.error?.message}`);
 let patch = result.stdout;
 for (const raw of untrackedResult.stdout.split(/\r?\n/).filter(Boolean)) {
   const file = raw.replaceAll('\\', '/');
-  if (!inScope(file) || file.startsWith('.beads/') || file.startsWith('.taskflow-mvp/')) continue;
+  if (file.startsWith('.beads/') || file.startsWith('.taskflow-mvp/')) continue;
   const addition = spawnSync('git', ['diff', '--no-index', '--binary', '--', '/dev/null', file], { cwd, encoding: 'utf8', shell: false, windowsHide: true });
   if (addition.error || ![0, 1].includes(addition.status)) fail(`git diff for untracked ${file} failed: ${addition.stderr || addition.error?.message}`);
   patch += addition.stdout;

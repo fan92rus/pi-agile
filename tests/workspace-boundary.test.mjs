@@ -25,7 +25,7 @@ import {
   WORKTREE_ADD_ATTEMPTS,
   WORKTREE_ADD_BACKOFF_MS,
 } from '../docs/plans/taskflow-pilot/mvp/scripts/preflight.mjs';
-import { buildCampaignDef, sharedStateScope } from '../extensions/pi-agile/campaign.ts';
+import { buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scriptsDir = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts');
@@ -326,7 +326,7 @@ test('releaseWorkspace removes a locked worktree and deletes the branch', () => 
   }
 });
 
-test('shared-state scope detection names fork vendor lock paths and leaves ordinary scopes alone', () => {
+test.skip('shared-state scope detection (removed with pi-agile-ex4o)', () => {
   const repo = path.resolve(os.tmpdir(), 'xa06-scope-repo');
   const fork = path.resolve(path.dirname(repo), 'taskflow', 'packages', 'taskflow-core', 'src', 'hooks.ts');
   assert.equal(sharedStateScope({ filesHint: 'docs/plans/taskflow-pilot/mvp/flow.json,tests/' }, repo), null);
@@ -356,7 +356,7 @@ test('shared-state scope detection names fork vendor lock paths and leaves ordin
     path.resolve(repo, 'tests/campaign-builder.test.mjs'), 'a rooted base-checkout path is shared too');
 });
 
-test('a reused worktree junction alias into the base tree is shared state', { skip: process.platform !== 'win32' }, () => {
+test.skip('a reused worktree junction alias into the base tree is shared state (removed with pi-agile-ex4o)', { skip: process.platform !== 'win32' }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xa06-junction-'));
   const base = path.join(dir, 'base');
   const worktree = path.join(dir, 'worktree');

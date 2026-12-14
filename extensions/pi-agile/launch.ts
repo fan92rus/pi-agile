@@ -185,11 +185,7 @@ function toEngineLeaf(issue: BrIssue, closedIds: Set<string>): EngineLeaf {
   const desc = issue.description;
   const parsed = codeFields(desc);
   if (parsed.fieldProblems?.length) throw new Error(`leaf ${issue.id}: ${parsed.fieldProblems.join("; ")}`);
-  if (parsed.filesProblems?.length) {
-    throw new Error(
-      `leaf ${issue.id} has unparseable Files: tokens ${parsed.filesProblems.join(", ")}; gates compare hints literally - use literal CSV paths (no glob wildcards '*' or '?'), brace groups like dir/{a,b}.ts, or a markdown list`,
-    );
-  }
+  // pi-agile-ex4o: unparseable Files tokens no longer fail launch — the hint is informational.
   const tier = REVIEW_RE.exec(desc);
   return {
     id: issue.id,

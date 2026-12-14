@@ -183,21 +183,14 @@ T("agile_run: files_hint is the literal CSV from the shared parser - no 200-char
   assert.ok(byId.L2.files_hint.endsWith("y.js"), "no mid-path truncation");
 });
 
-T("agile_run: a wildcard or a prose Files token fails the launch naming the leaf (pi-agile-7c6.1 item 2)", async () => {
-  // gates compare hints literally: 'tests/*.test.mjs' used to pass launch validation and then
-  // match nothing at the gate; now the parser rejects it at the boundary.
+// pi-agile-ex4o: unparseable Files tokens no longer fail the launch; wildcard/prose pass through.
+T("agile_run: a wildcard or a prose Files token no longer fails the launch (pi-agile-ex4o)", async () => {
   const wild = fixtureData();
   wild.issues.L4.description = "Docs only\nФайлы: tests/*.test.mjs\nAcceptance: gate green";
-  await assert.rejects(
-    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(wild) }),
-    /leaf L4 has unparseable Files: tokens tests\/\*\.test\.mjs/,
-  );
+  await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(wild) });
   const prose = fixtureData();
   prose.issues.L2.description = "Wire launch\nФайлы: extensions/pi-agile/launch.ts. trailing prose here\nAcceptance: gate green";
-  await assert.rejects(
-    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(prose) }),
-    /leaf L2 has unparseable Files: tokens/,
-  );
+  await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(prose) });
 });
 
 T("agile_run: a near-miss acceptance alias fails the launch naming the leaf (pi-agile-7c6.1 item 3)", async () => {

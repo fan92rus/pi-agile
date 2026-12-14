@@ -12,7 +12,9 @@
 //                  scope is not fenced (the issue/plan and reviewers justify every change)
 
 export const PIPELINE_IGNORED = ['.beads/'];
-export const PIPELINE_FORBIDDEN = ['.taskflow-mvp/'];
+// node_modules stays forbidden: with no Files: fence every untracked path would be committed,
+// and a junction-territory file must never ride a leaf commit.
+export const PIPELINE_FORBIDDEN = ['.taskflow-mvp/', 'node_modules/'];
 
 export function normalizePath(file) {
   return String(file).replaceAll('\\', '/').replace(/^\.\//, '');
@@ -38,14 +40,14 @@ export function inScope(file, hints) {
 }
 
 /**
- * @param {{changed: string[], hints: string[], ignored?: string[], forbidden?: string[]}} input
- * @returns {{scoped: string[], ignored: string[], forbidden: string[], outOfScope: string[]}}
- *   Every input path appears in exactly one bucket.
+ * @param {{changed: string[], hints?: string[], ignored?: string[], forbidden?: string[]}} input
+ * @returns {{scoped: string[], ignored: string[], forbidden: string[]}}
+ *   Every input path appears in exactly one bucket. There is no scope fence: every non-ignored,
+ *   non-forbidden change is scoped (pi-agile-ex4o — the Files:/filesHint mechanism is removed).
  */
-export function classifyChanges({ changed, hints, ignored = PIPELINE_IGNORED, forbidden = PIPELINE_FORBIDDEN }) {
-  const buckets = { scoped: [], ignored: [], forbidden: [], outOfScope: [] };
+export function classifyChanges({ changed, hints = [], ignored = PIPELINE_IGNORED, forbidden = PIPELINE_FORBIDDEN }) {
+  const buckets = { scoped: [], ignored: [], forbidden: [] };
   const seen = new Set();
-  const cleanHints = (hints || []).map(normalizePath).filter(Boolean);
   for (const raw of changed || []) {
     const file = normalizePath(raw);
     const key = comparePath(file);
@@ -55,12 +57,8 @@ export function classifyChanges({ changed, hints, ignored = PIPELINE_IGNORED, fo
       buckets.ignored.push(file);
     } else if (forbidden.some((prefix) => sameRawPrefix(comparePath(file), comparePath(prefix)))) {
       buckets.forbidden.push(file);
-    } else if (!cleanHints.length || inScope(file, cleanHints)) {
-      // No declared Files hint means no hard fence: the leaf derives its scope from the issue
-      // and the approved plan. Forbidden/ignored paths above remain absolute boundaries.
-      buckets.scoped.push(file);
     } else {
-      buckets.outOfScope.push(file);
+      buckets.scoped.push(file);
     }
   }
   return buckets;
@@ -69,6 +67,5 @@ export function classifyChanges({ changed, hints, ignored = PIPELINE_IGNORED, fo
 /** A single message for both scripts, so a leaf sees the same words at gate time and merge time. */
 export function describeChangeSetProblem(buckets) {
   if (buckets.forbidden.length) return `forbidden changed file: ${buckets.forbidden.join(', ')}`;
-  if (buckets.outOfScope.length) return `file outside filesHint: ${buckets.outOfScope.join(', ')}`;
   return null;
 }

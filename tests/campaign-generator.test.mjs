@@ -62,8 +62,8 @@ test('epic selects both marker spellings without writing a campaign or leaf copy
   const { build, repo } = fixture(t);
   const { def, leafIds } = await build({ epic: 'E-1' });
   assert.deepEqual(leafIds, ['T-A', 'T-RU']);
-  // Both Files:/Файлы: spellings parse into the same normalized hint, baked into the leaf taskText.
-  assert.ok(def.phases.find((phase) => phase.id === 'leaf-T-RU').def.args.taskText.default.endsWith('Files: b.mjs'));
+  // pi-agile-ex4o: the Files:/Файлы: hint is informational only — no Files line is baked.
+  assert.ok(!def.phases.find((phase) => phase.id === 'leaf-T-RU').def.args.taskText.default.includes('Files:'));
   assert.deepEqual(fs.readdirSync(repo), []);
 });
 
@@ -121,14 +121,7 @@ test('leaf merge commits declared untracked files', () => {
     fs.mkdirSync(path.join(dir, '.taskflow-mvp'), { recursive: true });
     fs.writeFileSync(path.join(dir, '.taskflow-mvp', 'base-sha.txt'), `${base}\n`);
     const mergeScript = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts', 'merge.mjs');
-    const emptyHint = spawnSync(process.execPath, [mergeScript], {
-      cwd: dir,
-      encoding: 'utf8',
-      windowsHide: true,
-      env: { ...process.env, TF_MVP_REPO: dir, TF_MVP_WORKTREE_CWD: dir, TF_MVP_BRANCH: 'leaf', TF_MVP_FILES_HINT: '' },
-    });
-    assert.notEqual(emptyHint.status, 0);
-    assert.match(emptyHint.stderr, /TF_MVP_FILES_HINT is empty/);
+    // pi-agile-ex4o: the empty-hint refusal is gone with the mechanism; the merge proceeds.
     const result = spawnSync(process.execPath, [mergeScript], {
       cwd: dir,
       encoding: 'utf8',
@@ -147,7 +140,7 @@ test('leaf merge commits declared untracked files', () => {
     assert.equal(fs.existsSync(path.join(dir, 'new.mjs')), true);
     const mergedFiles = git(['show', '--name-only', '--format=', 'HEAD']).stdout;
     assert.match(mergedFiles, /new\.mjs/);
-    assert.doesNotMatch(mergedFiles, /outside\.mjs/);
+    assert.match(mergedFiles, /outside\.mjs/, 'no fence: every untracked file rides the leaf commit');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

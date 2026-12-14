@@ -29,12 +29,9 @@ const base = fs.readFileSync(baseFile, 'utf8').trim();
 const diff = git(['diff', '--name-only', base, '--', '.']);
 if (diff.error || diff.status !== 0) fail(`git diff failed: ${diff.stderr || diff.error?.message}`);
 const files = diff.stdout.split(/\r?\n/).filter(Boolean).map(s => s.replaceAll('\\', '/'));
-const hints = (process.env.TF_MVP_FILES_HINT || '').split(',').map(s => s.trim().replaceAll('\\', '/')).filter(Boolean);
-if (!hints.length) fail('TF_MVP_FILES_HINT is empty');
-// One rule, shared with merge.mjs: `.beads/` is br's own side effect (it re-exports issues.jsonl on
-// every invocation, including the planner's reads), `.taskflow-mvp/` is the leaf's bookkeeping and
-// never part of a change set, everything else must be inside the Files hint.
-const changeSet = classifyChanges({ changed: files, hints });
+// No Files:/filesHint fence exists any more (pi-agile-ex4o): only the absolute boundaries
+// (.beads/, .taskflow-mvp/) and forbidden paths are still judged here.
+const changeSet = classifyChanges({ changed: files });
 const changeProblem = describeChangeSetProblem(changeSet);
 if (changeProblem) fail(changeProblem);
 const commits = git(['rev-list', '--count', `${base}..HEAD`]);

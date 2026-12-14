@@ -256,14 +256,12 @@ try {
   const baseDependencies = dependencyTreeEntries(repo);
   const tracked = restoreBeadsArtifacts({ worktree, baseSha });
   const untracked = run(['ls-files', '--others', '--exclude-standard', '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
-  const hints = (process.env.TF_MVP_FILES_HINT || '').split(',').map((file) => file.trim().replaceAll('\\', '/')).filter(Boolean);
-  if (!hints.length) throw new Error('TF_MVP_FILES_HINT is empty');
   // Same rule the gate enforced before review (lib/change-set.mjs), so a leaf cannot pass the gate
-  // and then die at the merge over the same file set.
-  const trackedSet = classifyChanges({ changed: tracked, hints });
+  // and then die at the merge over the same file set. No Files: fence exists any more (pi-agile-ex4o).
+  const trackedSet = classifyChanges({ changed: tracked });
   const trackedProblem = describeChangeSetProblem(trackedSet);
   if (trackedProblem) throw new Error(`tracked ${trackedProblem}`);
-  const untrackedSet = classifyChanges({ changed: untracked, hints });
+  const untrackedSet = classifyChanges({ changed: untracked });
   // Untracked leaf bookkeeping (`.taskflow-mvp/*`) is normal — it is simply never added. Only what
   // the merge would actually commit has to obey the rule.
   const changed = [...new Set([...trackedSet.scoped, ...untrackedSet.scoped])];
