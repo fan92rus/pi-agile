@@ -54,5 +54,8 @@ export function parseCommand(command) {
   const SHIMS = new Set(['npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'corepack']);
   const base = executable.replace(/\.cmd$/i, '');
   const resolved = process.platform === 'win32' && SHIMS.has(base.toLowerCase()) ? `${base}.cmd` : executable;
-  return { executable: resolved, args, useShell: process.platform === 'win32' && resolved.toLowerCase().endsWith('.cmd') };
+  // A chained command (`cargo test && cd web && npm test`) is ONE string but needs a shell:
+  // without one the separators and `cd` land in argv (observed: cargo rejected argument 'cd').
+  const hasChain = args.some((arg) => arg === '&&' || arg === ';' || arg === '|');
+  return { executable: resolved, args, useShell: hasChain || (process.platform === 'win32' && resolved.toLowerCase().endsWith('.cmd')) };
 }

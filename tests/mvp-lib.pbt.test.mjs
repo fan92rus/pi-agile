@@ -104,6 +104,16 @@ test('a parsed command round-trips tokens and never drops one', () => {
   }), { numRuns: RUNS });
 });
 
+test('a chained command forces the shell so separators and cd never land in argv', () => {
+  // Observed 2026-12-14 (browser4agent leaf gate): `cargo test && cd extension && npx ...`
+  // was spawned without a shell and cargo rejected argument 'cd'.
+  const chained = parseCommand('cargo test && cd extension && npx extension build --browser chrome');
+  assert.equal(chained.useShell, true);
+  const plain = parseCommand('npm run test:unit');
+  assert.equal(plain.useShell, true); // win32 .cmd shim
+  assert.equal(parseCommand('node --test tests/x.test.mjs').useShell, false);
+});
+
 test('quoting is preserved and broken quoting is reported, not swallowed', () => {
   fc.assert(fc.property(fc.string({ maxLength: 20 }), (raw) => {
     const inner = raw.replaceAll('"', '');
