@@ -49,7 +49,7 @@ const EXPECTED_IDS = [
 const BASE_IDS = ["plan-author", "plan-review", "work-author", "work-gates", "work-review", "final"];
 const EXPECTED_ARGS = [
   "issue", "repoCwd", "worktreeCwd", "blockerDir", "gateCommand",
-  "openspecSlug", "taskText", "flowSource", "planSeed", "mergeModel", "push",
+  "openspecSlug", "taskText", "flowSource", "planSeed", "mergeModel", "push", "allowNoWork",
   "epicBranch", "epicWorktree", "epicLock",
 ];
 const EXPECTED_WITH = {

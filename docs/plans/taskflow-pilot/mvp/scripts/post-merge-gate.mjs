@@ -21,6 +21,11 @@ const GATE_MAX_ATTEMPTS = 3;
 // Bounded git calls (script-audit MED): the gate phase holds its own lock; a hung git must not
 // pin it until the engine script cap.
 const GIT_TIMEOUT_MS = 30_000;
+function runAllow(args, cwd) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
+  if (r.error) throw r.error;
+  return r;
+}
 const GATE_TIMEOUT_MS = Number(process.env.TF_MVP_GATE_TIMEOUT_MS) > 0 ? Number(process.env.TF_MVP_GATE_TIMEOUT_MS) : 1_500_000;
 function run(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
@@ -64,7 +69,12 @@ try {
   }
   const headRepo = epicPath && resolve(epicPath) !== gateCwd ? epicPath : gateCwd;
   const head = run(['rev-parse', 'HEAD'], headRepo);
-  if (head !== sha) throw new Error(`merge-target HEAD (${head}) differs from the merge handoff (${sha}); the merged tree is not at the handoff SHA`);
+  // M9 (audit r4): strict HEAD equality reds a correctly merged leaf whenever a sibling landed on
+  // top between focus-merge and this gate — the phases release the merge lock in between, so no
+  // lock choice closes that gap. Verify our handoff is an ANCESTOR of the tip instead: the work
+  // landed; anything stacked above it passed its own gate before landing.
+  const ancestor = runAllow(['merge-base', '--is-ancestor', sha, 'HEAD'], headRepo);
+  if (ancestor.status !== 0) throw new Error(`merge handoff (${sha}) is not an ancestor of merge-target HEAD (${head}); the merged work did not land`);
   // The gate command is repo-relative (campaign.ts validates this at launch), so spawning it with
   // cwd = merge target lands it on the merged tree in both modes — no runtime path rewriting.
   // merge-queue-gates (design Decision 1): the prepare-time base stamp is the only moved-main

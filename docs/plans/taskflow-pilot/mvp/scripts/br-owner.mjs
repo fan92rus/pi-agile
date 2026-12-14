@@ -35,7 +35,10 @@ try {
   if (diffStat.error || diffStat.status !== 0) throw new Error('merge diff could not be read; refusing to close issue');
   const workFiles = diffStat.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
     .filter((f) => !NON_WORK_PREFIXES.some((p) => f.startsWith(p)));
-  if (workFiles.length === 0) throw new Error('merge carries no implementation work; refusing to close issue');
+  if (workFiles.length === 0 && process.env.TF_MVP_ALLOW_NO_WORK !== '1') {
+    throw new Error('merge carries no implementation work; refusing to close issue');
+  }
+  if (workFiles.length === 0) console.log(`BR OWNER: substance guard skipped by TF_MVP_ALLOW_NO_WORK=1 for ${id}`);
   try {
     runBr(['close', id, '--transition-comment', `taskflow MVP: ${commit}`], { repo });
   } catch (error) {

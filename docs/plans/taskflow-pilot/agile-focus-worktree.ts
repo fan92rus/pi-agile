@@ -69,6 +69,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
       planSeed: { default: "", description: "Authoritative planning seed from prior review and owner decisions" },
       mergeModel: { description: "Explicit model id for the merge agent" },
       push: { type: "boolean", default: false, description: "Opt-in publication; false maps to TF_MVP_PUSH=0" },
+      allowNoWork: { type: "boolean", default: false, description: "M3: this leaf is a spec/docs-only task by design; skips the br-owner substance guard (default strict)" },
       epicBranch: { description: "Epic branch the leaf is cut from (epic campaigns only; absent for tasks/direct)" },
       epicWorktree: { type: "path", description: "Epic worktree the leaf merges into (epic campaigns only)" },
       epicLock: { description: "Per-epic merge lock path (epic campaigns only)" },
@@ -149,6 +150,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         // Epic campaigns merge into the epic branch in the epic worktree: br-owner must validate the
         // handoff SHA there, not against base HEAD (same pointer focus-merge/post-merge-gate use).
         input.epicBranch ? `TF_MVP_MERGE_REPO={args.epicWorktree}` : '',
+        `TF_MVP_ALLOW_NO_WORK=${input.allowNoWork === true ? 1 : 0}`,
         `TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock`,
       ].filter((entry) => entry !== '')),
       // Push is a named opt-in gate (agile-focus-worktree 4.4): baked at build time from the `push`

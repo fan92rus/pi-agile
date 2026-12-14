@@ -20,16 +20,26 @@ import {
 // Bounded git calls (script-audit MED): a hung git under the merge lock would cascade into
 // sibling leaves' withLock timeouts; preflight caps ordinary git calls at 30 s for the same reason.
 const GIT_TIMEOUT_MS = 30_000;
+// relampa class-1/3: two environment-level git-spawn failures on this phase (ENOENT, then
+// ETIMEDOUT) under parallel campaigns — spawn-level errors are transient; retry with backoff
+// instead of killing a leaf whose work and gates are already green.
+const SPAWN_RETRY_CODES = new Set(['ETIMEDOUT', 'EAGAIN', 'EBUSY', 'EMFILE', 'ENFILE']);
+function sleepSync(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+function spawnGit(args, cwd) {
+  for (let attempt = 0; ; attempt++) {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
+    if (!r.error || attempt >= 2 || !SPAWN_RETRY_CODES.has(r.error.code)) return r;
+    sleepSync(1000 * (attempt + 1));
+  }
+}
 function run(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
+  const r = spawnGit(args, cwd);
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error((r.stderr || r.stdout || `git exited ${r.status}`).trim());
   return r.stdout.trim();
 }
 function runAllow(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
-  if (r.error) throw r.error;
-  return r;
+  return spawnGit(args, cwd);
 }
 
 /**

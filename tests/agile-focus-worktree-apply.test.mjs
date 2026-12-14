@@ -160,7 +160,7 @@ test('post-merge-gate verifies HEAD in TF_MVP_MERGE_REPO for an epic campaign, n
   // Without the epic-repo pointer the same handoff must fail: base HEAD != handoff (tasks/direct unchanged).
   const direct = runPhase('post-merge-gate', fx, epicPairs.filter((p) => !p.startsWith('TF_MVP_MERGE_REPO=')), fx.repo);
   assert.notEqual(direct.status, 0, 'without TF_MVP_MERGE_REPO the gate checks the base repo and must refuse');
-  assert.match(direct.stderr, /differs from the merge handoff/);
+  assert.match(direct.stderr, /is not an ancestor of merge-target HEAD/);
 });
 
 test('a red gate fails the phase before any br close and keeps the log', (t) => {

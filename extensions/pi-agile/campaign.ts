@@ -25,6 +25,8 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
   mergeModel?: string;
   concurrency?: number;
   worktreeRoot?: string;
+  /** M3 (audit r4): spec/docs-only leaves opt out of the br-owner substance guard; default strict. */
+  allowNoWork?: boolean;
   /** Diagnostic run: record reviewer tool calls in Pi session transcripts. */
   debug?: boolean;
 };
@@ -300,6 +302,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       flowSource,
       mergeModel,
       push: false,
+      allowNoWork: input.allowNoWork === true,
       epicBranch,
       epicWorktree,
       epicLock,
