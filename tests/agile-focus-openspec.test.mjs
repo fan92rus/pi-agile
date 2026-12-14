@@ -53,11 +53,12 @@ const EXPECTED_PHASES = [
   "work-author",
   "work-gates",
   "work-review",
+  "persist-verdict",
   "final",
 ];
 const REVIEW_IDS = ["plan-review", "work-review"];
 
-test("agile-focus keeps six phases and no approval phase", () => {
+test("agile-focus keeps seven phases and no approval phase", () => {
   assert.deepEqual(phaseIds, EXPECTED_PHASES);
   assert.equal(sourceFlow.phases.some((candidate) => candidate.type === "approval"), false);
   assert.equal(phaseIds.some((id) => /approv/i.test(id)), false);

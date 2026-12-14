@@ -46,7 +46,7 @@ const EXPECTED_IDS = [
   "worktree-prepare", "focus", "merge-agent", "focus-merge",
   "post-merge-gate", "br-owner", "br-export", "report", "cleanup",
 ];
-const BASE_IDS = ["plan-author", "plan-review", "work-author", "work-gates", "work-review", "final"];
+const BASE_IDS = ["plan-author", "plan-review", "work-author", "work-gates", "work-review", "persist-verdict", "final"];
 const EXPECTED_ARGS = [
   "issue", "repoCwd", "worktreeCwd", "blockerDir", "gateCommand",
   "openspecSlug", "taskText", "flowSource", "planSeed", "mergeModel", "push", "allowNoWork",
@@ -187,6 +187,25 @@ test("source agile-focus.json parses and verifies for the nested composition", (
   assert.deepEqual(parsed.phases.map((entry) => entry.id), BASE_IDS);
   const result = verifyTaskflow(parsed, { resolveFlow: (name) => name === "agile-focus" ? parsed : undefined });
   assert.deepEqual({ ok: result.ok, issues: result.issues }, { ok: true, issues: [] });
+});
+
+// self-healing-leaf-workspaces Fix 3 (owner decision 2026-12-14): the nested base flow persists the
+// work-review verdict JSON into the worktree immediately after the review phase. The binding must
+// be the same-flow {steps.work-review.json} reference — a declared phase id, never an unknown one.
+test("persist-verdict sits after work-review and binds the work-review verdict through phase-runner", () => {
+  const ids = baseFlow.phases.map((entry) => entry.id);
+  const idx = ids.indexOf("work-review");
+  assert.ok(idx >= 0 && ids[idx + 1] === "persist-verdict", "persist-verdict sits immediately after work-review");
+  const persist = baseFlow.phases[idx + 1];
+  assert.equal(persist.type, "script");
+  assert.deepEqual(persist.dependsOn, ["work-review"]);
+  assert.equal(persist.run[0], "node", "persist-verdict: direct node invocation");
+  assert.ok(persist.run[1].endsWith("mvp/scripts/phase-runner.mjs"), "persist-verdict: existing phase-runner adapter, portable path");
+  assert.equal(persist.run[2], "persist-verdict", "persist-verdict: planned phase name");
+  assert.ok(persist.run.includes("TF_MVP_VERDICT_JSON={steps.work-review.json}"), "persist-verdict binds the same-flow work-review verdict reference");
+  assert.ok(persist.run.some((part) => part === "TF_MVP_WORKTREE_CWD={args.issueCwd}"), "persist-verdict targets the issue worktree from args");
+  const final = baseFlow.phases.find((entry) => entry.id === "final");
+  assert.ok(final.dependsOn.includes("persist-verdict"), "final waits for the persisted verdict");
 });
 
 const focusInput = {

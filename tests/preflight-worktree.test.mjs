@@ -466,3 +466,75 @@ test('repo-setup-check: fails with a skill pointer when .taskflow/setup.sh is mi
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// --- self-healing-leaf-workspaces Fix 1 (owner decision 2026-12-14) ------------------------------
+// A reused leaf worktree pinned to a stale base (zero commits beyond origin/main) reds the
+// in-worktree gate: observed 2026-12-14 the worktree base sat two commits behind main and the
+// leaf died on a reviewer block caused only by the outdated base. The reuse path must reset such
+// a clean zero-ahead reuse onto the fresh origin/main tip; a branch carrying real work stays
+// untouched. Fixtures above (salvage test, T4-T9) declare no remote, so they keep exercising the
+// unchanged salvage-and-repoint path.
+
+function initRepoWithOrigin(dir) {
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(repo, { recursive: true });
+  const git = (args, cwd = repo) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+  const origin = path.join(dir, 'origin.git');
+  assert.equal(git(['init', '-q']).status, 0);
+  assert.equal(git(['init', '-q', '--bare', origin]).status, 0);
+  git(['config', 'user.email', 'test@example.com']);
+  git(['config', 'user.name', 'Test']);
+  fs.writeFileSync(path.join(repo, 'base.txt'), 'base\n');
+  assert.equal(git(['add', '.']).status, 0);
+  assert.equal(git(['commit', '-qm', 'base']).status, 0);
+  git(['branch', '-M', 'main']);
+  assert.equal(git(['remote', 'add', 'origin', origin]).status, 0);
+  assert.equal(git(['push', '-q', '-u', 'origin', 'main']).status, 0);
+  return { repo, git, shaA: git(['rev-parse', 'HEAD']).stdout.trim() };
+}
+
+test('self-heal: a clean reuse with zero commits ahead of origin/main resets onto the fresh main tip', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-selfheal-'));
+  try {
+    const { repo, git, shaA } = initRepoWithOrigin(dir);
+    // Main moves forward after the worktree was cut: origin/main advances to shaB while the leaf
+    // branch stays at shaA with zero commits of its own — the exact stale-base incident shape.
+    fs.writeFileSync(path.join(repo, 'base.txt'), 'advanced\n');
+    assert.equal(git(['add', '.']).status, 0);
+    assert.equal(git(['commit', '-qm', 'advance main']).status, 0);
+    const shaB = git(['rev-parse', 'HEAD']).stdout.trim();
+    assert.notEqual(shaA, shaB);
+    assert.equal(git(['push', '-q', 'origin', 'main']).status, 0);
+    const worktree = path.join(dir, 'wt');
+    assert.equal(git(['worktree', 'add', '-b', 'tf-campaign/selfheal', worktree, shaA]).status, 0);
+    const logs = [];
+    const outcome = acquireWorkspace({ repo, worktree, branch: 'tf-campaign/selfheal', head: shaA, log: (m) => logs.push(m) });
+    assert.equal(outcome.mode, 'reused');
+    assert.equal(git(['rev-parse', 'HEAD'], worktree).stdout.trim(), shaB,
+      'the clean zero-ahead reuse must land on the fresh origin/main tip, not the stale recorded base');
+    assert.ok(logs.some((line) => /origin\/main/i.test(line)), `the reset must be logged: ${logs.join(' | ')}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('self-heal counterfactual: a reused branch carrying one real commit stays untouched', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-selfheal-commit-'));
+  try {
+    const { repo, git } = initRepoWithOrigin(dir);
+    const worktree = path.join(dir, 'wt');
+    assert.equal(git(['worktree', 'add', '-b', 'tf-campaign/selfheal-work', worktree]).status, 0);
+    fs.writeFileSync(path.join(worktree, 'work.txt'), 'real work\n');
+    assert.equal(git(['add', '.'], worktree).status, 0);
+    assert.equal(git(['commit', '-qm', 'real work'], worktree).status, 0);
+    const shaC = git(['rev-parse', 'HEAD'], worktree).stdout.trim();
+    const outcome = acquireWorkspace({ repo, worktree, branch: 'tf-campaign/selfheal-work', head: shaC, log() {} });
+    assert.equal(outcome.mode, 'reused');
+    assert.equal(git(['rev-parse', 'HEAD'], worktree).stdout.trim(), shaC,
+      'a branch with real work is never reset: its prior-run commit must survive the reuse');
+    assert.equal(fs.readFileSync(path.join(worktree, 'work.txt'), 'utf8').trim(), 'real work',
+      'the committed work file stays in the reused worktree');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
