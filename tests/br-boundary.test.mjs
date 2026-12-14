@@ -181,6 +181,26 @@ test('unrelated dirt fails naming those paths and commits nothing', () => {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('ignoredPrefixes exempts taskflow bookkeeping dirt from the unrelated-dirt guard', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-boundary-ignored-'));
+  try {
+    const repo = makeRepo(dir);
+    const headBefore = git(repo, 'rev-parse', 'HEAD').stdout.trim();
+    fs.mkdirSync(path.join(repo, '.pi', 'taskflows', 'results'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.pi', 'taskflows', 'results', 'leaf.json'), '{}\n');
+    fs.mkdirSync(path.join(repo, '.pi', 'taskflows', 'runs', 'run-1'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.pi', 'taskflows', 'runs', 'index.json'), '{}\n');
+    // Without the exemption the same tree is UNRELATED_DIRT (existing guard semantics).
+    assert.throws(() => normalizeAfterBrWrite(repo, { intervalMs: 20, stableRounds: 2, maxWaitMs: 500 }), (error) => error.code === 'UNRELATED_DIRT');
+    const result = normalizeAfterBrWrite(repo, { intervalMs: 20, stableRounds: 2, maxWaitMs: 500, ignoredPrefixes: ['.pi/taskflows/'] });
+    assert.deepEqual(result.commits, [], 'ignored bookkeeping alone must not create a commit');
+    assert.equal(git(repo, 'rev-parse', 'HEAD').stdout.trim(), headBefore, 'nothing may be committed when only ignored paths are dirty');
+    // Ignored prefixes never swallow REAL unrelated dirt sharing the root.
+    fs.appendFileSync(path.join(repo, 'base.txt'), 'unrelated\n');
+    assert.throws(() => normalizeAfterBrWrite(repo, { intervalMs: 20, stableRounds: 2, maxWaitMs: 500, ignoredPrefixes: ['.pi/taskflows/'] }), (error) => error.code === 'UNRELATED_DIRT' && /base\.txt/.test(error.message));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('br sync --flush-only retries the late rewrite until it settles, then reports OK', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-boundary-export-'));
   try {

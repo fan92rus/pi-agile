@@ -160,15 +160,30 @@ export function normalizeAfterBrWrite(repo, options = {}) {
     maxWaitMs = 5_000,
     message = 'chore(br): commit br state',
     sleep = sleepSync,
+    // Paths the caller owns and never commits here (taskflow bookkeeping such as
+    // .pi/taskflows/** is written by live runs; treating it as UNRELATED_DIRT fails a
+    // healthy leaf close on infrastructure noise).
+    ignoredPrefixes = [],
   } = options;
   const quiescence = { intervalMs, stableRounds, maxWaitMs, sleep };
   const commits = [];
+  const notIgnored = (entry) => {
+    const normalized = String(entry).replaceAll('\\', '/');
+    return !ignoredPrefixes.some((prefix) => {
+      const p = String(prefix).replaceAll('\\', '/');
+      if (normalized === p || normalized.startsWith(p.endsWith('/') ? p : `${p}/`)) return true;
+      // git porcelain collapses untracked subtrees to their parent ('.pi/'): an entry that is
+      // itself an ANCESTOR of an ignored prefix is bookkeeping too.
+      const dir = normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
+      return dir !== '' && p.startsWith(`${dir}/`);
+    });
+  };
   const assertNoUnrelatedDirt = (paths) => {
-    const { other } = splitBeadsDirt(paths);
+    const { other } = splitBeadsDirt(paths.filter(notIgnored));
     if (other.length) throw new BrBoundaryError(`unrelated repository dirt around br write: ${other.join(', ')}`, 'UNRELATED_DIRT', { paths: other });
   };
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const paths = waitForQuiescence(repo, quiescence);
+    const paths = waitForQuiescence(repo, quiescence).filter(notIgnored);
     assertNoUnrelatedDirt(paths);
     if (!paths.length) return { commits, attempts: attempt };
     commits.push(commitBeads(repo, message));

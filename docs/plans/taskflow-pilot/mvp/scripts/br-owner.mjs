@@ -40,7 +40,10 @@ try {
   }
   if (workFiles.length === 0) console.log(`BR OWNER: substance guard skipped by TF_MVP_ALLOW_NO_WORK=1 for ${id}`);
   try {
-    runBr(['close', id, '--transition-comment', `taskflow MVP: ${commit}`], { repo });
+    // Taskflow bookkeeping (.pi/taskflows/**) is written by live runs; it is never
+    // UNRELATED_DIRT for this write (observed failure: b4a-tks.6 leaf close refused on
+    // results/ and runs/ dirt from concurrent campaigns).
+    runBr(['close', id, '--transition-comment', `taskflow MVP: ${commit}`], { repo, normalize: { ignoredPrefixes: ['.pi/taskflows/'] } });
   } catch (error) {
     // Idempotent retry: br exits non-zero with an 'already closed' message for THIS id. The
     // boundary reports the failed spawn as BrBoundaryError(BR_EXIT) whose message embeds br's
