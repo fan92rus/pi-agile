@@ -201,6 +201,102 @@ test('ignoredPrefixes exempts taskflow bookkeeping dirt from the unrelated-dirt 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('pre-existing dirt outside .beads does not block a clean br write (pin A)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-boundary-pin-a-'));
+  try {
+    const repo = makeRepo(dir);
+    // The mxog7zby shape: parallel-session WIP already dirty in the shared tree when runBr
+    // spawns br — openspec specs, audit dirs, a modified tracked file.
+    fs.appendFileSync(path.join(repo, 'base.txt'), 'parallel WIP\n');
+    fs.mkdirSync(path.join(repo, '.audit-1'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.audit-1', 'notes.md'), 'audit\n');
+    fs.mkdirSync(path.join(repo, 'openspec', 'changes', 'merge-queue-gates', 'specs'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'openspec', 'changes', 'merge-queue-gates', 'specs', 'gate.md'), 'spec\n');
+    const issues = path.join(repo, '.beads', 'issues.jsonl');
+    const { bin } = writeBrFixture(dir, `fs.appendFileSync(${JSON.stringify(issues)}, 'br write\\n');`);
+    const headBefore = git(repo, 'rev-parse', 'HEAD').stdout.trim();
+    // Under the old absolute guard this died here with UNRELATED_DIRT naming the snapshot paths.
+    const result = runBr(['close', 'X-1'], { repo, env: brEnv(dir, bin), log: () => {} });
+    assert.equal(result.status, 0);
+    assert.equal(result.normalization.commits.length, 1, 'the .beads write is committed exactly once');
+    assert.notEqual(git(repo, 'rev-parse', 'HEAD').stdout.trim(), headBefore, 'the boundary committed the br write');
+    assert.match(git(repo, 'show', 'HEAD:.beads/issues.jsonl').stdout, /br write/);
+    const committed = git(repo, 'show', '--name-only', '--format=', 'HEAD').stdout;
+    assert.match(committed, /\.beads\/issues\.jsonl/);
+    assert.doesNotMatch(committed, /base\.txt|\.audit-1|openspec/, 'no snapshot path rode into the commit');
+    const dirty = git(repo, 'status', '--porcelain').stdout;
+    assert.match(dirty, /base\.txt/, 'pre-existing dirt stays dirty and untouched');
+    assert.match(dirty, /audit-1/);
+    assert.match(dirty, /openspec/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a br write that creates a non-.beads file inside the window fails naming it (pin B)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-boundary-pin-b-'));
+  try {
+    const repo = makeRepo(dir);
+    const headBefore = git(repo, 'rev-parse', 'HEAD').stdout.trim();
+    const issues = path.join(repo, '.beads', 'issues.jsonl');
+    // The shim creates the offender DURING the spawn — inside the write window, after runBr's
+    // pre-write snapshot (same technique as tests/agile-focus-worktree-push.test.mjs).
+    const { bin } = writeBrFixture(dir, `fs.appendFileSync(${JSON.stringify(issues)}, 'br write\\n');\nfs.writeFileSync(${JSON.stringify(path.join(repo, 'stray.txt'))}, 'stray\\n');`);
+    assert.throws(() => runBr(['close', 'X-1'], { repo, env: brEnv(dir, bin), log: () => {} }), (error) => {
+      assert.ok(error instanceof BrBoundaryError);
+      assert.equal(error.code, 'UNRELATED_DIRT');
+      assert.deepEqual(error.paths, ['stray.txt'], 'the failure names exactly the in-window offender');
+      assert.match(error.message, /stray\.txt/);
+      return true;
+    });
+    assert.equal(git(repo, 'rev-parse', 'HEAD').stdout.trim(), headBefore, 'nothing is committed');
+    assert.match(git(repo, 'status', '--porcelain').stdout, /\.beads\/issues\.jsonl/, 'the .beads write is left alone, not swept into a commit');
+    assert.ok(fs.existsSync(path.join(repo, 'stray.txt')), 'the offending file stays on disk for the caller to clean');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('baselinePaths ignores pre-write dirt in the guard and the commit decision, .beads stays committable', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-boundary-baseline-'));
+  try {
+    const repo = makeRepo(dir);
+    // Pre-write snapshot shape: a modified tracked file plus .beads churn from a parallel session.
+    fs.appendFileSync(path.join(repo, 'base.txt'), 'parallel WIP\n');
+    fs.appendFileSync(path.join(repo, '.beads', 'issues.jsonl'), 'parallel churn\n');
+    const result = normalizeAfterBrWrite(repo, {
+      baselinePaths: ['base.txt', '.beads/issues.jsonl'],
+      intervalMs: 20, stableRounds: 2, maxWaitMs: 5_000, message: 'baseline commit',
+    });
+    // .beads is committable even when the snapshot already holds it: the trigger stays .beads-driven.
+    assert.equal(result.commits.length, 1, 'the .beads change is committed once');
+    assert.match(git(repo, 'show', 'HEAD:.beads/issues.jsonl').stdout, /parallel churn/);
+    const committed = git(repo, 'show', '--name-only', '--format=', 'HEAD').stdout;
+    assert.doesNotMatch(committed, /base\.txt/, 'the snapshot path did not ride into the br commit');
+    // The snapshot path triggered no commit and no failure, and stays dirty for its owner.
+    assert.match(git(repo, 'status', '--porcelain').stdout, /base\.txt/, 'pre-existing dirt is left alone');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('UNSTABLE tolerates leftover snapshot dirt and still names the unsettled .beads', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-boundary-baseline-unstable-'));
+  try {
+    const repo = makeRepo(dir);
+    fs.appendFileSync(path.join(repo, 'base.txt'), 'parallel WIP\n');
+    fs.appendFileSync(path.join(repo, '.beads', 'issues.jsonl'), 'br write\n');
+    // A dolt-server that never settles: EVERY commit re-dirties .beads/issues.jsonl.
+    fs.writeFileSync(path.join(repo, '.git', 'hooks', 'post-commit'), '#!/bin/sh\nprintf \'late\\n\' >> ".beads/issues.jsonl"\n');
+    fs.chmodSync(path.join(repo, '.git', 'hooks', 'post-commit'), 0o755);
+    let error;
+    try {
+      normalizeAfterBrWrite(repo, { baselinePaths: ['base.txt'], intervalMs: 20, stableRounds: 2, maxWaitMs: 5_000, message: 'storm commit' });
+    } catch (thrown) {
+      error = thrown;
+    }
+    assert.ok(error, 'the unsettled .beads must still fail the boundary');
+    assert.equal(error.code, 'UNSTABLE');
+    assert.ok(!error.paths.includes('base.txt'), 'snapshot dirt is not named in the instability paths');
+    assert.doesNotMatch(error.message, /base\.txt/, 'snapshot dirt is not named in the instability message');
+    assert.ok(error.paths.length > 0 && error.paths.every((entry) => entry.startsWith('.beads/')), 'only the unsettled .beads path is named');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('br sync --flush-only retries the late rewrite until it settles, then reports OK', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-boundary-export-'));
   try {
@@ -318,8 +414,9 @@ test('no raw br spawn remains in preflight, br-export, br-owner, plan-backlog or
 
 /** A br-owner close fixture (pi-agile-y0x.4): a real repo with a committed .beads/issues.jsonl,
  * a valid no-ff merge commit, and a br shim that appends to the issues file -- the write the
- * boundary must normalize after the close. */
-function brOwnerFixture(dir) {
+ * boundary must normalize after the close. shimBody appends extra statements to the shim (it
+ * runs with cwd = repo, so relative paths land inside the repo). */
+function brOwnerFixture(dir, shimBody = '') {
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(path.join(repo, '.beads'), { recursive: true });
   fs.writeFileSync(path.join(repo, 'base.txt'), 'base\n');
@@ -342,6 +439,7 @@ function brOwnerFixture(dir) {
   fs.writeFileSync(shim, [
     'import fs from "node:fs";',
     `fs.appendFileSync(${JSON.stringify(path.join(repo, '.beads', 'issues.jsonl'))}, 'closed\\n');`,
+    shimBody,
     'process.exit(0);',
   ].join('\n'));
   const env = {
@@ -383,16 +481,20 @@ test('br-owner close normalizes .beads dirt and recovers the dolt-server late re
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('br-owner close fails naming unrelated dirt and commits nothing', () => {
+test('br-owner close fails naming dirt created inside the write window and commits nothing', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-boundary-owner-dirt-'));
   try {
-    const f = brOwnerFixture(dir);
+    // br-owner-unrelated-dirt-diff: the guard diffs against a pre-write snapshot, so the OLD
+    // shape (base.txt dirt BEFORE the spawn) is pin A's scenario instead. The coverage this test
+    // keeps is "NEW dirt still fails at br-owner level": the shim creates the dirt INSIDE the
+    // write window (same technique as tests/agile-focus-worktree-push.test.mjs); the shim's cwd
+    // is the repo, so the relative path lands on repo/base.txt.
+    const f = brOwnerFixture(dir, `fs.appendFileSync('base.txt', 'unrelated\\n');`);
     const headBefore = git(f.repo, 'rev-parse', 'HEAD').stdout.trim();
-    fs.appendFileSync(path.join(f.repo, 'base.txt'), 'unrelated\n');
     const result = f.run();
-    assert.notEqual(result.status, 0, 'unrelated dirt around the close must fail the phase');
+    assert.notEqual(result.status, 0, 'in-window dirt around the close must fail the phase');
     assert.match(result.stderr, /unrelated repository dirt around br write: base\.txt/);
-    assert.equal(git(f.repo, 'rev-parse', 'HEAD').stdout.trim(), headBefore, 'nothing is committed while unrelated dirt exists');
+    assert.equal(git(f.repo, 'rev-parse', 'HEAD').stdout.trim(), headBefore, 'nothing is committed while new dirt exists');
     assert.match(git(f.repo, 'status', '--porcelain').stdout, /\.beads\/issues\.jsonl/, 'the .beads write is left alone, not swept into a commit');
     assert.equal(fs.existsSync(path.join(f.worktree, '.taskflow-mvp', 'br-owner.json')), false, 'no success artifact on failure');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
