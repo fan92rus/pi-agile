@@ -23,10 +23,13 @@ test('work-review writes its verdict artifact in-turn on both outcomes', () => {
   assert.match(workReview.task, /verdict.*blockers/s, 'the artifact carries the verdict object (verdict + blockers)');
 });
 
-test('work-review writes the verdict through the ctx surface, not native write', () => {
+test('work-review keeps ctx_write for the verdict artifact while native write stays available', () => {
   const workReview = phase('work-review');
-  assert.ok(workReview.tools.includes('ctx_write'), 'the artifact write uses ctx_write (owner decision 2026-12-15: ctx-only agent surface)');
-  assert.ok(!workReview.tools.includes('write'), 'native write is gone from the agent surface');
+  assert.ok(workReview.tools.includes('ctx_write'), 'the artifact write uses ctx_write (blackboard surface)');
+  // 1481f4d restored the native tool surface to the agent phases and updated only
+  // tests/agile-focus-openspec.test.mjs, leaving this pin asserting the abandoned ctx-only
+  // surface. The flow is the source of truth: the pin agrees with the declared tools.
+  assert.ok(workReview.tools.includes('write'), 'the pin agrees with the declared work-review tools, which include native write');
   assert.deepEqual(workReview.expect.required, ['verdict', 'blockers'], 'the stdout output contract is unchanged');
 });
 

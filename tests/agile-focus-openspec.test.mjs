@@ -216,6 +216,34 @@ test("final reports both verdicts and denies commit, push, tracker close and app
   assert.ok(task.includes("{steps.work-review.output}"));
 });
 
+test("every prompt-bearing phase carries the compact-output rule", () => {
+  // Empty-final risk: a narrative final can hit the model output cap, get cut off and
+  // arrive empty, killing the phase. The rule is the cheapest remaining lever, so it
+  // must be present in every phase that emits a final, and identical everywhere (no drift).
+  const MARKER = "Compact-output rule";
+  const TERMINATOR = "kills the phase.";
+  const REASON = "length-truncation";
+  const promptBearing = sourceFlow.phases.filter((candidate) => typeof candidate.task === "string");
+  assert.deepEqual(promptBearing.map((candidate) => candidate.id), [
+    "plan-author", "plan-review", "work-author", "work-review", "final",
+  ], "the prompt-bearing set is exactly the five authoring/review phases");
+  // Script phases carry no prompt, so "every prompt-bearing phase" stays well-defined.
+  for (const candidate of sourceFlow.phases) {
+    if (typeof candidate.task === "string") continue;
+    assert.equal(candidate.type, "script", `${candidate.id}: a non-prompt phase must be a script phase`);
+  }
+  const sentences = [];
+  for (const candidate of promptBearing) {
+    assert.ok(candidate.task.includes(MARKER), `${candidate.id}: compact-output rule present`);
+    assert.match(candidate.task, new RegExp(REASON), `${candidate.id}: the rule names length-truncation as the reason`);
+    const start = candidate.task.indexOf(MARKER);
+    const end = candidate.task.indexOf(TERMINATOR, start);
+    assert.ok(end > start, `${candidate.id}: the rule sentence is complete`);
+    sentences.push(candidate.task.slice(start, end + TERMINATOR.length));
+  }
+  assert.equal(new Set(sentences).size, 1, "one canonical rule sentence, no per-phase drift");
+});
+
 test("fingerprint helper is gone and banned identifiers are absent", () => {
   assert.equal(existsSync(helperPath), false, "helper file must not exist");
   const scan = corpus();
