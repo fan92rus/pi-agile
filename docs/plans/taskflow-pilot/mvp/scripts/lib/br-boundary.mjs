@@ -11,9 +11,12 @@
 //     caller passes --allow-empty-description explicitly. The flag is consumed here and is
 //     never forwarded to br (br would reject an unknown flag).
 //   - normalize: after a br write, wait for `git status` to stabilize, commit ONLY .beads/**
-//     when that is the sole dirt, re-check, and retry up to 3 rounds for the dolt-server late
-//     write. Unrelated dirt fails naming those paths — a blanket `:(exclude).beads` allowlist in
-//     the clean check would hide real changes, so exclusion is never an option.
+//     when the dirt set holds a .beads change, re-check, and retry up to 3 rounds for the
+//     dolt-server late write. The dirt guard diffs against a pre-write snapshot (runBr captures
+//     it right before spawning br): only paths NEWLY introduced inside the write window fail,
+//     so a parallel session's pre-existing WIP never blocks a healthy leaf close. A blanket
+//     `:(exclude).beads` allowlist in the clean check would hide real changes, so exclusion is
+//     never an option.
 //
 // Reads (br show/list/...) skip normalization; every other action is treated as a write.
 
@@ -66,14 +69,17 @@ export function statusPaths(repo, options = {}) {
   return r.stdout.split('\0').filter(Boolean).map((record) => record.slice(3));
 }
 
+/** True for br-owned paths: .beads itself or anything under it. */
+const isBeadsEntry = (entry) => {
+  const normalized = String(entry).replaceAll('\\', '/');
+  return normalized === '.beads' || normalized.startsWith('.beads/');
+};
+
 /** Partition dirt into br-owned (.beads/**) and everything else. */
 export function splitBeadsDirt(paths) {
   const beads = [];
   const other = [];
-  for (const entry of paths) {
-    const normalized = String(entry).replaceAll('\\', '/');
-    (normalized === '.beads' || normalized.startsWith('.beads/') ? beads : other).push(entry);
-  }
+  for (const entry of paths) (isBeadsEntry(entry) ? beads : other).push(entry);
   return { beads, other };
 }
 
@@ -140,8 +146,9 @@ function commitBeads(repo, message) {
     return r.stdout.trim();
   };
   // Stage everything under .beads (modified, deleted, new) and commit. Unrelated dirt can never
-  // ride along: normalizeAfterBrWrite only reaches this point when .beads is the SOLE dirt, so
-  // the index cannot hold anything else.
+  // ride along: the pathspec is .beads-only, and the retry loop reaches this point only when the
+  // commit-decision set holds a .beads change — pre-write snapshot paths outside .beads are
+  // excluded from the decision, and any NEW non-.beads path already failed the guard this round.
   git(['add', '-A', '--', '.beads']);
   git(['commit', '-m', message]);
   return git(['rev-parse', 'HEAD']);
@@ -149,10 +156,16 @@ function commitBeads(repo, message) {
 
 /**
  * The post-write contract (acceptance pi-agile-y0x.2 (2)): wait for git status to stabilize,
- * commit ONLY .beads/** when that is the sole dirt, re-check, and retry up to maxAttempts rounds
- * for the dolt-server late write. Unrelated dirt fails naming those paths (code UNRELATED_DIRT,
- * with the paths on error.paths); dirt that survives every round fails with code UNSTABLE.
- * Returns { commits, attempts } — commits are the new commit shas, in order.
+ * commit ONLY .beads/** when the dirt set holds a .beads change, re-check, and retry up to
+ * maxAttempts rounds for the dolt-server late write. Unrelated dirt fails naming those paths
+ * (code UNRELATED_DIRT, with the paths on error.paths); dirt that survives every round fails
+ * with code UNSTABLE. Returns { commits, attempts } — commits are the new commit shas, in order.
+ *
+ * baselinePaths (optional, default empty) is the pre-write snapshot: paths dirty BEFORE the
+ * write (parallel sessions' WIP, audit dirs) are never blamed on this br write — they are
+ * excluded from the dirt guard, from the retry loop's commit decision and from the UNSTABLE
+ * naming (.beads stays committable and stays UNSTABLE-visible: the boundary owns it). Empty
+ * keeps the absolute guard: every dirty path outside .beads fails, exactly as before.
  */
 export function normalizeAfterBrWrite(repo, options = {}) {
   const {
@@ -166,9 +179,17 @@ export function normalizeAfterBrWrite(repo, options = {}) {
     // .pi/taskflows/** is written by live runs; treating it as UNRELATED_DIRT fails a
     // healthy leaf close on infrastructure noise).
     ignoredPrefixes = [],
+    // Pre-write snapshot (runBr captures `git status` right before spawning br): dirt that
+    // already existed when the write started is not this write's to answer for. Empty/absent =
+    // the absolute guard (direct callers keep today's semantics).
+    baselinePaths = [],
   } = options;
   const quiescence = { intervalMs, stableRounds, maxWaitMs, sleep };
   const commits = [];
+  // Snapshot membership, normalized the way splitBeadsDirt normalizes (git reports /, callers
+  // may pass \). Empty baseline -> nothing is a snapshot path -> absolute guard semantics.
+  const baseline = new Set(baselinePaths.map((entry) => String(entry).replaceAll('\\', '/')));
+  const fromBaseline = (entry) => baseline.has(String(entry).replaceAll('\\', '/'));
   const notIgnored = (entry) => {
     const normalized = String(entry).replaceAll('\\', '/');
     return !ignoredPrefixes.some((prefix) => {
@@ -182,20 +203,37 @@ export function normalizeAfterBrWrite(repo, options = {}) {
   };
   const assertNoUnrelatedDirt = (paths) => {
     const { other } = splitBeadsDirt(paths.filter(notIgnored));
-    if (other.length) throw new BrBoundaryError(`unrelated repository dirt around br write: ${other.join(', ')}`, 'UNRELATED_DIRT', { paths: other });
+    // Diff semantics: only paths the write window itself introduced fail the guard; snapshot
+    // paths were dirt before the write and stay their owner's problem.
+    const offenders = other.filter((entry) => !fromBaseline(entry));
+    if (offenders.length) throw new BrBoundaryError(`unrelated repository dirt around br write: ${offenders.join(', ')}`, 'UNRELATED_DIRT', { paths: offenders });
   };
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const paths = waitForQuiescence(repo, quiescence).filter(notIgnored);
     assertNoUnrelatedDirt(paths);
-    if (!paths.length) return { commits, attempts: attempt };
+    // Commit decision: snapshot paths trigger no commit and do not block termination, but .beads
+    // stays committable even when the snapshot already held it — the trigger stays .beads-driven.
+    // With an empty baseline this is exactly the old `if (!paths.length) return`.
+    const committable = paths.filter((entry) => isBeadsEntry(entry) || !fromBaseline(entry));
+    if (!committable.length) return { commits, attempts: attempt };
     commits.push(commitBeads(repo, message));
   }
   const final = waitForQuiescence(repo, quiescence);
   assertNoUnrelatedDirt(final);
-  if (final.length) {
-    throw new BrBoundaryError(`br state kept changing after ${maxAttempts} commits; the dolt-server late write did not settle: ${final.join(', ')}`, 'UNSTABLE', { paths: final });
+  // UNSTABLE names only what this write window failed to settle: snapshot-derived non-.beads
+  // paths are tolerated (they were dirt before the write); .beads paths always count.
+  const unsettled = final.filter((entry) => isBeadsEntry(entry) || !fromBaseline(entry));
+  if (unsettled.length) {
+    throw new BrBoundaryError(`br state kept changing after ${maxAttempts} commits; the dolt-server late write did not settle: ${unsettled.join(', ')}`, 'UNSTABLE', { paths: unsettled });
   }
   return { commits, attempts: maxAttempts + 1 };
+}
+
+/** runBr's normalization options: the caller's object plus the write-window pre-write baseline.
+ * A caller-supplied baselinePaths is UNIONED with the snapshot — extra pre-write dirt is still
+ * pre-write dirt, so the union only widens what the guard tolerates, never narrows it. */
+function withSnapshotBaseline(options, snapshot) {
+  return { ...options, baselinePaths: [...(options.baselinePaths ?? []), ...(snapshot ?? [])] };
 }
 
 /**
@@ -206,6 +244,10 @@ export function normalizeAfterBrWrite(repo, options = {}) {
  *   normalize: undefined = auto (write actions normalize, reads do not); false = never;
  *   true = always; object = normalizeAfterBrWrite options (implies normalize).
  * Returns the spawn result (plus a `normalization` property when it normalized).
+ *
+ * A normalizing write snapshots `git status` right before spawning br and passes it as the dirt
+ * guard's pre-write baseline (a caller-supplied baselinePaths is unioned with the snapshot, never
+ * replaced). Reads and normalize:false writes take no snapshot and keep their prior behavior.
  */
 export function runBr(args, options = {}) {
   const {
@@ -231,6 +273,12 @@ export function runBr(args, options = {}) {
   const target = TARGET_ACTIONS.has(action) && next !== undefined && !String(next).startsWith('-') ? next : undefined;
   const effectiveTimeoutMs = timeoutMs ?? (READ_ACTIONS.has(action) ? DEFAULT_READ_TIMEOUT_MS : DEFAULT_WRITE_TIMEOUT_MS);
   const brCmd = parseBrCommand(env);
+  // Pre-write snapshot for the diff guard (br-owner-unrelated-dirt-diff): dirt that exists right
+  // before the spawn belongs to whoever put it there first (parallel sessions, audit dirs), not
+  // to this br write. Taken only when the action will normalize; a git failure here propagates
+  // before any state change, so the write never runs blind.
+  const willNormalize = normalize === undefined ? !READ_ACTIONS.has(action) : Boolean(normalize);
+  const preWriteSnapshot = willNormalize ? statusPaths(repo) : null;
   const result = spawnSync(brCmd[0], [...brCmd.slice(1), ...filtered], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: effectiveTimeoutMs });
   if (result.error) {
     if (result.error.code === 'ETIMEDOUT' && action === 'close' && target) {
@@ -252,7 +300,7 @@ export function runBr(args, options = {}) {
       const shouldNormalize = normalize === undefined ? !READ_ACTIONS.has(action) : Boolean(normalize);
       if (!shouldNormalize) return { ...result, timeoutVerified: true };
       const normalizeOptions = normalize !== null && typeof normalize === 'object' ? normalize : {};
-      return { ...result, timeoutVerified: true, normalization: normalizeAfterBrWrite(repo, normalizeOptions) };
+      return { ...result, timeoutVerified: true, normalization: normalizeAfterBrWrite(repo, withSnapshotBaseline(normalizeOptions, preWriteSnapshot)) };
     }
     if (result.error.code === 'ETIMEDOUT') throw new BrBoundaryError(`br ${action} timed out after ${effectiveTimeoutMs}ms: ${result.error.message}`, 'BR_TIMEOUT');
     throw new BrBoundaryError(`br ${action} failed to start: ${result.error.message}`, 'SPAWN_FAILED');
@@ -264,5 +312,5 @@ export function runBr(args, options = {}) {
   const shouldNormalize = normalize === undefined ? !READ_ACTIONS.has(action) : Boolean(normalize);
   if (!shouldNormalize) return result;
   const normalizeOptions = normalize !== null && typeof normalize === 'object' ? normalize : {};
-  return { ...result, normalization: normalizeAfterBrWrite(repo, normalizeOptions) };
+  return { ...result, normalization: normalizeAfterBrWrite(repo, withSnapshotBaseline(normalizeOptions, preWriteSnapshot)) };
 }
