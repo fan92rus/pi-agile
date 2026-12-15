@@ -10,7 +10,7 @@ The isolated worktree run SHALL execute the launch-bound full gate command in th
 
 - **WHEN** the gate command exits 0 in the worktree
 - **THEN** the gate phase succeeds, the artifact records a pass status with parsed pass/fail counts and the log path, and the run proceeds to the merge decision
-- **AND** the executed command is the launch-bound gateCommand arg (`docs/plans/taskflow-pilot/agile-focus-worktree.ts:77`, baked at `extensions/pi-agile/campaign.ts:243`)
+- **AND** the executed command is the launch-bound gateCommand arg (`docs/plans/taskflow-pilot/agile-focus-worktree.ts:77`, baked at `extensions/pi-agile/campaign.ts:252`)
 
 #### Scenario: Red gate
 
@@ -24,7 +24,7 @@ The isolated worktree run SHALL execute the launch-bound full gate command in th
 
 ### Requirement: A red pre-merge gate blocks the merge path
 
-A failing pre-merge gate SHALL abort the run before the merge-decision phase (`merge-agent`, `agile-focus-worktree.ts:116`) and the locked merge application phase (`focus-merge`, `:138`): neither SHALL execute and no merge commit SHALL be created. Script-phase failure is terminal unless the phase is marked `optional` (`taskflow-core` schema default false), so the gate phase SHALL be non-optional; the failure hook (`:204-217`) retains the worktree and gate log for diagnosis.
+A failing pre-merge gate SHALL abort the run before the merge-decision phase (`merge-agent`, `agile-focus-worktree.ts:128`) and the locked merge application phase (`focus-merge`, `:150`): neither SHALL execute and no merge commit SHALL be created. Script-phase failure is terminal unless the phase is marked `optional` (`taskflow-core` schema default false), so the gate phase SHALL be non-optional; the failure hook (`:216-229`) retains the worktree and gate log for diagnosis.
 
 #### Scenario: Failure blocks focus-merge
 
@@ -34,12 +34,12 @@ A failing pre-merge gate SHALL abort the run before the merge-decision phase (`m
 #### Scenario: Gate position in the chain
 
 - **WHEN** the worktree flow definition is built
-- **THEN** the gate phase sits between the focus phase (`agile-focus-worktree.ts:99`) and the merge-decision phase (`:116`) in the dependency chain, so any gate failure precedes all merge activity
+- **THEN** the gate phase sits between the focus phase (`agile-focus-worktree.ts:99`) and the merge-decision phase (`:128`) in the dependency chain, so any gate failure precedes all merge activity
 - **AND** the serialized definition still contains no base-flow phase id (contract pin `tests/agile-focus-worktree-contract.test.mjs:81`), so the new phase id differs from the nested `work-gates`
 
 ### Requirement: Gate numbers reach the decision input and run artifacts
 
-The gate phase output SHALL carry the gate pass/fail numbers, and the merge-decision task input (merge-agent prompt, `agile-focus-worktree.ts:136`) SHALL include the worktree gate output so the merge decision is made with the gate result in view. The run artifact SHALL live at the stable worktree path (mirroring `post-merge-gate.mjs:109,139,170`) and stay readable by the reporting phase (`:179`) before cleanup.
+The gate phase output SHALL carry the gate pass/fail numbers, and the merge-decision task input (merge-agent prompt, `agile-focus-worktree.ts:148`) SHALL include the worktree gate output so the merge decision is made with the gate result in view. The run artifact SHALL live at the stable worktree path (mirroring `post-merge-gate.mjs:109,139,170`) and stay readable by the reporting phase (`:191`) before cleanup.
 
 #### Scenario: Decision input carries the numbers
 
@@ -53,7 +53,7 @@ The gate phase output SHALL carry the gate pass/fail numbers, and the merge-deci
 
 ### Requirement: Merge-time gate and base flow stay unchanged
 
-The post-merge gate (`post-merge-gate.mjs`; spec `openspec/specs/isolated-focus-runs/spec.md:173`) SHALL remain the authoritative post-merge check: it keeps running the same gate command on the verified merge commit with its existing SHA-bound skip, lock and retry contract, unchanged by the pre-merge gate. The nested `agile-focus` base flow — `work-gates` phase (`agile-focus.json:165-176`) and the work-review gate input (`:236`) — SHALL stay unmodified; it is owned by another leaf.
+The post-merge gate (`post-merge-gate.mjs`; spec `openspec/specs/isolated-focus-runs/spec.md:173`) SHALL remain the authoritative post-merge check: it keeps running the same gate command on the verified merge commit with its existing SHA-bound skip, lock and retry contract, unchanged by the pre-merge gate. The nested `agile-focus` base flow — `work-gates` phase (`agile-focus.json:165-178`) and the work-review gate input (`:236`) — SHALL stay unmodified; it is owned by another leaf.
 
 #### Scenario: Post-merge gate unchanged
 
@@ -63,4 +63,4 @@ The post-merge gate (`post-merge-gate.mjs`; spec `openspec/specs/isolated-focus-
 #### Scenario: Base flow content equality holds
 
 - **WHEN** the pre-merge gate is added to the worktree flow
-- **THEN** the saved `agile-focus` flow definition stays content-equal to its source (pin `tests/agile-focus-openspec.test.mjs:257`) and its seven-phase list stays unchanged (pin `tests/agile-focus-worktree-launch.test.mjs:217-224`)
+- **THEN** the saved `agile-focus` flow definition stays content-equal to its source (pin `tests/agile-focus-openspec.test.mjs:285`) and its seven-phase list stays unchanged (pin `tests/agile-focus-worktree-launch.test.mjs:216-221`)
