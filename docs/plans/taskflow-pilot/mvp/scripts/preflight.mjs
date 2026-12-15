@@ -648,10 +648,21 @@ function resolveBash(tool) {
   const gitBash = WIN_BASH_CANDIDATES.find((p) => fs.existsSync(p));
   return gitBash ?? tool;
 }
+// Host-spawned campaign processes can carry a PATH without the Git Bash bin dirs (run mxoevavj):
+// bash itself resolves through the absolute probe above, but coreutils inside the script (`mkdir`,
+// line 3 of the fixture) then exit 127. Prepend the resolved Git root's bin dirs so the script's own
+// command lookup is PATH-independent; an unresolved bare `bash` (no Git install) keeps ambient env.
+function runToolEnv(bin) {
+  if (process.platform !== 'win32' || !bin.includes('/')) return undefined;
+  const root = path.resolve(path.dirname(bin), '..', '..');
+  const extra = [path.join(root, 'usr', 'bin'), path.join(root, 'mingw64', 'bin')];
+  return { ...process.env, PATH: [...extra, process.env.PATH].filter(Boolean).join(';') };
+}
 const defaultRunTool = (tool, args, cwd, timeoutMs) => {
   const bin = resolveBash(tool);
   return spawnSync(bin, args, {
     cwd, encoding: 'utf8', shell: process.platform === 'win32' && bin === tool, windowsHide: true, timeout: timeoutMs,
+    env: runToolEnv(bin),
   });
 };
 
