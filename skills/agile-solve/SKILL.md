@@ -399,3 +399,24 @@ br show <epic>.3              # S3: Dependencies -> <epic>.2 (blocks)
 причину и снова запусти эпик; закрытые листья в новый запуск не попадут.
 
 См. [контракт кампании](../../docs/plans/taskflow-pilot/campaign/README.md).
+
+## Справочник аргументов инструментов (пин tests/docs-drift-pin.test.mjs)
+
+Тест `tests/docs-drift-pin.test.mjs` извлекает все имена аргументов из схем `pi.registerTool`
+в `extensions/pi-agile/index.ts` (разбором исходного текста — `@sinclair/typebox` не резолвится
+из `node_modules` этого репозитория) и требует, чтобы каждое имя упоминалось целым словом
+с учётом регистра в `docs/CAMPAIGN.md` и в этом файле. Источник истины — исходник схемы:
+если аргумент удалён или переименован, а документация не обновлена в том же проходе,
+`npm run test:unit` краснеет.
+
+Зарегистрированная поверхность аргументов (замер на момент введения пина):
+
+- `agile_run`: `action`, `attachUi`, `epic`, `tasks`, `testCommand`, `cwd`, `sprintTasks`,
+  `maxSprints`, `maxParallel`, `mergeApproval`, `workModels`, `reviewModels`, `mergeModel`,
+  `bundleScript`, `debug`, `launchTimeoutMs`, `orchestratorTarget`
+- `agile_taskflow`: `flow`, `cwd`, `args`, `ownership`, `action`, `runId`, `timeoutMs`
+- `agile_campaigns`: `action`, `cwd`, `status`, `limit`, `taskId`, `lines`, `runId`
+- `agile_status`: `runId`, `cwd`
+
+Таблица из пятнадцати аргументов дефа `agile-focus-worktree` остаётся запиненной поверхностью
+этого пути; этот раздел пинит схемы инструментов — другой источник аргументов.

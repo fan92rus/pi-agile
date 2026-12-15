@@ -147,3 +147,24 @@ Run the complete sequence outside any live campaign:
 4. Run `./release.ps1 -Sync` and verify it succeeds. Keep this entire vendor/install/sync operation outside live campaigns.
 
 This leaf documents the operator recipe only. The fork implementation, build, vendor refresh, install/sync, and atomic version bump remain deferred to the owner-run follow-up; no package or vendor files were changed here.
+
+## Tool argument reference (pinned by tests/docs-drift-pin.test.mjs)
+
+`tests/docs-drift-pin.test.mjs` extracts every argument name from the `pi.registerTool` schemas in
+`extensions/pi-agile/index.ts` (source-text parsing — `@sinclair/typebox` does not resolve from this
+repo's `node_modules`) and requires each name to be mentioned whole-word and case-sensitively in
+this file and in `skills/agile-solve/SKILL.md`. The extraction is the single source of truth:
+removing or renaming a schema argument without a doc mention in the same pass turns
+`npm run test:unit` red.
+
+The registered surface (measured when the pin was introduced):
+
+- `agile_run`: `action`, `attachUi`, `epic`, `tasks`, `testCommand`, `cwd`, `sprintTasks`,
+  `maxSprints`, `maxParallel`, `mergeApproval`, `workModels`, `reviewModels`, `mergeModel`,
+  `bundleScript`, `debug`, `launchTimeoutMs`, `orchestratorTarget`
+- `agile_taskflow`: `flow`, `cwd`, `args`, `ownership`, `action`, `runId`, `timeoutMs`
+- `agile_campaigns`: `action`, `cwd`, `status`, `limit`, `taskId`, `lines`, `runId`
+- `agile_status`: `runId`, `cwd`
+
+The fifteen-argument worktree-def table above stays the pinned surface for the
+`agile-focus-worktree` path; this section pins the tool schemas, a different argument source.
