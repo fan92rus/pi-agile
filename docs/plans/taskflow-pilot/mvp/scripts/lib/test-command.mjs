@@ -66,5 +66,9 @@ export function parseCommand(command) {
   // A chained command (`cargo test && cd web && npm test`) is ONE string but needs a shell:
   // without one the separators and `cd` land in argv (observed: cargo rejected argument 'cd').
   const hasChain = args.some((arg) => arg === '&&' || arg === ';' || arg === '|');
-  return { executable: resolved, args, useShell: hasChain || (process.platform === 'win32' && resolved.toLowerCase().endsWith('.cmd')) };
+  const useShell = hasChain || (process.platform === 'win32' && resolved.toLowerCase().endsWith('.cmd'));
+  // diff-audit-r8 R8-02: shell mode joins the command unquoted, so a pinned path with a space
+  // ('C:/Program Files/Git/bin/bash.exe') breaks in cmd.exe — quote it for the shell.
+  const finalExecutable = useShell && /[\s]/.test(resolved) ? `"${resolved}"` : resolved;
+  return { executable: finalExecutable, args, useShell };
 }

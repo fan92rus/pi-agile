@@ -588,6 +588,20 @@ test('H1: focus-merge rebases onto a sibling-moved target instead of dying base-
     'the leaf merges onto the fresh tip after a clean rebase');
 });
 
+// diff-audit-r8 R8-06: the pre-rebase WIP block shipped unpinned — a dirty worktree on a
+// moved target must land through the WIP commit instead of dying REBASE_CONFLICT.
+test('R8-06: pending worktree changes are committed as pre-rebase WIP before rebasing onto a moved target', (t) => {
+  const fx = clean(t);
+  fs.writeFileSync(path.join(fx.worktree, 'pending.txt'), 'finished but uncommitted\n');
+  git(fx.repo, ['commit', '--allow-empty', '-m', 'sibling merge']);
+  const out = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${path.join(fx.dir, 'lock')}`]);
+  assert.equal(out.status, 0, out.stderr || out.stdout);
+  const log = git(fx.worktree, ['log', '--format=%s', '-3']);
+  assert.match(log, /pre-rebase WIP/, 'the pending change is committed before the rebase replays it');
+  assert.ok(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt')),
+    'the leaf still merges onto the fresh tip');
+});
+
 test('H1: a conflicting rebase leaves the target untouched and writes rebase-conflict.json', (t) => {
   const fx = clean(t); // leaf changes app.mjs to value=2
   fs.writeFileSync(path.join(fx.repo, 'app.mjs'), 'export const value = 3;\n');

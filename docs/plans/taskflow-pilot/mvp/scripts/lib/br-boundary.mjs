@@ -58,7 +58,9 @@ const sleepSync = (ms) => {
  * failing the leaf's own merge gate (eax.5).
  */
 export function statusPaths(repo, options = {}) {
-  const r = spawnSync('git', ['status', '--porcelain=v1', '-z'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: options.timeoutMs ?? 30_000 });
+  // -uall (diff-audit-r8 R8-01): without it git collapses an entirely-untracked subtree to one
+  // '.pi/' entry and the ancestor-branch exemption would swallow real dirt inside it.
+  const r = spawnSync('git', ['status', '--porcelain=v1', '-z', '-uall'], { cwd: repo, encoding: 'utf8', shell: false, windowsHide: true, timeout: options.timeoutMs ?? 30_000 });
   if (r.error) throw new BrBoundaryError(`git status failed to start: ${r.error.message}`, 'GIT_FAILED');
   if (r.status !== 0) throw new BrBoundaryError(`git status exited ${r.status}: ${(r.stderr || r.stdout || '').trim()}`, 'GIT_FAILED');
   return r.stdout.split('\0').filter(Boolean).map((record) => record.slice(3));
