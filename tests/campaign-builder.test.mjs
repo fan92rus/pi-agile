@@ -61,7 +61,7 @@ const phaseIds = (leaf) => leaf.def.phases.map((phase) => phase.id);
 const phaseById = (leaf, id) => leaf.def.phases.find((phase) => phase.id === id);
 
 test('the worktree path binds the campaign run id to leaf artifact phases and skips legacy resume', async () => {
-  const worktreePhases = ['worktree-prepare', 'focus', 'merge-agent', 'focus-merge', 'post-merge-gate', 'br-owner', 'br-export', 'report', 'cleanup'];
+  const worktreePhases = ['worktree-prepare', 'focus', 'worktree-gate', 'merge-agent', 'focus-merge', 'post-merge-gate', 'br-owner', 'br-export', 'report', 'cleanup'];
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'campaign-runid-'));
   try {
     // A stamped checkpoint must NOT truncate the new path: resume is a legacy inline-leaf feature.
@@ -69,7 +69,7 @@ test('the worktree path binds the campaign run id to leaf artifact phases and sk
     const fx = fixture([row('T-a', { description: 'Files: a.ts\nAcceptance: implement T-a' })]);
     const { def, notes } = await fx.build({ tasks: ['T-a'] }, { worktreeRoot: root }, { headSha: () => 'abc12345', diffSha256: () => RESUME_DIFF });
     const leaf = leaves(def)[0];
-    assert.deepEqual(phaseIds(leaf), worktreePhases, 'all nine worktree phases remain even with a stamped checkpoint');
+    assert.deepEqual(phaseIds(leaf), worktreePhases, 'all ten worktree phases remain even with a stamped checkpoint');
     assert.ok(!notes.some((note) => /resumed T-a/.test(note)), 'resume notes are not produced on the worktree path');
     // The campaign run id is bound to every artifact-writing phase and the failure hook, so
     // campaign-report finds each leaf's result.<tailRunId>.json.
@@ -435,11 +435,11 @@ test('writeCampaignReport reads the exported leaf artifact with its four fields 
 // invariants the migration must preserve: leaf-* phase ids, notes, dependency order, result fields.
 
 const WORKTREE_PHASE_IDS = [
-  'worktree-prepare', 'focus', 'merge-agent', 'focus-merge',
+  'worktree-prepare', 'focus', 'worktree-gate', 'merge-agent', 'focus-merge',
   'post-merge-gate', 'br-owner', 'br-export', 'report', 'cleanup',
 ];
 
-test('each campaign leaf is an agile-focus-worktree outer def with the nine worktree phases', async () => {
+test('each campaign leaf is an agile-focus-worktree outer def with the ten worktree phases', async () => {
   const fx = fixture([row('T-a', { description: 'Files: a.ts\nAcceptance: implement T-a' })]);
   const { def } = await fx.build({ tasks: ['T-a'] }, { mergeModel: 'merge/a' });
   const leaf = leaves(def)[0];

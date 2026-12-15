@@ -43,7 +43,7 @@ test("the merge-agent verdict wording matches the parser contract", () => {
 });
 
 const EXPECTED_IDS = [
-  "worktree-prepare", "focus", "merge-agent", "focus-merge",
+  "worktree-prepare", "focus", "worktree-gate", "merge-agent", "focus-merge",
   "post-merge-gate", "br-owner", "br-export", "report", "cleanup",
 ];
 const BASE_IDS = ["plan-author", "plan-review", "work-author", "work-gates", "work-review", "persist-verdict", "final"];
@@ -61,10 +61,10 @@ const EXPECTED_WITH = {
   openspecSlug: "{args.openspecSlug}",
   flowSource: "{args.flowSource}",
 };
-const WORKTREE_CWD_IDS = ["focus", "merge-agent", "focus-merge"];
+const WORKTREE_CWD_IDS = ["focus", "worktree-gate", "merge-agent", "focus-merge"];
 const REPO_CWD_IDS = ["worktree-prepare", "post-merge-gate", "br-owner", "br-export", "report", "cleanup"];
 
-test("agile-focus-worktree has nine locked phases and composes one saved base flow", () => {
+test("agile-focus-worktree has ten locked phases and composes one saved base flow", () => {
   assert.equal(def.name, "agile-focus-worktree");
   assert.deepEqual(def.phases.map((entry) => entry.id), EXPECTED_IDS);
   for (const [index, id] of EXPECTED_IDS.entries()) {
@@ -102,11 +102,11 @@ test("nested with binds every current base-flow arg with worktreeCwd as issueCwd
 test("script phases use the existing phase-runner and carry the merge lock where required", () => {
   const scripts = def.phases.filter((entry) => entry.type === "script");
   assert.deepEqual(scripts.map((entry) => entry.id), [
-    "worktree-prepare", "focus-merge", "post-merge-gate", "br-owner", "br-export", "report", "cleanup",
+    "worktree-prepare", "worktree-gate", "focus-merge", "post-merge-gate", "br-owner", "br-export", "report", "cleanup",
   ]);
   const planned = {
-    "worktree-prepare": "workspace-prepare", "focus-merge": "focus-merge", "post-merge-gate": "post-merge-gate",
-    "br-owner": "br-owner", "br-export": "br-export", "report": "report", "cleanup": "cleanup",
+    "worktree-prepare": "workspace-prepare", "worktree-gate": "worktree-gate", "focus-merge": "focus-merge",
+    "post-merge-gate": "post-merge-gate", "br-owner": "br-owner", "br-export": "br-export", "report": "report", "cleanup": "cleanup",
   };
   for (const entry of scripts) {
     assert.equal(entry.run[0], "node", `${entry.id}: direct node invocation`);
@@ -129,11 +129,11 @@ test("script phases use the existing phase-runner and carry the merge lock where
   for (const dead of ["TF_MVP_REVIEW_GATE_JSON", "TF_MVP_GATES_OUTPUT"]) {
     assert.ok(!phase("report").run.some((part) => part.startsWith(dead)), `report carries no inert ${dead} binding`);
   }
-  // Focus success retention (11.2): the nine-phase def keeps releasing on success - its merge
+  // Focus success retention (11.2): the ten-phase def keeps releasing on success - its merge
   // phases commit the leaf work to master before cleanup - so its cleanup binds neither
   // retention variable.
-  assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_WORKTREE=")), "nine-phase cleanup binds no retention variable");
-  assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_REASON=")), "nine-phase cleanup binds no retention reason");
+  assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_WORKTREE=")), "ten-phase cleanup binds no retention variable");
+  assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_REASON=")), "ten-phase cleanup binds no retention reason");
   assert.equal(phase("merge-agent").model, sampleInput.mergeModel, "merge agent uses mergeModel");
   // Owner decision 2026-12-13 (audit r2 minor): the task states there is no escalation channel,
   // so the tool list must not offer contact_supervisor — trusting it hangs until the phase timeout.
@@ -303,7 +303,7 @@ test("focus-only strict validation and verify are clean except for the saved-flo
 });
 
 test("focus-only failure hook keeps the 60 s retention contract and binds no hardcoded run id", () => {
-  assert.deepEqual(focusDef.hooks, def.hooks, "failure hook copied verbatim from the nine-phase def");
+  assert.deepEqual(focusDef.hooks, def.hooks, "failure hook copied verbatim from the ten-phase def");
   for (const candidate of [focusDef.hooks.onFail[0], def.hooks.onFail[0]]) {
     assert.equal(candidate.type, "command");
     assert.equal(candidate.timeoutMs, 60000, "the retention hook keeps the 60 s cap");
