@@ -1,4 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { createTaskflowHost } from "pi-taskflow/host";
@@ -274,6 +276,149 @@ async function waitForRun(host: TaskflowHost, runId: string, requestedTimeoutMs?
     if (remaining <= 0) throw new Error(`timed out waiting for run ${runId} after ${timeoutMs} ms`);
     await sleep(Math.min(250, remaining));
   }
+}
+
+/** Default row cap for `agile_campaigns action=list` (requirements source: limit defaults to 20). */
+export const DEFAULT_CAMPAIGN_LIST_LIMIT = 20;
+
+/** One compact listing row. Fields are the ones taskflow run state actually carries:
+ *  timestamps are createdAt/updatedAt - RunState has no startedAt (taskflow-core store.d.ts). */
+export interface CampaignRunRow {
+  runId: string;
+  flowName?: string;
+  status: string;
+  createdAt?: number;
+  updatedAt?: number;
+  /** First failed-or-running phase, when the run has one. */
+  phase?: { id: string; status: string };
+}
+
+function activePhase(phases: unknown): CampaignRunRow["phase"] {
+  const list = Object.values((phases ?? {}) as Record<string, { id?: unknown; status?: unknown }>);
+  const pick = (status: string) => list.find((phase) => phase?.status === status && typeof phase.id === "string");
+  // Failed first, running second - the same precedence formatTerminalFailureNotice gives failed phases.
+  const phase = pick("failed") ?? pick("running");
+  return phase ? { id: phase.id as string, status: phase.status as string } : undefined;
+}
+
+function recencyOf(run: CampaignRunRow): number {
+  if (typeof run.updatedAt === "number" && !Number.isNaN(run.updatedAt)) return run.updatedAt;
+  if (typeof run.createdAt === "number" && !Number.isNaN(run.createdAt)) return run.createdAt;
+  return 0;
+}
+
+/**
+ * Scan `<runsRoot>/*.json` the way taskflow-core's store discovers runs: per-flow subdirectories
+ * first, then legacy flat files; index.json and *.lock are excluded and a duplicate runId keeps
+ * the per-flow copy (store order). One unreadable/malformed file is skipped with a named note,
+ * never thrown - the rest of the listing still comes back.
+ */
+export function scanCampaignRuns(
+  runsRoot: string,
+  opts: { status?: string; limit?: number } = {},
+): { runs: CampaignRunRow[]; skipped: Array<{ file: string; reason: string }> } {
+  const rows: CampaignRunRow[] = [];
+  const skipped: Array<{ file: string; reason: string }> = [];
+  if (!fs.existsSync(runsRoot)) return { runs: rows, skipped };
+
+  const seen = new Set<string>();
+  const take = (file: string, relPath: string) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (error) {
+      skipped.push({ file: relPath, reason: `unreadable run state: ${error instanceof Error ? error.message : String(error)}` });
+      return;
+    }
+    const runId = typeof (parsed as { runId?: unknown })?.runId === "string" ? ((parsed as { runId: string }).runId).trim() : "";
+    if (!runId) {
+      skipped.push({ file: relPath, reason: "missing run id in run state" });
+      return;
+    }
+    if (path.basename(file, ".json") !== runId) {
+      skipped.push({ file: relPath, reason: `file name does not match run id ${runId}` });
+      return;
+    }
+    if (seen.has(runId)) return; // per-flow copy already claimed this runId (store dedupe order)
+    seen.add(runId);
+    const state = parsed as { flowName?: unknown; status?: unknown; createdAt?: unknown; updatedAt?: unknown; phases?: unknown };
+    if (typeof state.status !== "string") {
+      skipped.push({ file: relPath, reason: "missing run status" });
+      return;
+    }
+    rows.push({
+      runId,
+      flowName: typeof state.flowName === "string" ? state.flowName : undefined,
+      status: state.status,
+      createdAt: typeof state.createdAt === "number" ? state.createdAt : undefined,
+      updatedAt: typeof state.updatedAt === "number" ? state.updatedAt : undefined,
+      phase: activePhase(state.phases),
+    });
+  };
+
+  let dirs: string[];
+  try {
+    dirs = fs.readdirSync(runsRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  } catch {
+    dirs = [];
+  }
+  for (const dirName of dirs) {
+    let files: string[];
+    try {
+      files = fs.readdirSync(path.join(runsRoot, dirName)).filter((file) => file.endsWith(".json") && !file.includes(".lock")).sort();
+    } catch {
+      continue;
+    }
+    for (const file of files) take(path.join(runsRoot, dirName, file), `${dirName}/${file}`);
+  }
+  let flatFiles: string[];
+  try {
+    flatFiles = fs.readdirSync(runsRoot).filter((file) => file.endsWith(".json") && file !== "index.json" && !file.includes(".lock")).sort();
+  } catch {
+    flatFiles = [];
+  }
+  for (const file of flatFiles) take(path.join(runsRoot, file), file);
+
+  const filtered = opts.status === undefined ? rows : rows.filter((run) => run.status === opts.status);
+  filtered.sort((a, b) => recencyOf(b) - recencyOf(a)); // newest-first; stable keeps scan order on ties
+  const limit = opts.limit === undefined ? DEFAULT_CAMPAIGN_LIST_LIMIT : Math.max(0, Math.floor(opts.limit));
+  return { runs: filtered.slice(0, limit), skipped };
+}
+
+export interface CampaignsInput {
+  action?: "list" | "stop";
+  cwd?: string;
+  status?: string;
+  limit?: number;
+  runId?: string;
+}
+
+/**
+ * `agile_campaigns` backend: list scans the on-disk run state (no host needed); stop will delegate
+ * to the same host control channel `agile_taskflow` uses. Pure of the extension closure so tests
+ * stub the host factory and scan fixture directories.
+ */
+export function campaignsTool(
+  pi: ExtensionAPI,
+  ctx: { cwd: string; ui?: TaskflowUi },
+  hostFactory?: (pi: ExtensionAPI, opts: { cwd: string }) => TaskflowHost,
+  wake?: Parameters<typeof taskflowLaunchTool>[3],
+) {
+  const launch = taskflowLaunchTool(pi, { cwd: ctx.cwd, ui: ctx.ui }, hostFactory, wake);
+  return async (input: CampaignsInput = {}) => {
+    try {
+      const action = input.action ?? "list";
+      if (action === "list") {
+        return { ok: true as const, result: scanCampaignRuns(resolve(ctx.cwd, ".pi", "taskflows", "runs"), { status: input.status, limit: input.limit }) };
+      }
+      if (action !== "stop") throw new Error(`unsupported action: ${action}`);
+      // Stop rides the same host control channel as agile_taskflow stop: taskflowLaunchTool
+      // validates runId before resolving the host, so a missing runId fails without host calls.
+      return launch({ action: "stop", runId: input.runId });
+    } catch (error) {
+      return { ok: false as const, error: { message: error instanceof Error ? error.message : String(error) } };
+    }
+  };
 }
 
 export function taskflowLaunchTool(
