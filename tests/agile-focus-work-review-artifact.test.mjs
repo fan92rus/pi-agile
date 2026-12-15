@@ -23,9 +23,10 @@ test('work-review writes its verdict artifact in-turn on both outcomes', () => {
   assert.match(workReview.task, /verdict.*blockers/s, 'the artifact carries the verdict object (verdict + blockers)');
 });
 
-test('work-review needs no schema change: write stays in its tool allowlist', () => {
+test('work-review writes the verdict through the ctx surface, not native write', () => {
   const workReview = phase('work-review');
-  assert.ok(workReview.tools.includes('write'), 'the artifact write uses the existing write tool');
+  assert.ok(workReview.tools.includes('ctx_write'), 'the artifact write uses ctx_write (owner decision 2026-12-15: ctx-only agent surface)');
+  assert.ok(!workReview.tools.includes('write'), 'native write is gone from the agent surface');
   assert.deepEqual(workReview.expect.required, ['verdict', 'blockers'], 'the stdout output contract is unchanged');
 });
 
