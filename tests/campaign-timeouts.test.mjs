@@ -273,3 +273,30 @@ test('two concurrent full suites serialize behind the machine-wide suite lock', 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('every child spawn in merge-gate and gates helpers carries an explicit bounded timeout', () => {
+  // r8-F11: unbounded spawns could hang a leaf forever. Git class is capped at 30 s,
+  // gate/test-runner class at the 1500 s phase budget; an unbounded spawn fails here.
+  const offenders = [];
+  for (const file of [path.join(mvp, 'scripts', 'merge-gate.mjs'), gatesScript]) {
+    const src = fs.readFileSync(file, 'utf8');
+    let idx = src.indexOf('spawnSync(');
+    while (idx >= 0) {
+      let depth = 0;
+      let end = -1;
+      for (let i = idx + 'spawnSync'.length; i < src.length; i += 1) {
+        if (src[i] === '(') depth += 1;
+        else if (src[i] === ')' && (depth -= 1) === 0) { end = i; break; }
+      }
+      assert.ok(end > idx, `${file}: spawnSync call closes`);
+      const call = src.slice(idx, end + 1);
+      const isGit = /^spawnSync\(\s*'git'/.test(call);
+      const pattern = isGit ? /timeout:\s*30_000\b/ : /timeout:\s*1_500_000\b/;
+      if (!pattern.test(call)) {
+        offenders.push(`${path.basename(file)}:${src.slice(0, idx).split('\n').length}: ${isGit ? 'git' : 'gate'} spawn without its bounded timeout`);
+      }
+      idx = src.indexOf('spawnSync(', end + 1);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});

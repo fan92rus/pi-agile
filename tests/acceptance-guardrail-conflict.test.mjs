@@ -55,3 +55,14 @@ test('buildCampaignDef accepts a leaf that only forbids br calls', async () => {
   const { leafIds } = await buildFor('no br calls from worker');
   assert.deepEqual(leafIds, ['T']);
 });
+
+test('guardrailConflict recognises the widened negation class in both directions', () => {
+  // r9-A9: prohibitive text with an uncovered negation used to read as a requirement.
+  assert.equal(guardrailConflict('workers cannot run git push'), null);
+  assert.equal(guardrailConflict("workers can't push to the remote"), null);
+  assert.equal(guardrailConflict("the worker won't commit the patch"), null);
+  assert.equal(guardrailConflict('workers shall not reset --hard the tree'), null);
+  // Controls: positives without a negation still flag; a bare 'shall'/'must run' never negates.
+  assert.equal(guardrailConflict('workers must run git push').rule, 3);
+  assert.equal(guardrailConflict('the worker shall commit the patch').rule, 2);
+});

@@ -28,8 +28,6 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
   worktreeRoot?: string;
   /** M3 (audit r4): spec/docs-only leaves opt out of the br-owner substance guard; default strict. */
   allowNoWork?: boolean;
-  /** Diagnostic run: record reviewer tool calls in Pi session transcripts. */
-  debug?: boolean;
 };
 
 const pilotDir = fileURLToPath(new URL("../../docs/plans/taskflow-pilot/", import.meta.url));
@@ -123,7 +121,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   }
   const concurrency = input.concurrency ?? 3;
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4) {
-    throw new Error("concurrency must be an integer from 1 to 4");
+    throw new Error("maxParallel must be an integer from 1 to 4");
   }
   const workModels = input.workModels?.length ? input.workModels : ["openai-codex/gpt-6-luna"];
   const reviewerModel = input.reviewerModel ?? "openai-codex/gpt-6-luna";

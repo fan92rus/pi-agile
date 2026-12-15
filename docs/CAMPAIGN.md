@@ -60,7 +60,7 @@ The worktree path is the saved `agile-focus-worktree` flow, built by `buildAgile
 in `docs/plans/taskflow-pilot/agile-focus-worktree.ts`. Its locked phase order is
 `worktree-prepare → focus → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`,
 with `focus`, `merge-agent` and `focus-merge` running in `worktreeCwd` and the other six phases
-(`worktree-prepare` included) running in `repoCwd`. Its eleven arguments are:
+(`worktree-prepare` included) running in `repoCwd`. Its fifteen arguments are:
 
 ```text
 issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
@@ -73,7 +73,7 @@ and the worktree retained with its decision artifact. Any terminal failure runs 
 cleanup hook with `TF_MVP_KEEP_WORKTREE=1` under the `timeoutMs: 60000` cap, keeping the worktree,
 the blocker artifacts and the durable pointer under `repo/.pi/taskflows/results/`. Direct launches
 go through `agile_taskflow({ flow: "agile-focus-worktree", ownership: "detached", args: <the same
-eleven fields> })`, which attaches the run to the live session; the base six-phase `agile-focus`
+fifteen fields> })`, which attaches the run to the live session; the base six-phase `agile-focus`
 flow stays unchanged. Full reference: `docs/plans/taskflow-pilot/agile-focus-worktree.md`.
 
 ### Windows: the Pi CLI entry

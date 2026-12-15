@@ -374,7 +374,7 @@ test('failure hooks retain the worktree and the flow wiring stays text-only', as
     return JSON.stringify([]);
   };
   const campaign = await buildCampaignDef({ repo: sample.repoCwd, testCommand: 'npm test', tasks: ['leaf-4'],
-    worktreeRoot: path.join(sample.repoCwd, 'wts'), mergeLock: path.join(sample.repoCwd, 'lock') }, { run });
+    worktreeRoot: path.join(sample.repoCwd, 'wts') }, { run });
   const leafHook = campaign.def.phases.find((entry) => entry.type === 'flow').def.hooks.onFail[0];
   assert.ok(leafHook.run.includes('TF_MVP_KEEP_WORKTREE=1'), 'campaign failure path retains the worktree');
   assert.equal(leafHook.timeoutMs, 60000);

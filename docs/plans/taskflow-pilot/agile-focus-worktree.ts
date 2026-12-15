@@ -22,6 +22,16 @@ export interface AgileFocusWorktreeDefInput {
   flowSource: string;
   mergeModel: string;
   push?: boolean;
+  /** M3 (audit r4): spec/docs-only leaves opt out of the br-owner substance guard; default strict. */
+  allowNoWork?: boolean;
+  /** Epic branch the leaf is cut from (epic campaigns only; absent for tasks/direct). */
+  epicBranch?: string;
+  /** Epic worktree the leaf merges into (epic campaigns only). */
+  epicWorktree?: string;
+  /** Per-epic merge lock path (epic campaigns only). */
+  epicLock?: string;
+  /** Thinking level for agent phases; owner default 2026-12-14: "xhigh" when absent. */
+  thinking?: string;
 }
 
 /** The values needed by the worktree prepare phase and the nested focus flow. */

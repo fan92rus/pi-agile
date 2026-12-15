@@ -48,8 +48,8 @@ export function buildAmendedDescription(original, canonical) {
   }
   body = replaceFirst(body, /^\s*acceptance:/i, `Acceptance: ${canonical.acceptance}`, 'acceptance');
   const fields = codeFields(body);
-  if (fields.fieldProblems?.length || fields.filesProblems?.length) {
-    fail(`amended body invalid: ${[...fields.fieldProblems, ...fields.filesProblems].join('; ')}`);
+  if (fields.fieldProblems?.length) {
+    fail(`amended body invalid: ${fields.fieldProblems.join('; ')}`);
   }
   return body;
 }

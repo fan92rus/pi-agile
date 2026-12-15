@@ -179,7 +179,7 @@ Worktree-вариант — дефы из `docs/plans/taskflow-pilot/agile-focus
 остаётся шестифазным и без worktree. Порядок фаз полного дефа:
 `worktree-prepare → focus → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`;
 `focus`, `merge-agent` и `focus-merge` работают в `worktreeCwd`, остальные шесть фаз (включая
-`worktree-prepare`) — в `repoCwd`. Контракт аргументов полного дефа (11):
+`worktree-prepare`) — в `repoCwd`. Контракт аргументов полного дефа (15):
 
 ```text
 issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
@@ -196,7 +196,7 @@ master не трогается, worktree с артефактом решения 
 запускает onFail-cleanup с `TF_MVP_KEEP_WORKTREE=1` под лимитом `timeoutMs: 60000`: worktree,
 артефакты блокеров и постоянный указатель `<repo>/.pi/taskflows/results/<taskId>.retained-worktree.json`
 сохраняются для разбора. Запуск — из live-сессии:
-`agile_taskflow({ flow: "agile-focus-worktree", ownership: "detached", args: <те же 11 полей> })`;
+`agile_taskflow({ flow: "agile-focus-worktree", ownership: "detached", args: <те же 15 полей> })`;
 host приклеивает ран к живой сессии, а терминальный сбой прямого рана сообщает имя упавшей фазы
 (кампанийный leaf-notice остаётся прежним). Коммит, push, `br close` и merge остаются за
 родителем; полный контракт — `docs/plans/taskflow-pilot/agile-focus-worktree.md`.

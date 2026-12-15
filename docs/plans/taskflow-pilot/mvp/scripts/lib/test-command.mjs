@@ -70,5 +70,9 @@ export function parseCommand(command) {
   // diff-audit-r8 R8-02: shell mode joins the command unquoted, so a pinned path with a space
   // ('C:/Program Files/Git/bin/bash.exe') breaks in cmd.exe — quote it for the shell.
   const finalExecutable = useShell && /[\s]/.test(resolved) ? `"${resolved}"` : resolved;
-  return { executable: finalExecutable, args, useShell };
+  // r8-F14 / r9-C5: shell mode joins command+args unquoted, so a quoted multi-word token used to be
+  // regrouped by the shell ('npm run "test unit"' arrived as three args). Re-quote whitespace-carrying
+  // tokens in shell mode only; non-shell spawns receive raw tokens exactly as before.
+  const shellArgs = useShell ? args.map((arg) => (/[\s"]/.test(arg) ? `"${arg}"` : arg)) : args;
+  return { executable: finalExecutable, args: shellArgs, useShell };
 }

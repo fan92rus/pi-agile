@@ -500,3 +500,21 @@ test('F2/F1: env-prefixed gate commands and contradicting model inputs fail the 
     /contradict the flow-pinned models/,
   );
 });
+
+// full-audit-r9 A12: the user-facing parallelism error names the public schema term, not an
+// internal identifier (extensions/pi-agile/index.ts declares maxParallel).
+test('out-of-range parallelism names the public schema term maxParallel', async () => {
+  const fx = fixture([row('T-par')]);
+  await assert.rejects(fx.build({ tasks: ['T-par'] }, { concurrency: 5 }), /maxParallel must be an integer from 1 to 4/);
+});
+
+// full-audit-r8 F7/F15 + r9-A11 half: dead declarations and leftovers are removed while every
+// behavior pin (debug window, group fixtures) stays green.
+test('dead declarations and leftovers are removed without behavior change', () => {
+  const campaignSource = fsSync.readFileSync(fileURLToPath(new URL('../extensions/pi-agile/campaign.ts', import.meta.url)), 'utf8');
+  assert.doesNotMatch(campaignSource, /debug\?:\s*boolean/, 'CampaignInput.debug declaration is removed');
+  const mergeSource = fsSync.readFileSync(fileURLToPath(new URL('../docs/plans/taskflow-pilot/mvp/scripts/merge.mjs', import.meta.url)), 'utf8');
+  assert.doesNotMatch(mergeSource, /TF_MVP_ACTIVE_WORKTREES/, 'the unreachable sibling-refresh block is removed');
+  const parsed = inlineLeaf.codeFields('Goal.\nFiles: src/a.ts\nAcceptance: gate green');
+  assert.equal('filesProblems' in parsed, false, 'the leftover filesProblems surface is removed from the parser output');
+});

@@ -8,6 +8,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import fc from 'fast-check';
 import {
   classifyChanges, describeChangeSetProblem, inScope, normalizePath, PIPELINE_FORBIDDEN, PIPELINE_IGNORED,
@@ -382,4 +386,22 @@ test('suite-env keeps the lock family and strips the leaf family', () => {
   assert.equal('TF_MVP_TEST_LOCKED' in suiteEnv({ TF_MVP_TEST_LOCKED: '1' }), false);
   assert.equal(suiteEnv({ XTASKFLOW_Y: '1' }).XTASKFLOW_Y, '1', 'the prefix is anchored');
   assert.deepEqual(suiteEnv({}), {});
+});
+
+test('a quoted multi-word token reaches the child as one argument through the shell path', () => {
+  // r8-F14 / r9-C5: shell-mode joining used to regroup 'npm run "test unit"' — the quoted
+  // token arrived as two separate arguments. The chain form forces useShell on every platform.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pbt-quote-'));
+  try {
+    const child = path.join(dir, 'argv.cjs');
+    const argvFile = path.join(dir, 'argv.json');
+    fs.writeFileSync(child, `require('node:fs').writeFileSync(process.env.ARGV_FILE, JSON.stringify(process.argv.slice(2)))`);
+    const parsed = parseCommand(`node ${child} run "test unit" && echo done`);
+    assert.equal(parsed.useShell, true, 'the chain forces the shell path');
+    const result = spawnSync(parsed.executable, parsed.args, { encoding: 'utf8', shell: parsed.useShell, env: { ...process.env, ARGV_FILE: argvFile } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(argvFile, 'utf8')), ['run', 'test unit'], 'the quoted token survives parse and spawn intact');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

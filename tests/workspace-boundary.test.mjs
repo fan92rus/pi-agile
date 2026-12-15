@@ -386,7 +386,7 @@ test('the campaign wires the fatal leaf path to the same cleanup entry as the su
     };
     const { def } = await buildCampaignDef({
       repo, testCommand: 'npm test', tasks: ['T-hook'],
-      worktreeRoot: path.join(repo, 'wts'), mergeLock: path.join(repo, 'lock'),
+      worktreeRoot: path.join(repo, 'wts'),
     }, { run });
     const leaf = def.phases.find((phase) => phase.type === 'flow');
     const hooks = leaf.def.hooks;

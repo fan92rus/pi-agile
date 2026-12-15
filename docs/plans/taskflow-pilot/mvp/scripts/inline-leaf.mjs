@@ -103,7 +103,7 @@ function parseFilesHint(raw) {
 
 /**
  * Read every leaf field of a br description through the shared marker machinery.
- * @typedef {{filesHint: string, filesProblems: string[], acceptance: string, measure: string, fieldProblems: string[]}} CodeFields
+ * @typedef {{filesHint: string, acceptance: string, measure: string, fieldProblems: string[]}} CodeFields
  * @param {string} description
  * @returns {CodeFields}
  */
@@ -147,7 +147,6 @@ function codeFields(description) {
   }
   const filesSections = sections.filter((section) => section.kind === 'files');
   const parsedFiles = filesSections.map((section) => parseFilesHint(section.value));
-  const filesProblems = [...new Set(parsedFiles.flatMap((parsed) => parsed.problems))];
   const filesHints = [...new Set(parsedFiles.map((parsed) => parsed.filesHint))];
   if (filesSections.length > 1 && filesHints.length > 1) {
     fieldProblems.push(`duplicate Files:/Файлы: fields with different values (${filesHints.map((hint) => JSON.stringify(hint)).join(' vs ')}) - keep exactly one`);
@@ -162,7 +161,6 @@ function codeFields(description) {
   };
   return {
     filesHint: filesHints[0] ?? '',
-    filesProblems,
     acceptance: pick('acceptance', 'Acceptance:'),
     measure: pick('measure', 'Метод измерения:'),
     fieldProblems,
@@ -182,7 +180,9 @@ const GUARDRAIL_PROHIBITIONS = [
   { rule: 3, pattern: /\bgit\s+push\b|\bpush\s+(?:to\s+)?(?:the\s+)?remote\b/i },
   { rule: 4, pattern: /\breset\s+--hard\b|\bauto[- ]revert\b/i },
 ];
-const NEGATED = /\b(?:no|not|never|without|must not|do not|don't|forbid|forbidden|prohibit|prohibited)\b/i;
+// r9-A9: cannot/can't/won't/shall not join the negation class — prohibitive text must never read
+// as a positive requirement (audit probes pinned in tests/acceptance-guardrail-conflict.test.mjs).
+const NEGATED = /\b(?:no|not|never|cannot|can't|won't|shall not|must not|do not|don't|forbid|forbidden|prohibit|prohibited)\b/i;
 const CLAUSE_BREAK = /(?<=[.;!?\n])\s*|[,;]\s*|\s+(?:then|and|but)\s+/i;
 
 /** Return {rule, text} when acceptance positively demands an action the guardrails forbid. */

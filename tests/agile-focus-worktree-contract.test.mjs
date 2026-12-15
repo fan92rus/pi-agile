@@ -432,3 +432,45 @@ test("phase-runner wires TF_MVP_TEST_LOCK_WAIT_MS into withLock and keeps the 5-
     "the merge-lock call passes a configurable waitMs budget with WAIT_MS as the fallback");
   assert.doesNotMatch(source, /DEFAULT_LOCK_WAIT_MS/, "the fallback is WAIT_MS (300000 ms), not DEFAULT_LOCK_WAIT_MS (600000 ms) — additive, default unchanged");
 });
+
+// r8-F3 / r9-C2: the def-input interface declares every field its builder body reads. This is a
+// declaration-only change: the built def's runtime shape stays byte-equivalent (every shape pin
+// above still passes unchanged), and a full-field input bakes the epic/allowNoWork bindings.
+test("AgileFocusWorktreeDefInput declares all five fields its builder reads and full-field input bakes bindings", () => {
+  const source = readFileSync(new URL("../docs/plans/taskflow-pilot/agile-focus-worktree.ts", import.meta.url), "utf8");
+  const iface = /export interface AgileFocusWorktreeDefInput \{([\s\S]*?)\n\}/.exec(source);
+  assert.ok(iface, "the def input interface is present");
+  for (const field of ["epicBranch", "thinking", "epicWorktree", "epicLock", "allowNoWork"]) {
+    assert.match(iface[1], new RegExp(`\\b${field}\\??:`), `${field} is declared on AgileFocusWorktreeDefInput`);
+  }
+  const full = buildAgileFocusWorktreeDef({
+    ...sampleInput,
+    thinking: "high",
+    allowNoWork: true,
+    epicBranch: "tf-epic/EPIC-1",
+    epicWorktree: "/w/epic-EPIC-1",
+    epicLock: "/repo/.git/tf-epic-EPIC-1.lock",
+  });
+  const runOf = (id) => full.phases.find((entry) => entry.id === id).run;
+  assert.ok(runOf("worktree-prepare").includes("TF_MVP_BASE_REF={args.epicBranch}"), "epicBranch bakes TF_MVP_BASE_REF");
+  const mergeRun = runOf("focus-merge");
+  assert.ok(mergeRun.includes("TF_MVP_MERGE_REPO={args.epicWorktree}"), "epicWorktree bakes TF_MVP_MERGE_REPO");
+  assert.ok(mergeRun.includes("TF_MVP_MERGE_LOCK={args.epicLock}"), "epicLock bakes the epic merge lock");
+  assert.ok(runOf("br-owner").includes("TF_MVP_ALLOW_NO_WORK=1"), "allowNoWork bakes the substance-guard opt-out");
+  assert.equal(full.phases.find((entry) => entry.id === "merge-agent").thinking, "high", "thinking is forwarded to the agent phase");
+});
+
+// r8-F4 / r9-C1: operator docs state the actual argument count — the stale "eleven"/"(11)"
+// strings are gone and the documented name lists equal the pinned 15-name table.
+test("operator docs state the actual argument count and match the pinned arg table", () => {
+  const campaignDoc = readFileSync(new URL("../docs/CAMPAIGN.md", import.meta.url), "utf8");
+  const skillDoc = readFileSync(new URL("../skills/agile-solve/SKILL.md", import.meta.url), "utf8");
+  assert.equal(EXPECTED_ARGS.length, 15, "the pinned table has fifteen names");
+  for (const [name, doc] of [["CAMPAIGN.md", campaignDoc], ["SKILL.md", skillDoc]]) {
+    const blocks = [...doc.matchAll(/```text\r?\n([A-Za-z0-9_,\s]+)\r?\n```/g)];
+    assert.equal(blocks.length, 1, `${name}: exactly one plain arg-list block`);
+    assert.deepEqual(blocks[0][1].split(/[\s,]+/).filter(Boolean), EXPECTED_ARGS, `${name}: documented names equal the pinned table`);
+    assert.doesNotMatch(doc, /eleven/i, `${name}: no stale "eleven" count`);
+  }
+  assert.doesNotMatch(skillDoc, /\(11\)/, "SKILL.md: no stale (11) count");
+});

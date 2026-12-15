@@ -362,7 +362,6 @@ export async function runLaunch(
       // builder only accepts a leaf without a Files: hint at concurrency 1.
       concurrency: input.maxParallel ?? (epic ? DEFAULT_MAX_PARALLEL : 1),
       ...(mergeModel ? { mergeModel } : {}),
-      debug,
     }, { run: opts.run });
     const host = await opts.getHost(cwd);
     const listRuns = host.listRuns ?? host.list;
