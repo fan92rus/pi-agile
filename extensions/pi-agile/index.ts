@@ -9,7 +9,7 @@ import { deliverLeafFailure, type WakeContext, type WakePi } from "./leaf-wake.t
 import { statusReport } from "./status.ts";
 import { installTaskflowAssets, packageRoot, readVersion } from "./taskflow-install.ts";
 import { formatRunStateDiagnostic } from "./run-state-diagnostic.ts";
-import { detachedViewKey, formatTerminalFailureNotice, getTaskflowHost, isFocusWorktreeFlow, restoreDetachedRuns, taskflowLaunchTool } from "./taskflow-launch.ts";
+import { campaignsTool, detachedViewKey, formatTerminalFailureNotice, getTaskflowHost, isFocusWorktreeFlow, restoreDetachedRuns, taskflowLaunchTool } from "./taskflow-launch.ts";
 
 function textResult(text: string) {
   return { content: [{ type: "text" as const, text }] };
@@ -194,6 +194,24 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
         attachedViews.add(detachedViewKey(ctx.sessionManager.getSessionId(), result.result.runId));
       }
       return textResult(JSON.stringify(result, null, 2));
+    },
+  });
+
+  pi.registerTool({
+    name: "agile_campaigns",
+    label: "agile_campaigns",
+    description: "List Taskflow/campaign runs newest-first from .pi/taskflows/runs (id/status/timestamps/failed-or-running phase), or stop one by runId through the shared host channel.",
+    parameters: Type.Object({
+      action: Type.Optional(Type.Union([Type.Literal("list"), Type.Literal("stop")], { description: "list (default) scans run-state files; stop halts a run" })),
+      cwd: Type.Optional(Type.String({ description: "Repository root to scan or stop in (defaults to session cwd)" })),
+      status: Type.Optional(Type.Union([Type.Literal("running"), Type.Literal("failed"), Type.Literal("completed"), Type.Literal("paused")], { description: "list only: keep only runs with this status" })),
+      limit: Type.Optional(Type.Integer({ description: "list only: maximum rows (default 20)" })),
+      runId: Type.Optional(Type.String({ description: "Run to stop (required for action=stop)" })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const result = await campaignsTool(pi, { cwd: runCwd(params.cwd, undefined, ctx.cwd), ui: ctx.ui }, undefined, wakeSurfaces())(params);
+      if (!result.ok) throw new Error(result.error.message);
+      return textResult(JSON.stringify(result.result, null, 2));
     },
   });
 
