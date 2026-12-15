@@ -114,7 +114,17 @@ for (const p of PACKAGES) {
 
 // A stale dist passes every content comparison: `--check` compares committed tarballs against a
 // fresh PACK OF THE CURRENT dist, so forgetting to rebuild would go unnoticed. taskflow-core's build
-// stamp records the commit it was built from, so compare it with the fork's HEAD.
+// stamp records the commit it was built from, so the gate asks what the range between the stamp and
+// HEAD changed in the fork's tracked content: only paths that can alter a packed dist file force a
+// rebuild. Bookkeeping (br's state under .beads/) moves HEAD without changing one packed byte, so a
+// bookkeeping-only range passes and the digest comparison below stays the authority on staleness.
+function isBookkeeping(p) {
+  // Denylist, root-anchored: only paths that provably cannot appear in a tarball packed from any
+  // vendored package. Everything else is a build input — including fork-root configuration and the
+  // root README.md, which the fork build copies into every package (copy-readme.mjs). Widening this
+  // set requires evidence the path lies outside every package's packed file list.
+  return p === ".beads" || p.startsWith(".beads/");
+}
 const stampFile = path.join(fork, "packages", "taskflow-core", "dist", "build-info.json");
 const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: fork, encoding: "utf8", timeout: 60_000 });
 if (head.status === 0) {
@@ -126,13 +136,24 @@ if (head.status === 0) {
     process.exit(2);
   }
   if (stamped !== headCommit) {
-    const behind = spawnSync("git", ["log", "--oneline", `${stamped}..${headCommit}`], { cwd: fork, encoding: "utf8", timeout: 60_000 });
-    const count = (behind.stdout || "").trim().split("\n").filter(Boolean).length;
-    console.error(`vendor-taskflow: dist was built from ${stamped.slice(0, 7)} but the fork HEAD is ${headCommit.slice(0, 7)}`);
-    if (count) console.error(`  ${count} commit(s) are not in the build — rebuild before vendoring:`);
-    else console.error("  rebuild before vendoring:");
-    console.error(`  cd ${fork} && corepack pnpm --filter ${PACKAGES.join(" --filter ")} run build`);
-    process.exit(1);
+    // Net content diff between the two trees, not a commit list: an edit reverted inside the range
+    // nets to no difference. --no-renames keeps both sides of a rename in the path list.
+    const range = spawnSync("git", ["diff", "--name-only", "--no-renames", stamped, headCommit], { cwd: fork, encoding: "utf8", timeout: 60_000 });
+    const changed = range.status === 0 ? (range.stdout || "").split("\n").map((s) => s.trim()).filter(Boolean) : null;
+    if (!changed || changed.some((p) => !isBookkeeping(p))) {
+      const drift = (changed ?? []).filter((p) => !isBookkeeping(p));
+      console.error(`vendor-taskflow: dist was built from ${stamped.slice(0, 7)} but the fork HEAD is ${headCommit.slice(0, 7)}`);
+      if (changed) {
+        console.error(`  ${drift.length} path(s) changed since that commit can alter the packed content:`);
+        for (const p of drift.slice(0, 5)) console.error(`    ${p}`);
+      } else {
+        console.error("  the stamp does not resolve in this repository, so the range cannot be ranked — an unrankable range is never treated as no code change");
+      }
+      console.error("  rebuild before vendoring:");
+      console.error(`  cd ${fork} && corepack pnpm --filter ${PACKAGES.join(" --filter ")} run build`);
+      process.exit(1);
+    }
+    // Bookkeeping-only range: HEAD moved, but nothing the build consumes changed. Continue to packing.
   }
 }
 

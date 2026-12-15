@@ -117,6 +117,123 @@ test("a dist that was not rebuilt is refused before anything is packed", () => {
   }
 });
 
+/**
+ * Synthetic fork for the pre-pack gate pins: a git repo with the three vendored packages, each
+ * with a non-empty dist/ and a package.json; pi-taskflow additionally carries dist/host.js and
+ * skills/ so a run that PASSES the gate can finish its pack stage (the write-mode tail refuses a
+ * pi-taskflow tarball without them). The stamp is written after the first commit and stays
+ * untracked (dist/ is gitignored, exactly like the real fork), so no later commit can smuggle it
+ * into the compared range.
+ */
+function makeGateFixture(dir) {
+  const git = (...a) => spawnSync("git", a, { cwd: dir, encoding: "utf8" });
+  git("init", "--quiet", "--initial-branch=main");
+  git("config", "user.email", "t@t"); git("config", "user.name", "t");
+  fs.writeFileSync(path.join(dir, ".gitignore"), "dist/\nout/\n");
+  for (const p of PKGS) {
+    const dist = path.join(dir, "packages", p, "dist");
+    fs.mkdirSync(dist, { recursive: true });
+    fs.writeFileSync(path.join(dist, "index.js"), "// built\n");
+    fs.writeFileSync(path.join(dir, "packages", p, "package.json"), JSON.stringify({ name: p, version: "1.0.0" }));
+  }
+  fs.writeFileSync(path.join(dir, "packages", "pi-taskflow", "dist", "host.js"), "// host\n");
+  fs.mkdirSync(path.join(dir, "packages", "pi-taskflow", "skills", "taskflow"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "packages", "pi-taskflow", "skills", "taskflow", "SKILL.md"), "# taskflow\n");
+  fs.mkdirSync(path.join(dir, "packages", "pi-taskflow", "src"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "packages", "pi-taskflow", "src", "detached-view.ts"), "export const v = 1;\n");
+  fs.writeFileSync(path.join(dir, "README.md"), "fork readme\n");
+  // corepack resolves pnpm from the nearest packageManager field (the real fork declares one at
+  // its root); without it the fixture falls back to an uncached pnpm and the pack stage dies for
+  // reasons unrelated to the gate.
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "fork-fixture", private: true, packageManager: "pnpm@11.17.0" }));
+  git("add", "-A");
+  const committed = git("commit", "--quiet", "-m", "build");
+  assert.equal(committed.status, 0, `fixture commit failed: ${committed.stderr}`);
+  const stamp = (git("rev-parse", "HEAD").stdout || "").trim();
+  fs.writeFileSync(path.join(dir, "packages", "taskflow-core", "dist", "build-info.json"),
+    JSON.stringify({ gitCommit: stamp, buildTime: 1 }));
+  return { git, stamp };
+}
+
+test("a bookkeeping-only range passes the gate; a build input edited and reverted inside the range nets to no difference", () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fork-bookkeeping-"));
+  try {
+    const { git, stamp } = makeGateFixture(scratch);
+    const src = path.join(scratch, "packages", "pi-taskflow", "src", "detached-view.ts");
+    // A build input changes ...
+    fs.writeFileSync(src, "export const v = 2;\n");
+    git("add", "packages/pi-taskflow/src/detached-view.ts");
+    assert.equal(git("commit", "--quiet", "-m", "code change").status, 0);
+    // ... and is restored to its exact original content, so the net tree diff must not list it.
+    fs.writeFileSync(src, "export const v = 1;\n");
+    git("add", "packages/pi-taskflow/src/detached-view.ts");
+    assert.equal(git("commit", "--quiet", "-m", "revert").status, 0);
+    // HEAD now trails the stamp by a range whose net content is bookkeeping only (br state).
+    fs.mkdirSync(path.join(scratch, ".beads"), { recursive: true });
+    fs.writeFileSync(path.join(scratch, ".beads", "issues.jsonl"), "{\"id\":\"1\"}\n");
+    git("add", ".beads");
+    assert.equal(git("commit", "--quiet", "-m", "chore(br): bookkeeping").status, 0);
+    assert.notEqual((git("rev-parse", "HEAD").stdout || "").trim(), stamp, "the stamp must trail HEAD by real commits");
+
+    const run = spawnSync(process.execPath, [script], {
+      encoding: "utf8", timeout: 300_000,
+      env: { ...process.env, PI_TASKFLOW_FORK: scratch, PI_AGILE_VENDOR_DIR: path.join(scratch, "out") },
+    });
+    const text = run.stdout + run.stderr;
+    assert.equal(run.status, 0, `a bookkeeping-only range must pass the gate and complete packing:\n${text.slice(0, 800)}`);
+    assert.doesNotMatch(text, /dist was built from/, "no staleness refusal for a bookkeeping-only range");
+    assert.match(text, /vendor-taskflow OK/, "the run must reach the end of write mode");
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("a code-changing range refuses, names the drifting path, and stops before packing", () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fork-code-drift-"));
+  try {
+    const { git } = makeGateFixture(scratch);
+    fs.writeFileSync(path.join(scratch, "packages", "pi-taskflow", "src", "detached-view.ts"), "export const v = 2;\n");
+    git("add", "packages/pi-taskflow/src/detached-view.ts");
+    assert.equal(git("commit", "--quiet", "-m", "fix: code change").status, 0);
+
+    const run = spawnSync(process.execPath, [script], {
+      encoding: "utf8", timeout: 120_000,
+      env: { ...process.env, PI_TASKFLOW_FORK: scratch, PI_AGILE_VENDOR_DIR: path.join(scratch, "out") },
+    });
+    const text = run.stdout + run.stderr;
+    assert.notEqual(run.status, 0, "a range changing a packed source path must be refused");
+    assert.match(text, /dist was built from/, "the refusal keeps the existing diagnostic shape");
+    assert.match(text, /detached-view\.ts/, "the refusal must name the drifting path");
+    assert.doesNotMatch(text, /packed from/, "the refusal happens before anything is packed");
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("a fork-root README change is a build input and refuses", () => {
+  // The fork build copies its root README into every publishable package (copy-readme.mjs), so
+  // root-level files outside .beads/ are build inputs, not bookkeeping.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fork-readme-drift-"));
+  try {
+    const { git } = makeGateFixture(scratch);
+    fs.writeFileSync(path.join(scratch, "README.md"), "fork readme, edited\n");
+    git("add", "README.md");
+    assert.equal(git("commit", "--quiet", "-m", "docs: readme").status, 0);
+
+    const run = spawnSync(process.execPath, [script], {
+      encoding: "utf8", timeout: 120_000,
+      env: { ...process.env, PI_TASKFLOW_FORK: scratch, PI_AGILE_VENDOR_DIR: path.join(scratch, "out") },
+    });
+    const text = run.stdout + run.stderr;
+    assert.notEqual(run.status, 0, "the fork-root README is packed into every package: a change must refuse");
+    assert.match(text, /dist was built from/);
+    assert.match(text, /README\.md/, "the refusal must name the drifting path");
+    assert.doesNotMatch(text, /packed from/);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test("--check fails loudly when vendor/ is stale, and passes on the committed tarballs", () => {
   // A stale vendor/ is silent version skew: the committed tarball would ship old code. The check
   // never writes the repo — the fresh build goes to a temp dir, the comparison target is

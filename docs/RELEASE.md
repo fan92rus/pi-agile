@@ -45,9 +45,10 @@ fork; a stale vendored Taskflow is a red release, not a warning.
    cd D:/Documents/Repositories/pi-agile && npm run vendor && npm install
    ```
 
-   `pnpm` is not on PATH on this machine — use `corepack pnpm`. `npm run vendor` refuses to package a
-   `dist` whose `build-info.json` does not match the fork's `HEAD`; it names the missing commits and
-   stops, so a forgotten rebuild cannot be vendored.
+   `pnpm` is not on PATH on this machine — use `corepack pnpm`. `npm run vendor` decides staleness by
+   content: it compares the fork's `build-info.json` stamp with `HEAD` and refuses only when the range
+   between them changes a path that can alter packed output — it names the drifting paths and stops, so
+   a forgotten rebuild cannot be vendored, while bookkeeping-only commits (e.g. `.beads/` state) pass.
 
 2. **Version and changelog.** Bump `package.json`, add `## X.Y.Z` to `CHANGELOG.md`. Do not leave two
    `### Fixed` sections under one version (the gate catches it).
