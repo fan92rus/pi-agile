@@ -55,7 +55,7 @@ function campaignFixture(rows) {
     return JSON.stringify(Object.keys(rows).map((id) => ({ id, parent: 'E' })));
   };
   return (options = {}) => buildCampaignDef({
-    repo, testCommand: 'npm test', workModels: ['worker/a'], reviewerModel: 'reviewer/a',
+    repo, testCommand: 'npm test', workModels: ['vllm-router/qwen4-35b-a3b'], reviewerModel: 'vllm-router/qwen4-35b-a3b',
     concurrency: 2, worktreeRoot: path.join(os.tmpdir(), 'leaf-fields-parser-worktrees'),
     mergeLock: path.join(os.tmpdir(), 'leaf-fields-parser.lock'),
     tasks: Object.keys(rows), ...options,

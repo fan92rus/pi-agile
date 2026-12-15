@@ -111,7 +111,7 @@ test("start launches a detached in-memory campaign and its runId is usable by th
 
 test("start accepts the same model for work and review", async () => {
   const { launches, attaches, opts } = fixture();
-  const model = "openai-codex/gpt-6-luna";
+  const model = "vllm-router/qwen4-35b-a3b"; // flow-pinned: F1 guard refuses contradicting inputs
   const result = await runLaunch(
     { ...base, action: "start", workModels: [model], reviewModels: [model] },
     { ...opts, modelProbe: { list: () => model } },

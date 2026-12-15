@@ -113,6 +113,14 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   if (Boolean(epic) === Boolean(input.tasks)) throw new Error("provide exactly one of epic or tasks");
   if (!input.repo?.trim()) throw new Error("repo is required");
   if (!input.testCommand?.trim()) throw new Error("testCommand is required");
+  // full-audit-r8 F2: the launch path already refuses env-prefixed gates; buildCampaignDef must
+  // refuse them too — parseCommand turns 'VAR=... cmd' into executable 'VAR=...' (ENOENT post-merge).
+  if (/(^|\s)[A-Za-z_][A-Za-z0-9_]*=\S*\s/.test(input.testCommand.trim()) && !/^"/.test(input.testCommand.trim())) {
+    throw new Error(
+      'testCommand looks like it carries a shell env-prefix ("VAR=... cmd"). The gate spawns through'
+      + ' spawnSync without a shell, where an env prefix is executed as the program name.',
+    );
+  }
   const concurrency = input.concurrency ?? 3;
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4) {
     throw new Error("concurrency must be an integer from 1 to 4");
@@ -121,6 +129,20 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   const reviewerModel = input.reviewerModel ?? "openai-codex/gpt-6-luna";
   if ([...workModels, reviewerModel].some((model) => !/^\S+$/.test(model))) {
     throw new Error("workModels and reviewerModel must contain non-empty model ids without whitespace");
+  }
+  // full-audit-r8 F1: the nested flow pins its agent models in agile-focus.json; workModels/
+  // reviewerModel are NOT forwarded into it (phase.model is never interpolated). Refuse inputs
+  // that contradict the pins instead of silently running the pinned model.
+  try {
+    const flow = JSON.parse(fs.readFileSync(path.join(pilotDir, "agile-focus.json"), "utf8")) as { phases?: Array<{ model?: string }> };
+    const pinned = new Set((flow.phases ?? []).map((phase) => phase.model).filter(Boolean));
+    const mismatched = [...(input.workModels ?? []), ...(input.reviewerModel ? [input.reviewerModel] : [])]
+      .filter((model) => !pinned.has(model.replace(/:xhigh$/, "")) && ![...pinned].some((p) => model.startsWith(`${p}:`)));
+    if (pinned.size > 0 && mismatched.length > 0) {
+      throw new Error(`workModels/reviewerModel ${mismatched.join(", ")} contradict the flow-pinned models ${[...pinned].join(", ")}; edit agile-focus.json pins or pass matching models`);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("contradict")) throw error;
   }
 
   const repo = slash(path.resolve(input.repo));

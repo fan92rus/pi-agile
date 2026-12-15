@@ -183,7 +183,9 @@ export function assertDependencyTreeIntactAfter({ dir, before, phase }) {
 export function restoreBeadsArtifacts({ worktree, baseSha }) {
   const trackedRaw = run(['diff', '--name-only', baseSha, '--', '.'], worktree).split(/\r?\n/).filter(Boolean);
   const tracked = trackedRaw.filter((file) => !file.replaceAll('\\', '/').startsWith('.beads/'));
-  if (trackedRaw.length !== tracked.length) runAllow(['checkout', '--', '.beads/'], worktree);
+  // full-audit-r8 F10: HEAD-anchored restore — a staged (not committed) br write must not ride
+  // into the leaf commit; bare 'checkout --' only resets the index to it.
+  if (trackedRaw.length !== tracked.length) runAllow(['checkout', 'HEAD', '--', '.beads/'], worktree);
   return tracked;
 }
 

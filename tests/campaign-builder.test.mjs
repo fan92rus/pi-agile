@@ -36,7 +36,7 @@ function fixture(rows, children = {}, repo = path.join(os.tmpdir(), 'campaign-bu
   return {
     calls,
     build: (selection, options = {}, runtime = {}) => buildCampaignDef({
-      repo, testCommand: 'npm run gate', workModels: ['worker/a', 'worker/b'], reviewerModel: 'reviewer/a',
+      repo, testCommand: 'npm run gate', workModels: ['vllm-router/qwen4-35b-a3b'], reviewerModel: 'vllm-router/qwen4-35b-a3b',
       concurrency: 2, worktreeRoot: path.join(os.tmpdir(), 'campaign-builder-fixture-worktrees'), ...selection, ...options,
     }, { run, ...runtime }),
   };
@@ -489,4 +489,14 @@ test('assertRelativeGateCommand rejects an absolute repo-root path and allows a 
   // An absolute repo-root path (either separator) is rejected — it would test the unmerged base tree.
   assert.throws(() => assertRelativeGateCommand('cd D:/work/Relampa/PlayTorrioTV-Fork && flutter test', repo), /repo-relative/);
   assert.throws(() => assertRelativeGateCommand('cd D:\\work\\Relampa && npm test', repo), /repo-relative/);
+});
+
+// full-audit-r8 F2/F1 pins: the build path refuses what the launch path already refuses.
+test('F2/F1: env-prefixed gate commands and contradicting model inputs fail the build loudly', async () => {
+  const fx = fixture([row('L1')]);
+  await assert.rejects(() => fx.build({ tasks: ['L1'] }, { testCommand: 'FOO=bar npm test' }), /env-prefix/);
+  await assert.rejects(
+    () => buildCampaignDef({ repo: fx.calls ? 'D:/x' : 'D:/x', tasks: ['L1'], testCommand: 'npm test', workModels: ['other/model'] }, { run: async () => '[]' }),
+    /contradict the flow-pinned models/,
+  );
 });
