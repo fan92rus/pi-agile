@@ -173,12 +173,12 @@ warning'и analyze (0 error), которые шумят на каждом leaf-m
 ослабило бы гейт во всех репо сразу.
 
 Worktree-вариант — дефы из `docs/plans/taskflow-pilot/agile-focus-worktree.ts`: полный
-`agile-focus-worktree` (девять фаз) и `agile-focus-worktree-focus-only` (три фазы
+`agile-focus-worktree` (десять фаз) и `agile-focus-worktree-focus-only` (три фазы
 `worktree-prepare → focus → cleanup`, success-cleanup сохраняет worktree с причиной
 `focus-success-pending-integration`). Базовый `agile-focus` подключается через `flow { use }` и
 остаётся шестифазным и без worktree. Порядок фаз полного дефа:
-`worktree-prepare → focus → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`;
-`focus`, `merge-agent` и `focus-merge` работают в `worktreeCwd`, остальные шесть фаз (включая
+`worktree-prepare → focus → worktree-gate → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`;
+`focus`, `worktree-gate`, `merge-agent` и `focus-merge` работают в `worktreeCwd`, остальные шесть фаз (включая
 `worktree-prepare`) — в `repoCwd`. Контракт аргументов полного дефа (15):
 
 ```text
@@ -399,3 +399,24 @@ br show <epic>.3              # S3: Dependencies -> <epic>.2 (blocks)
 причину и снова запусти эпик; закрытые листья в новый запуск не попадут.
 
 См. [контракт кампании](../../docs/plans/taskflow-pilot/campaign/README.md).
+
+## Справочник аргументов инструментов (пин tests/docs-drift-pin.test.mjs)
+
+Тест `tests/docs-drift-pin.test.mjs` извлекает все имена аргументов из схем `pi.registerTool`
+в `extensions/pi-agile/index.ts` (разбором исходного текста — `@sinclair/typebox` не резолвится
+из `node_modules` этого репозитория) и требует, чтобы каждое имя упоминалось целым словом
+с учётом регистра в `docs/CAMPAIGN.md` и в этом файле. Источник истины — исходник схемы:
+если аргумент удалён или переименован, а документация не обновлена в том же проходе,
+`npm run test:unit` краснеет.
+
+Зарегистрированная поверхность аргументов (замер на момент введения пина):
+
+- `agile_run`: `action`, `attachUi`, `epic`, `tasks`, `testCommand`, `cwd`, `sprintTasks`,
+  `maxSprints`, `maxParallel`, `mergeApproval`, `workModels`, `reviewModels`, `mergeModel`,
+  `bundleScript`, `debug`, `launchTimeoutMs`, `orchestratorTarget`
+- `agile_taskflow`: `flow`, `cwd`, `args`, `ownership`, `action`, `runId`, `timeoutMs`
+- `agile_campaigns`: `action`, `cwd`, `status`, `limit`, `taskId`, `lines`, `runId`
+- `agile_status`: `runId`, `cwd`
+
+Таблица из пятнадцати аргументов дефа `agile-focus-worktree` остаётся запиненной поверхностью
+этого пути; этот раздел пинит схемы инструментов — другой источник аргументов.

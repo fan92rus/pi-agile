@@ -15,9 +15,9 @@ with no worktree, no commit, no push and no issue close, including its inherited
 |---|---|
 | `issue` | br issue id for the outer merge/br/report bookkeeping only; NOT passed to the nested focus flow |
 | `repoCwd` | absolute repository root where master and the merge lock live |
-| `worktreeCwd` | absolute worktree path used as cwd only by `focus`, `merge-agent` and `focus-merge`; bound to the base flow's `issueCwd` |
+| `worktreeCwd` | absolute worktree path used as cwd by `focus`, `worktree-gate`, `merge-agent` and `focus-merge`; bound to the base flow's `issueCwd` |
 | `blockerDir` | absolute blocker mirror path under the worktree, excluded via the common git dir |
-| `gateCommand` | launch-bound full gate command: in `focus` it runs with `worktreeCwd`; in `post-merge-gate` the same command runs with `repoCwd` on the verified merged master commit |
+| `gateCommand` | launch-bound full gate command: it runs in the leaf worktree in `worktree-gate` before the merge decision, and the same command runs with `repoCwd` in `post-merge-gate` on the verified merged master commit |
 | `openspecSlug` | OpenSpec change slug bound verbatim to the nested base flow; empty lets the base planner derive it from `taskText` |
 | `taskText` | required caller-supplied requirement text; the nested base flow's only requirements source |
 | `flowSource` | absolute path to the source `agile-focus.json` used by the nested base flow's save step |
@@ -36,15 +36,16 @@ issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
 flowSource, planSeed, mergeModel, push, allowNoWork, epicBranch, epicWorktree, epicLock
 ```
 
-## Phase order and cwd split (nine phases)
+## Phase order and cwd split (ten phases)
 
 Locked order (pinned against the builder by `tests/agile-focus-worktree-docs.test.mjs`):
-`worktree-prepare → focus → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`
+`worktree-prepare → focus → worktree-gate → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`
 
 | Phase | Type | cwd |
 |---|---|---|
 | `worktree-prepare` | script (`workspace-prepare`) | `repoCwd` |
 | `focus` | `flow { use: "agile-focus" }` | `worktreeCwd` |
+| `worktree-gate` | script (pre-merge gate, no lock) | `worktreeCwd` |
 | `merge-agent` | agent (`mergeModel`) | `worktreeCwd` |
 | `focus-merge` | script (locked, merge lock) | `worktreeCwd` |
 | `post-merge-gate` | script (locked, SHA-bound gate) | `repoCwd` |
@@ -53,9 +54,18 @@ Locked order (pinned against the builder by `tests/agile-focus-worktree-docs.tes
 | `report` | script (leaf result) | `repoCwd` |
 | `cleanup` | script (artifact export + release) | `repoCwd` |
 
-The phases do not share one cwd: the pre-merge phases read the worktree, the post-merge gate and
+The phases do not share one cwd: the pre-merge phases read the worktree — including `worktree-gate`,
+which runs the full gate command there before any merge activity — while the post-merge gate and
 its `gateCommand` read the base repo at the verified master SHA, and the br/report phases operate
 on master.
+
+Pre-merge gate (worktree-gate-before-merge): `worktree-gate` executes the launch-bound
+`gateCommand` in the leaf worktree under an explicit timeout, writes the full output to
+`<worktree>/.taskflow-mvp/worktree-gate.log` and records status, exit code and parsed pass/fail
+counts in `<worktree>/.taskflow-mvp/worktree-gate.json`; the numbers reach the merge decision as
+`{steps.worktree-gate.output}`. The phase is not optional, so a red gate aborts the run before
+`merge-agent` and `focus-merge` and the failure hook keeps the worktree and the log. It takes no
+merge lock: it verifies the leaf tree, not the repository.
 
 Gate invariant (merge-queue-gates): the full gate runs on the merged master SHA exactly once per moved-main run — when the locked merge did not move main (the handoff SHA equals the prepare-time base SHA in `.taskflow-mvp/base-sha.txt`), the gate phase skips the gate command, records `status: "skipped"` with reason `main-not-moved` and succeeds; moved-main runs serialize on a gate lock derived from the repository (`.git/tf-agile-focus-worktree-gate.lock`, separate from the merge lock) and retry the gate-command spawn up to 3 attempts before failing.
 
@@ -89,7 +99,7 @@ bound in the hook: detached runs take `TF_MVP_RUN_ID` from the phase-runner deri
 documented legacy fallback. The focus-only variant (`agile-focus-worktree-focus-only`, three phases
 `worktree-prepare → focus → cleanup`) additionally keeps the worktree on success
 (`TF_MVP_KEEP_REASON=focus-success-pending-integration`) until the parent integrates it. The
-nine-phase def's success cleanup still releases, because its merge phases commit the leaf work to
+ten-phase def's success cleanup still releases, because its merge phases commit the leaf work to
 master before cleanup runs.
 
 ## Launch recipe (owner-run, after integration)

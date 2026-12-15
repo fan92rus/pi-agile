@@ -96,6 +96,8 @@ edit the fork  →  build the fork  →  npm run vendor  →  npm install  →  
 ```
 
 `release.ps1` refuses to go green while `vendor/` is stale, so the second step cannot be forgotten.
-`npm run vendor` itself refuses to run against a `dist` that was not rebuilt: `taskflow-core`'s
-`build-info.json` must point at the fork's `HEAD`, otherwise it prints how many commits are missing
-from the build and stops. A forgotten rebuild therefore cannot reach a release.
+`npm run vendor` itself refuses to run against a `dist` that was not rebuilt: it compares
+`taskflow-core`'s `build-info.json` stamp with the fork's `HEAD` by content, and stops — naming the
+drifting paths — only when the range between them changes something the build consumes; a
+bookkeeping-only range (e.g. `.beads/` state) passes. A forgotten rebuild therefore cannot reach a
+release.

@@ -39,7 +39,7 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    must pre-seed it from the shipped `docs/plans/taskflow-pilot/agile-focus.json` (or run one focus flow
    first). There is no auto-ensure at install/launch — satisfy this precondition before launching a
    campaign (br pi-agile-worktree-impl-k2eg.16, documented-precondition option).
-6. **The saved `agile-focus-worktree` def is portable — no per-launch regeneration.** The nine-phase
+6. **The saved `agile-focus-worktree` def is portable — no per-launch regeneration.** The ten-phase
    def declares `repoCwd`/`worktreeCwd` as `type: path` args and uses `{args.repoCwd}`/`{args.worktreeCwd}`
    as phase cwds, so one saved copy runs for any issue and repo; launch values are passed as args, not
    baked into the def. The campaign path (`agile_run action=start`) embeds the def inline (baking the
@@ -58,8 +58,8 @@ br boundary gate, and any other value fails the phase naming `TF_MVP_PUSH`.
 
 The worktree path is the saved `agile-focus-worktree` flow, built by `buildAgileFocusWorktreeDef`
 in `docs/plans/taskflow-pilot/agile-focus-worktree.ts`. Its locked phase order is
-`worktree-prepare → focus → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`,
-with `focus`, `merge-agent` and `focus-merge` running in `worktreeCwd` and the other six phases
+`worktree-prepare → focus → worktree-gate → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`,
+with `focus`, `worktree-gate`, `merge-agent` and `focus-merge` running in `worktreeCwd` and the other six phases
 (`worktree-prepare` included) running in `repoCwd`. Its fifteen arguments are:
 
 ```text
@@ -147,3 +147,24 @@ Run the complete sequence outside any live campaign:
 4. Run `./release.ps1 -Sync` and verify it succeeds. Keep this entire vendor/install/sync operation outside live campaigns.
 
 This leaf documents the operator recipe only. The fork implementation, build, vendor refresh, install/sync, and atomic version bump remain deferred to the owner-run follow-up; no package or vendor files were changed here.
+
+## Tool argument reference (pinned by tests/docs-drift-pin.test.mjs)
+
+`tests/docs-drift-pin.test.mjs` extracts every argument name from the `pi.registerTool` schemas in
+`extensions/pi-agile/index.ts` (source-text parsing — `@sinclair/typebox` does not resolve from this
+repo's `node_modules`) and requires each name to be mentioned whole-word and case-sensitively in
+this file and in `skills/agile-solve/SKILL.md`. The extraction is the single source of truth:
+removing or renaming a schema argument without a doc mention in the same pass turns
+`npm run test:unit` red.
+
+The registered surface (measured when the pin was introduced):
+
+- `agile_run`: `action`, `attachUi`, `epic`, `tasks`, `testCommand`, `cwd`, `sprintTasks`,
+  `maxSprints`, `maxParallel`, `mergeApproval`, `workModels`, `reviewModels`, `mergeModel`,
+  `bundleScript`, `debug`, `launchTimeoutMs`, `orchestratorTarget`
+- `agile_taskflow`: `flow`, `cwd`, `args`, `ownership`, `action`, `runId`, `timeoutMs`
+- `agile_campaigns`: `action`, `cwd`, `status`, `limit`, `taskId`, `lines`, `runId`
+- `agile_status`: `runId`, `cwd`
+
+The fifteen-argument worktree-def table above stays the pinned surface for the
+`agile-focus-worktree` path; this section pins the tool schemas, a different argument source.
