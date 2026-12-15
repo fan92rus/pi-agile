@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { spawnSync } from 'node:child_process';
 // The workspace boundary (preflight.mjs) owns every git worktree/branch mutation (pi-agile-y0x.1):
 // cleanup keeps the result-artifact bookkeeping and delegates the workspace release, so the
 // success path and the campaign's fatal-path onFail hook (extensions/pi-agile/campaign.ts) run
 // the exact same release code.
-import { releaseWorkspace, dependencyTreeEntries, assertDependencyTreeIntact, removePrepareExclusions } from './preflight.mjs';
+import { releaseWorkspace, dependencyTreeEntries, assertDependencyTreeIntact, removePrepareExclusions, spawnGit } from './preflight.mjs';
 
 const fail = (message) => { console.error(`CLEANUP FAIL: ${message}`); process.exit(1); };
 
@@ -119,15 +118,17 @@ try {
     // artifacts stay available for inspection after a blocked focus stage.
     // d1pa: preserve pending leaf work on the leaf branch (bookkeeping .taskflow-mvp stays out).
     // Rescue failures are logged, never fatal — containment must not turn into a second failure.
+    // The rescue git calls go through the same absolute-binary boundary as every other workspace
+    // mutation: a host-spawned PATH can transiently lose git (preflight resolveGitBinary).
     try {
       if (fs.existsSync(path.join(worktree, '.git'))) {
-        const status = spawnSync('git', ['status', '--porcelain'], { cwd: worktree, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+        const status = spawnGit(worktree, ['status', '--porcelain']);
         const pending = (status.status === 0 ? status.stdout : '')
           .split(/\r?\n/).map((line) => line.slice(3)).filter(Boolean)
           .filter((entry) => entry !== '.taskflow-mvp' && !entry.startsWith('.taskflow-mvp/'));
         if (pending.length > 0) {
-          const added = spawnSync('git', ['add', '-A', '--', '.', ':(exclude).taskflow-mvp'], { cwd: worktree, shell: false, windowsHide: true, timeout: 30_000 });
-          const committed = spawnSync('git', ['commit', '-m', `chore(rescue): preserve uncommitted leaf work (${taskId} ${runId})`], { cwd: worktree, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+          const added = spawnGit(worktree, ['add', '-A', '--', '.', ':(exclude).taskflow-mvp']);
+          const committed = spawnGit(worktree, ['commit', '-m', `chore(rescue): preserve uncommitted leaf work (${taskId} ${runId})`]);
           console.log(committed.status === 0
             ? `CLEANUP: rescued ${pending.length} pending path(s) onto ${branch}`
             : `CLEANUP: rescue commit failed: ${(committed.stderr || committed.stdout || '').trim()}`);
