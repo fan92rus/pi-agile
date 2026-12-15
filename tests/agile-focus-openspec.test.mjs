@@ -114,9 +114,14 @@ test("plan-author authors the OpenSpec change from taskText", () => {
   assert.match(task, /Do NOT author `design\.md` or `tasks\.md` upfront/);
   assert.ok(task.includes("{args.gateCommand}"));
   assert.match(task, /does not write product code/);
-  assert.ok(phase("plan-author").tools.includes("ctx_edit"));
-  assert.ok(phase("plan-author").tools.includes("ctx_shell"));
-  assert.ok(!phase("plan-author").tools.includes("bash"));
+  // Reverted ctx-only surface (evidence: run mxozywoi leaf .5 sessions show child registries
+  // contain only the fork's ctx_read/ctx_write/ctx_report/ctx_spawn; whitelisted ctx_shell/
+  // ctx_grep/ffgrep names never resolve in child sessions and --tools then strips every
+  // builtin, leaving agents unable to run commands or write files).
+  assert.ok(phase("plan-author").tools.includes("bash"));
+  assert.ok(phase("plan-author").tools.includes("edit"));
+  assert.ok(!phase("plan-author").tools.includes("ctx_shell"));
+  assert.ok(!phase("plan-author").tools.includes("ctx_grep"));
 });
 
 test("both review cycles run strict OpenSpec validation", () => {
