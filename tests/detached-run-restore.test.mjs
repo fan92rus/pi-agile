@@ -173,7 +173,7 @@ test("index.ts and taskflow-launch.ts wire restore, dedupe and the refactored li
 
   // taskflow-launch.ts exports the new surface and isLiveCampaignRun is prefix && helper.
   assert.match(launch, /export function detachedViewKey\(sessionId: string, runId: string\): string/);
-  assert.match(launch, /export function isLiveDetachedRun\(run: \{ status: string; detached\?: boolean; pid\?: unknown \}\): boolean/);
+  assert.match(launch, /export function isLiveDetachedRun\(\s*run: \{ status: string; detached\?: boolean; pid\?: unknown \},\s*probe: LivenessProbe = defaultLivenessProbe,\s*\): boolean/);
   assert.match(launch, /export async function restoreDetachedRuns\(/);
   assert.match(launch, /return run\.flowName\.startsWith\("agile-campaign-"\) && isLiveDetachedRun\(run\);/);
 });

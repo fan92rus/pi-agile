@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { createTaskflowHost } from "pi-taskflow/host";
 import { ensurePiEntryForDetached } from "./pi-entry.ts";
+import { campaignWorktreeRoot } from "./campaign.ts";
 
 type HostControls = ReturnType<typeof createTaskflowHost>;
 export type TaskflowUi = Parameters<HostControls["attach"]>[1];
@@ -131,20 +132,51 @@ export function detachedViewKey(sessionId: string, runId: string): string {
   return `${sessionId}\u0000${runId}`;
 }
 
-/** Liveness of a run by its own state: non-running is dead; a non-detached run is owned by the host
- *  process and is live while running; a detached run is live only while its runner pid answers
- *  signal 0 (EPERM = pid owned by another user = alive). Shared by the campaign duplicate guard
- *  (via isLiveCampaignRun) and the session_start detached-run restore. */
-export function isLiveDetachedRun(run: { status: string; detached?: boolean; pid?: unknown }): boolean {
-  if (run.status !== "running") return false;
-  if (!run.detached) return true;
-  if (!Number.isInteger(run.pid) || (run.pid as number) < 1) return false;
+/** signal-0 liveness probe with `process.kill(pid, 0)` semantics: resolves when the pid is
+ *  alive, throws when it is not. Injectable so listing and resume are testable deterministically
+ *  without spawning real processes (campaign-control-upgrade testing contract). */
+export type LivenessProbe = (pid: number) => void;
+export const defaultLivenessProbe: LivenessProbe = (pid) => {
+  process.kill(pid, 0);
+};
+
+/** The signal-0 check shared by the duplicate-run guard and the stale overlay: EPERM (pid owned
+ *  by another user) counts as alive; every other throw means the pid is dead. */
+function signal0SaysAlive(pid: number, probe: LivenessProbe): boolean {
   try {
-    process.kill(run.pid as number, 0);
+    probe(pid);
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/** Liveness of a run by its own state: non-running is dead; a non-detached run is owned by the host
+ *  process and is live while running; a detached run is live only while its runner pid answers
+ *  signal 0 (EPERM = pid owned by another user = alive). Shared by the campaign duplicate guard
+ *  (via isLiveCampaignRun) and the session_start detached-run restore. */
+export function isLiveDetachedRun(
+  run: { status: string; detached?: boolean; pid?: unknown },
+  probe: LivenessProbe = defaultLivenessProbe,
+): boolean {
+  if (run.status !== "running") return false;
+  if (!run.detached) return true;
+  if (!Number.isInteger(run.pid) || (run.pid as number) < 1) return false;
+  return signal0SaysAlive(run.pid as number, probe);
+}
+
+/** Dead-host staleness (campaign-control-upgrade): the explicit conjunction running + detached +
+ *  integer pid >= 1 + signal-0 dead. Deliberately NOT `!isLiveDetachedRun`: a pid-less or
+ *  non-detached run is never stale - missing owner identity is not proof that execution stopped
+ *  (fork rule, store.ts RunState.foregroundOwner). EPERM counts as alive, exactly like the
+ *  duplicate-run guard, so the listing never disagrees with the guard about duplicates. */
+export function isStaleRun(
+  run: { status: string; detached?: boolean; pid?: unknown },
+  probe: LivenessProbe = defaultLivenessProbe,
+): boolean {
+  return run.status === "running" && run.detached === true
+    && Number.isInteger(run.pid) && (run.pid as number) >= 1
+    && !signal0SaysAlive(run.pid as number, probe);
 }
 
 /** Detached campaign state can outlive its process; only such runs need a pid liveness check. */
@@ -291,6 +323,11 @@ export interface CampaignRunRow {
   updatedAt?: number;
   /** First failed-or-running phase, when the run has one. */
   phase?: { id: string; status: string };
+  /** Recorded runner identity of a detached run; the stale overlay reads both to decide whether
+   *  a `running` row is actually a dead host (campaign-control-upgrade invariant 2: read-only
+   *  overlay, the engine keeps owning the file). */
+  pid?: number;
+  detached?: boolean;
 }
 
 function activePhase(phases: unknown): CampaignRunRow["phase"] {
@@ -315,7 +352,7 @@ function recencyOf(run: CampaignRunRow): number {
  */
 export function scanCampaignRuns(
   runsRoot: string,
-  opts: { status?: string; limit?: number } = {},
+  opts: { status?: string; limit?: number; probe?: LivenessProbe } = {},
 ): { runs: CampaignRunRow[]; skipped: Array<{ file: string; reason: string }> } {
   const rows: CampaignRunRow[] = [];
   const skipped: Array<{ file: string; reason: string }> = [];
@@ -341,7 +378,7 @@ export function scanCampaignRuns(
     }
     if (seen.has(runId)) return; // per-flow copy already claimed this runId (store dedupe order)
     seen.add(runId);
-    const state = parsed as { flowName?: unknown; status?: unknown; createdAt?: unknown; updatedAt?: unknown; phases?: unknown };
+    const state = parsed as { flowName?: unknown; status?: unknown; createdAt?: unknown; updatedAt?: unknown; phases?: unknown; pid?: unknown; detached?: unknown };
     if (typeof state.status !== "string") {
       skipped.push({ file: relPath, reason: "missing run status" });
       return;
@@ -353,6 +390,8 @@ export function scanCampaignRuns(
       createdAt: typeof state.createdAt === "number" ? state.createdAt : undefined,
       updatedAt: typeof state.updatedAt === "number" ? state.updatedAt : undefined,
       phase: activePhase(state.phases),
+      pid: typeof state.pid === "number" ? state.pid : undefined,
+      detached: typeof state.detached === "boolean" ? state.detached : undefined,
     });
   };
 
@@ -379,28 +418,138 @@ export function scanCampaignRuns(
   }
   for (const file of flatFiles) take(path.join(runsRoot, file), file);
 
+  // The status filter matches the ON-DISK status (invariant: no new filter values; a dead-host
+  // run stays discoverable under status=running). The stale overlay is applied afterwards as a
+  // read-only reporting layer: the row's reported status becomes failed-stale, the file is untouched.
   const filtered = opts.status === undefined ? rows : rows.filter((run) => run.status === opts.status);
-  filtered.sort((a, b) => recencyOf(b) - recencyOf(a)); // newest-first; stable keeps scan order on ties
+  const probe = opts.probe ?? defaultLivenessProbe;
+  const displayed = filtered.map((run) => (isStaleRun(run, probe) ? { ...run, status: "failed-stale" } : run));
+  displayed.sort((a, b) => recencyOf(b) - recencyOf(a)); // newest-first; stable keeps scan order on ties
   const limit = opts.limit === undefined ? DEFAULT_CAMPAIGN_LIST_LIMIT : Math.max(0, Math.floor(opts.limit));
-  return { runs: filtered.slice(0, limit), skipped };
+  return { runs: displayed.slice(0, limit), skipped };
 }
 
 export interface CampaignsInput {
-  action?: "list" | "stop";
+  action?: "list" | "stop" | "resume" | "logs";
   cwd?: string;
   status?: string;
   limit?: number;
   runId?: string;
+  taskId?: string;
+  lines?: number;
 }
 
+/** Default tail size for `agile_campaigns action=logs` (requirements source: default 200 lines). */
+export const DEFAULT_LOG_TAIL_LINES = 200;
+
+/** Read the last `count` lines of a text file. The file's trailing newline is not a line;
+ *  an empty file has zero lines. Read-only: the file is never modified. */
+function tailLines(file: string, count: number): { lines: string[]; totalLines: number } {
+  const raw = fs.readFileSync(file, "utf8");
+  if (raw === "") return { lines: [], totalLines: 0 };
+  let all = raw.split(/\r?\n/);
+  if (all[all.length - 1] === "") all = all.slice(0, -1);
+  return { lines: all.slice(-count), totalLines: all.length };
+}
+
+/** Run-suffixed evidence variants (`<prefix>.<runId>.json`, report.mjs binds leaf results and
+ *  campaign summaries to the campaign's tail run id): newest first, name order on ties. */
+function runSuffixedResults(resultsDir: string, prefix: string): string[] {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(resultsDir).filter((name) => name.startsWith(`${prefix}.`) && name.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  const mtimeOf = (file: string): number => {
+    try {
+      return fs.statSync(file).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+  return names
+    .map((name) => path.join(resultsDir, name))
+    .sort((a, b) => mtimeOf(b) - mtimeOf(a) || a.localeCompare(b));
+}
+
+/** Run ids are engine-generated (uuid/hex slugs); the pattern doubles as a path-traversal guard
+ *  for the runId-driven file lookups of resume and logs. */
+const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** Locate a run's state file the way the store discovers runs: per-flow subdirectories first
+ *  (sorted, store dedupe order), then the legacy flat copy. Undefined when no run carries the id. */
+function findRunStateFile(runsRoot: string, runId: string): string | undefined {
+  let dirs: string[] = [];
+  try {
+    dirs = fs.readdirSync(runsRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  } catch {
+    dirs = [];
+  }
+  for (const dirName of dirs) {
+    const file = path.join(runsRoot, dirName, `${runId}.json`);
+    if (fs.existsSync(file)) return file;
+  }
+  const flat = path.join(runsRoot, `${runId}.json`);
+  return fs.existsSync(flat) ? flat : undefined;
+}
+
+/** One leaf phase of the persisted campaign def: its br task id (leaf-<taskId>) and the baked
+ *  arg defaults buildCampaignDef embedded (issue, repoCwd, worktreeCwd, gateCommand, mergeModel). */
+interface PersistedLeafPhase {
+  taskId: string;
+  args: Record<string, { default?: unknown }>;
+}
+
+function persistedLeafPhases(def: unknown): PersistedLeafPhase[] {
+  const phases = Array.isArray((def as { phases?: unknown } | undefined)?.phases) ? ((def as { phases: unknown[] }).phases) : [];
+  const leaves: PersistedLeafPhase[] = [];
+  for (const phase of phases) {
+    const id = (phase as { id?: unknown } | undefined)?.id;
+    if (typeof id !== "string" || !id.startsWith("leaf-")) continue;
+    const taskId = id.slice("leaf-".length);
+    if (!taskId) continue;
+    const args = (phase as { def?: { args?: unknown } } | undefined)?.def?.args;
+    leaves.push({ taskId, args: args && typeof args === "object" ? (args as Record<string, { default?: unknown }>) : {} });
+  }
+  return leaves;
+}
+
+function bakedArg(leaf: PersistedLeafPhase | undefined, key: string): unknown {
+  return leaf?.args?.[key]?.default;
+}
+
+/** Launch parameters resume recovers from a run's persisted def: the br task ids derived from the
+ *  leaf-* phase ids plus the baked gateCommand (testCommand) and, when present, mergeModel. */
+export interface CampaignResumeInput {
+  tasks: string[];
+  testCommand: string;
+  mergeModel?: string;
+}
+
+export interface CampaignResumeOptions {
+  /** The run's repo: run-state cwd when present, else the first leaf's baked repoCwd. */
+  cwd: string;
+  ui?: TaskflowUi;
+  getHost: (cwd: string) => TaskflowHost | Promise<TaskflowHost>;
+}
+
+/** The launch entry resume delegates to: in production runLaunch itself (the exact agile_run
+ *  entry), injected through campaignsTool's ctx because launch.ts already imports
+ *  taskflow-launch.ts and a direct import here would close a module cycle. */
+export type CampaignResumeLaunch = (input: CampaignResumeInput, opts: CampaignResumeOptions) => Promise<Record<string, unknown>>;
+
 /**
- * `agile_campaigns` backend: list scans the on-disk run state (no host needed); stop will delegate
- * to the same host control channel `agile_taskflow` uses. Pure of the extension closure so tests
- * stub the host factory and scan fixture directories.
+ * `agile_campaigns` backend: list scans the on-disk run state (no host needed); stop delegates
+ * to the same host control channel `agile_taskflow` uses; resume recovers a stale-or-failed
+ * campaign's launch parameters from its persisted def and relaunches through the injected
+ * launch entry (runLaunch). Pure of the extension closure so tests stub the host factory, the
+ * launch entry and the liveness probe, and scan fixture directories. `ctx.probe` injects the
+ * signal-0 liveness probe (tests); production leaves it undefined and uses process.kill.
  */
 export function campaignsTool(
   pi: ExtensionAPI,
-  ctx: { cwd: string; ui?: TaskflowUi },
+  ctx: { cwd: string; ui?: TaskflowUi; probe?: LivenessProbe; resumeLaunch?: CampaignResumeLaunch },
   hostFactory?: (pi: ExtensionAPI, opts: { cwd: string }) => TaskflowHost,
   wake?: Parameters<typeof taskflowLaunchTool>[3],
 ) {
@@ -409,7 +558,115 @@ export function campaignsTool(
     try {
       const action = input.action ?? "list";
       if (action === "list") {
-        return { ok: true as const, result: scanCampaignRuns(resolve(ctx.cwd, ".pi", "taskflows", "runs"), { status: input.status, limit: input.limit }) };
+        return { ok: true as const, result: scanCampaignRuns(resolve(ctx.cwd, ".pi", "taskflows", "runs"), { status: input.status, limit: input.limit, probe: ctx.probe }) };
+      }
+      if (action === "resume") {
+        const runId = input.runId?.trim();
+        if (!runId) throw new Error("resume requires runId");
+        if (!RUN_ID_PATTERN.test(runId)) throw new Error(`unsafe run id: ${runId}`);
+        if (!ctx.resumeLaunch) throw new Error("resume is not wired in this host");
+        const runsRoot = resolve(ctx.cwd, ".pi", "taskflows", "runs");
+        const file = findRunStateFile(runsRoot, runId);
+        if (!file) throw new Error(`run ${runId} not found under ${runsRoot}`);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        } catch (error) {
+          throw new Error(`run ${runId} state is unreadable: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        const state = parsed as { runId?: unknown; flowName?: unknown; status?: unknown; cwd?: unknown; detached?: unknown; pid?: unknown; def?: unknown };
+        if (state.runId !== runId) throw new Error(`run state file ${file} does not carry run id ${runId}`);
+        const flowName = typeof state.flowName === "string" ? state.flowName : "";
+        if (!flowName.startsWith("agile-campaign-")) throw new Error(`run ${runId} is not a campaign run (flow: ${flowName || "unknown"})`);
+        const probe = ctx.probe ?? defaultLivenessProbe;
+        const liveness = { status: typeof state.status === "string" ? state.status : "", detached: state.detached, pid: state.pid };
+        if (isLiveDetachedRun(liveness, probe)) throw new Error(`run ${runId} is still live; stop it before resuming`);
+        if (!isStaleRun(liveness, probe) && liveness.status !== "failed") {
+          throw new Error(`run ${runId} is ${liveness.status || "unknown"}; only stale (dead-host) or failed campaign runs can be resumed`);
+        }
+        const leaves = persistedLeafPhases(state.def);
+        if (leaves.length === 0) throw new Error(`cannot resume run ${runId}: its persisted def carries no leaf-* phases to derive task ids from`);
+        const gateCommand = bakedArg(leaves[0], "gateCommand");
+        if (typeof gateCommand !== "string" || !gateCommand.trim()) {
+          throw new Error(`cannot resume run ${runId}: launch parameter gateCommand (testCommand) is missing from the persisted def`);
+        }
+        const repoCwd = bakedArg(leaves[0], "repoCwd");
+        const repo = typeof state.cwd === "string" && state.cwd.trim() ? state.cwd : typeof repoCwd === "string" ? repoCwd : "";
+        if (!repo.trim()) throw new Error(`cannot resume run ${runId}: launch parameter repo is missing from the run state and the persisted def`);
+        const mergeModel = bakedArg(leaves[0], "mergeModel");
+        const resumeInput: CampaignResumeInput = {
+          tasks: leaves.map((leaf) => leaf.taskId),
+          testCommand: gateCommand.trim(),
+          ...(typeof mergeModel === "string" && mergeModel.trim() ? { mergeModel: mergeModel.trim() } : {}),
+        };
+        const outcome = await ctx.resumeLaunch(resumeInput, {
+          cwd: repo,
+          ui: ctx.ui,
+          getHost: (cwd) => hostFactory ? hostFactory(pi, { cwd }) : getTaskflowHost(pi, cwd, wake),
+        });
+        return { ok: true as const, result: outcome };
+      }
+      if (action === "logs") {
+        const runId = input.runId?.trim();
+        if (!runId) throw new Error("logs requires runId");
+        if (!RUN_ID_PATTERN.test(runId)) throw new Error(`unsafe run id: ${runId}`);
+        const taskId = input.taskId?.trim();
+        if (taskId && !RUN_ID_PATTERN.test(taskId)) throw new Error(`unsafe task id: ${taskId}`);
+        const lines = input.lines === undefined ? DEFAULT_LOG_TAIL_LINES : input.lines;
+        if (!Number.isInteger(lines) || lines < 1) throw new Error(`lines must be a positive integer (got ${JSON.stringify(input.lines)})`);
+        const runsRoot = resolve(ctx.cwd, ".pi", "taskflows", "runs");
+        const file = findRunStateFile(runsRoot, runId);
+        if (!file) throw new Error(`run ${runId} not found under ${runsRoot}`);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        } catch (error) {
+          throw new Error(`run ${runId} state is unreadable: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        const state = parsed as { runId?: unknown; flowName?: unknown; cwd?: unknown; def?: unknown };
+        if (state.runId !== runId) throw new Error(`run state file ${file} does not carry run id ${runId}`);
+        // Evidence search (read-only, campaign-control-upgrade invariant 5): the leaf worktree's
+        // merge-gate artifacts first (baked worktreeCwd, else the launcher's worktree-root
+        // convention), then the per-task result JSON under the repo's .pi/taskflows/results;
+        // without a taskId, campaign-level result JSON only. The first existing candidate wins.
+        const repo = typeof state.cwd === "string" ? state.cwd : "";
+        const resultsDir = repo.trim() ? path.join(repo, ".pi", "taskflows", "results") : "";
+        const candidates: string[] = [];
+        if (taskId) {
+          const leaf = persistedLeafPhases(state.def).find((phase) => phase.taskId === taskId);
+          const bakedWorktree = bakedArg(leaf, "worktreeCwd");
+          const worktree = typeof bakedWorktree === "string" && bakedWorktree.trim()
+            ? bakedWorktree
+            : repo.trim() ? path.join(campaignWorktreeRoot(repo), taskId) : "";
+          if (worktree) {
+            candidates.push(path.join(worktree, ".taskflow-mvp", "post-merge-gate.log"));
+            candidates.push(path.join(worktree, ".taskflow-mvp", "post-merge-gate.json"));
+          }
+          if (resultsDir) {
+            candidates.push(path.join(resultsDir, `${taskId}.json`));
+            candidates.push(...runSuffixedResults(resultsDir, taskId));
+          }
+        } else if (resultsDir) {
+          candidates.push(path.join(resultsDir, "campaign-integration.json"));
+          const flowName = typeof state.flowName === "string" ? state.flowName : "";
+          if (flowName) {
+            candidates.push(path.join(resultsDir, `campaign-${flowName}.json`));
+            candidates.push(...runSuffixedResults(resultsDir, `campaign-${flowName}`));
+          }
+        }
+        const found = candidates.find((candidate) => {
+          try {
+            return fs.statSync(candidate).isFile();
+          } catch {
+            return false;
+          }
+        });
+        if (!found) {
+          const searched = candidates.length ? candidates.join(", ") : "nothing (the run state carries no worktree or repo path)";
+          throw new Error(`no evidence for run ${runId}${taskId ? ` (task ${taskId})` : ""}: searched ${searched}`);
+        }
+        const { lines: tail, totalLines } = tailLines(found, lines);
+        return { ok: true as const, result: { runId, ...(taskId ? { taskId } : {}), source: found, lineCount: tail.length, totalLines, lines: tail } };
       }
       if (action !== "stop") throw new Error(`unsupported action: ${action}`);
       // Stop rides the same host control channel as agile_taskflow stop: taskflowLaunchTool
