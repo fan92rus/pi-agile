@@ -79,6 +79,49 @@ test('the operator-WIP stash helpers are named exports of merge.mjs', async () =
   assert.equal(typeof merge.restoreOperatorWip, 'function');
 });
 
+// r8-F13: the legacy rebase path must leave no in-progress rebase state behind - parity with the
+// focus-merge abort (focus-merge.mjs runs `rebase --abort` before its REBASE_CONFLICT throw).
+test('a conflicting legacy rebase aborts before the failure propagates', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-rebase-abort-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const repo = path.join(dir, 'repo');
+  const worktree = path.join(dir, 'wt');
+  fs.mkdirSync(repo);
+  git(repo, ['init', '-q']);
+  git(repo, ['config', 'user.email', 't@t.test']);
+  git(repo, ['config', 'user.name', 'T']);
+  fs.writeFileSync(path.join(repo, 'main.txt'), 'base\n');
+  git(repo, ['add', '.']);
+  git(repo, ['commit', '-q', '-m', 'A']);
+  const aSha = git(repo, ['rev-parse', 'HEAD']).stdout.trim();
+  git(repo, ['worktree', 'add', '-q', '-b', 'leaf', worktree, aSha]);
+  // Master moves past A touching the same line; the recorded base is B, so replaying L onto B
+  // conflicts and the legacy rebase path must abort instead of stranding rebase state.
+  fs.writeFileSync(path.join(repo, 'main.txt'), 'master\n');
+  git(repo, ['commit', '-aqm', 'B']);
+  const bSha = git(repo, ['rev-parse', 'HEAD']).stdout.trim();
+  // Uncommitted on purpose: the legacy path stages and commits the worktree diff itself,
+  // then replays that commit onto the recorded base B - where it conflicts with master.
+  fs.writeFileSync(path.join(worktree, 'main.txt'), 'leaf\n');
+  fs.mkdirSync(path.join(worktree, '.taskflow-mvp'), { recursive: true });
+  fs.writeFileSync(path.join(worktree, '.taskflow-mvp', 'base-sha.txt'), `${bSha}\n`);
+  const result = spawnSync(process.execPath, [path.join(scripts, 'merge.mjs')], {
+    cwd: worktree, encoding: 'utf8', windowsHide: true,
+    env: {
+      ...process.env,
+      TF_MVP_REPO: repo,
+      TF_MVP_WORKTREE_CWD: worktree,
+      TF_MVP_BRANCH: 'leaf',
+      TF_MVP_FILES_HINT: 'main.txt',
+      TF_MVP_TEST_COMMAND: 'node -e "process.exit(0)"',
+    },
+  });
+  assert.notEqual(result.status, 0, 'the conflicting rebase must fail the merge');
+  assert.match(`${result.stdout}\n${result.stderr}`, /MERGE FAIL/, 'the failure propagates through the merge error path');
+  const gitDir = git(worktree, ['rev-parse', '--git-dir']).stdout.trim();
+  assert.equal(fs.existsSync(path.join(gitDir, 'rebase-merge')), false, 'no in-progress rebase state survives the failure');
+});
+
 test('a failed merge still restores the operator WIP from the stash', (t) => {
   const fx = fixture(t);
   fs.writeFileSync(path.join(fx.repo, 'operator.txt'), 'my wip\n');

@@ -107,7 +107,6 @@ export function validatePlanSpec({ plan, original = '', repo = process.cwd() }) 
 
   const originalFields = codeFields(String(original));
   errors.push(...originalFields.fieldProblems.map((problem) => `original: ${problem}`));
-  errors.push(...originalFields.filesProblems.map((problem) => `original: ${problem}`));
   const originalFilesHint = firstField(original, /^\s*(?:Files:|Файлы:)/i);
   const originalAcceptance = firstField(original, /^\s*acceptance:/i);
   const amendment = plan.amendment && typeof plan.amendment === 'object' ? plan.amendment : {};
@@ -118,7 +117,6 @@ export function validatePlanSpec({ plan, original = '', repo = process.cwd() }) 
   const filesHint = rawFilesHint ? canonicalFilesHint(rawFilesHint, repo, errors) : '';
   const amendedFields = codeFields(`${filesHint ? `Files: ${filesHint}\n` : ''}Acceptance: ${acceptance}`);
   errors.push(...amendedFields.fieldProblems.map((problem) => `amendment: ${problem}`));
-  errors.push(...amendedFields.filesProblems.map((problem) => `amendment: ${problem}`));
 
   const conflict = guardrailConflict(acceptance);
   if (conflict) errors.push(`amendment: acceptance contradicts guardrail rule (${conflict.rule}): ${conflict.text}`);

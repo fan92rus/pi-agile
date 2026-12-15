@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { delimiter, extname, join, relative, resolve, sep } from 'node:path';
+import { extname, join, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { hasConflictMarkers, resolveUnionConflicts } from './merge-resolution.mjs';
@@ -332,7 +332,13 @@ try {
   let popError;
   let sha = '';
   try {
-  run(['rebase', baseSha], worktree);
+  // r8-F13 parity with focus-merge: a failed legacy rebase must not strand in-progress
+  // state - abort before propagating the failure.
+  const rebased = runAllow(['rebase', baseSha], worktree);
+  if (rebased.status !== 0) {
+    runAllow(['rebase', '--abort'], worktree);
+    throw new Error((rebased.stderr || rebased.stdout || `git exited ${rebased.status}`).trim());
+  }
   // Same machine-wide suite lock as gates.mjs: a merge test run must never
   // compete with a leaf's gate run for the same CPU/memory.
   // Budget rule (review 2026-12-03): the default wait + up to TWO full suite runs
@@ -422,43 +428,6 @@ try {
   mkdirSync(join(worktree, '.taskflow-mvp'), { recursive: true });
   writeFileSync(join(worktree, '.taskflow-mvp', 'merge-commit.txt'), `${sha}\n`, 'utf8');
   writeFileSync(join(worktree, '.taskflow-mvp', 'merge-state.json'), `${JSON.stringify({ ...stamp, sha }, null, 2)}\n`, 'utf8');
-  let campaignId;
-  try { campaignId = JSON.parse(readFileSync(join(worktree, '.taskflow-mvp', 'task.json'), 'utf8')).parent; }
-  catch { campaignId = undefined; }
-  // Refresh surviving campaign worktrees after the base advances. Preserve their live,
-  // uncommitted edits while replacing the old base with the newly merged main.
-  // Only the campaign supervisor can authoritatively identify live sibling workers.
-  // Never infer liveness from task packets or Git dirt: stale worktrees can contain either.
-  const activeWorktrees = new Set((process.env.TF_MVP_ACTIVE_WORKTREES || '').split(delimiter)
-    .filter(Boolean).map((path) => resolve(path)));
-  const worktrees = run(['worktree', 'list', '--porcelain'], repo);
-  for (const entry of worktrees.split(/\n\n/)) {
-    const pathLine = entry.split('\n').find((line) => line.startsWith('worktree '));
-    const branchLine = entry.split('\n').find((line) => line.startsWith('branch refs/heads/tf-campaign/'));
-    if (!pathLine || !branchLine) continue;
-    const sibling = pathLine.slice('worktree '.length);
-    const siblingBranch = branchLine.slice('branch refs/heads/'.length);
-    if (resolve(sibling) === resolve(worktree) || !activeWorktrees.has(resolve(sibling))) continue;
-    let siblingTask;
-    try { siblingTask = JSON.parse(readFileSync(join(sibling, '.taskflow-mvp', 'task.json'), 'utf8')); }
-    catch { continue; }
-    if (!campaignId || siblingTask.parent !== campaignId) continue;
-    const status = runAllow(['status', '--porcelain'], sibling);
-    if (status.status !== 0) throw new Error(`active sibling worktree is unavailable: ${sibling}`);
-    const dirty = status.stdout.trim().length > 0;
-    if (dirty) {
-      const stashed = runAllow(['stash', 'push', '--include-untracked', '-m', `taskflow sibling rebase ${sha}`], sibling);
-      if (stashed.status !== 0) throw new Error(`cannot stash surviving sibling ${siblingBranch}: ${gitFailureDetail(stashed, sibling)}`);
-    }
-    const checkout = runAllow(['checkout', '-B', siblingBranch, baseBranch], sibling);
-    if (checkout.status !== 0) throw new Error(`cannot reset surviving sibling ${siblingBranch}: ${gitFailureDetail(checkout, sibling)}`);
-    if (dirty) {
-      const pop = runAllow(['stash', 'pop'], sibling);
-      if (pop.status !== 0) throw new Error(`campaign bug: stash pop conflicted while rebasing sibling ${siblingBranch}; resolve its worktree manually`);
-    }
-    mkdirSync(join(sibling, '.taskflow-mvp'), { recursive: true });
-    writeFileSync(join(sibling, '.taskflow-mvp', 'base-sha.txt'), `${sha}\n`, 'utf8');
-  }
   if (operatorStash) {
     console.log(`MERGE: operator WIP ${operatorStashRetained ? 'RETAINED IN STASH (conflicted pop; see .taskflow-mvp/operator-stash.json)' : 'restored from stash'}`);
   }

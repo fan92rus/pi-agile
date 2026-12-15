@@ -57,7 +57,6 @@ function campaignFixture(rows) {
   return (options = {}) => buildCampaignDef({
     repo, testCommand: 'npm test', workModels: ['vllm-router/qwen4-35b-a3b'], reviewerModel: 'vllm-router/qwen4-35b-a3b',
     concurrency: 2, worktreeRoot: path.join(os.tmpdir(), 'leaf-fields-parser-worktrees'),
-    mergeLock: path.join(os.tmpdir(), 'leaf-fields-parser.lock'),
     tasks: Object.keys(rows), ...options,
   }, { run });
 }
@@ -161,7 +160,7 @@ test('the same field in both spellings with identical values is one field', () =
   const parsed = codeFields('Goal.\\n\\nФайлы: docs/CAMPAIGN.md\\nFiles: docs/CAMPAIGN.md\\nAcceptance: one run.');
   assert.equal(parsed.filesHint, 'docs/CAMPAIGN.md');
   assert.deepEqual(parsed.fieldProblems, []);
-  assert.deepEqual(parsed.filesProblems, []);
+  assert.equal('filesProblems' in parsed, false, 'the leftover filesProblems surface is gone');
 });
 
 // --- item 5: no 200-char cut, no mid-path truncation --------------------------------------

@@ -22,7 +22,7 @@ if (mode !== 'quick') {
   catch (e) { fail(e.message); }
 }
 const cwd = process.env.TF_MVP_WORKTREE_CWD || process.cwd();
-const git = (args) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
+const git = (args) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
 const baseFile = path.join(cwd, '.taskflow-mvp', 'base-sha.txt');
 if (!fs.existsSync(baseFile)) fail('base SHA file missing');
 const base = fs.readFileSync(baseFile, 'utf8').trim();
@@ -48,7 +48,7 @@ if (mode !== 'quick') {
   const runChangedTests = (env) => {
     if (!changedTests.length) return { passed: true };
     const runner = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...changedTests], {
-      cwd, encoding: 'utf8', windowsHide: true, env,
+      cwd, encoding: 'utf8', windowsHide: true, env, timeout: 1_500_000,
     });
     const log = `${runner.stdout || ''}${runner.stderr || ''}`;
     fs.appendFileSync(path.join(cwd, '.taskflow-mvp', 'gates.log'), `\n=== changed tests: ${changedTests.join(' ')}\n${log}`, 'utf8');
@@ -62,7 +62,7 @@ if (mode !== 'quick') {
   const runSuite = () => {
     // The suite sees an operator's environment; only the lock handshake survives (lib/suite-env.mjs).
     const env = suiteEnv(process.env);
-    const test = spawnSync(executable, args, { cwd, encoding: 'utf8', shell: useShell, windowsHide: true, env });
+    const test = spawnSync(executable, args, { cwd, encoding: 'utf8', shell: useShell, windowsHide: true, env, timeout: 1_500_000 });
     const log = `${test.stdout || ''}${test.stderr || ''}`;
     fs.mkdirSync(path.join(cwd, '.taskflow-mvp'), { recursive: true });
     const prior = mode === 'retry' && fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';

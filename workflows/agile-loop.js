@@ -884,7 +884,7 @@ function parseFilesHint(raw) {
 
 /**
  * Read every leaf field of a br description through the shared marker machinery.
- * @typedef {{filesHint: string, filesProblems: string[], acceptance: string, measure: string, fieldProblems: string[]}} CodeFields
+ * @typedef {{filesHint: string, acceptance: string, measure: string, fieldProblems: string[]}} CodeFields
  * @param {string} description
  * @returns {CodeFields}
  */
@@ -928,7 +928,6 @@ function codeFields(description) {
   }
   const filesSections = sections.filter((section) => section.kind === 'files');
   const parsedFiles = filesSections.map((section) => parseFilesHint(section.value));
-  const filesProblems = [...new Set(parsedFiles.flatMap((parsed) => parsed.problems))];
   const filesHints = [...new Set(parsedFiles.map((parsed) => parsed.filesHint))];
   if (filesSections.length > 1 && filesHints.length > 1) {
     fieldProblems.push(`duplicate Files:/Файлы: fields with different values (${filesHints.map((hint) => JSON.stringify(hint)).join(' vs ')}) - keep exactly one`);
@@ -943,7 +942,6 @@ function codeFields(description) {
   };
   return {
     filesHint: filesHints[0] ?? '',
-    filesProblems,
     acceptance: pick('acceptance', 'Acceptance:'),
     measure: pick('measure', 'Метод измерения:'),
     fieldProblems,

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const campaignDir = path.resolve('docs/plans/taskflow-pilot/campaign');
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -60,7 +60,6 @@ function fixture(t, epicId = 'E-EMPTY') {
     queuePath: path.join(dir, 'queue.json'), queueParent: epicId, slotArtifactDir, slots: ['slot-0', 'slot-1'],
     epicContextPath: path.join(dir, 'epic-context.json'), epicPlanApplyPath: path.join(dir, 'epic-plan-apply.json'),
     worktreeRoot: path.join(dir, 'worktrees'), branchPrefix: 'tf-test', testCommand: 'npm test',
-    mergeLock: path.join(dir, 'merge.lock'),
   };
   writeJson(configPath, config);
   writeJson(config.queuePath, cleanQueue());
@@ -475,4 +474,19 @@ test('epic-plan-apply still validates ids and limits for JSON and fenced plans',
   assert.notEqual(overLimit.status, 0);
   assert.match(overLimit.stderr, /limit is 1/);
   assert.deepEqual(readJson(fx.config.queuePath), cleanQueue());
+});
+
+// r9-A11: the four fixtures that used to set mergeLock carry only consumed keys — no builder
+// reads the key (repo-wide grep outside tests/: zero consumers), so dropping it is the decision.
+test('the four former mergeLock fixtures carry no unconsumed mergeLock key', () => {
+  const repoRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
+  for (const file of [
+    'tests/leaf-fields-parser.test.mjs',
+    'tests/workspace-boundary.test.mjs',
+    'tests/agile-focus-worktree-worktree.test.mjs',
+    'tests/epic-planning.test.mjs',
+  ]) {
+    const src = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+    assert.doesNotMatch(src, /\bmergeLock\s*:/, `${file} sets no unconsumed merge-lock key`);
+  }
 });
