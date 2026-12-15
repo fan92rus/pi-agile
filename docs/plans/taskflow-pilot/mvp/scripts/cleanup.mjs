@@ -86,6 +86,21 @@ try {
     console.log(`CLEANUP: evidence artifact exported (${destination})`);
   }
 
+  // Nested-run persistence (relampa BLOCKED-after-green class): the leaf's taskflow state and
+  // traces live under <worktree>/.pi/taskflows/runs and die with the released worktree, which made
+  // blocked-without-artifacts leaves undiagnosable. Export run-scoped before release; never fatal.
+  try {
+    const runsSource = path.join(worktree, '.pi', 'taskflows', 'runs');
+    if (fs.existsSync(runsSource)) {
+      const runsDestination = path.join(resultsDir, `${taskId}.${runId}.runs`);
+      fs.rmSync(runsDestination, { recursive: true, force: true });
+      fs.cpSync(runsSource, runsDestination, { recursive: true });
+      console.log(`CLEANUP: nested run state exported (${runsDestination})`);
+    } else {
+      console.log(`CLEANUP: nested run state absent; skipping copy (${runsSource})`);
+    }
+  } catch (e) { console.log(`CLEANUP: nested run export skipped (${e.message})`); }
+
   // Prepare wrote marker-bounded entries into the common info/exclude. Both the success path and
   // TF_MVP_KEEP_WORKTREE=1 remove ONLY those blocks first; operator lines and other tasks stay.
   // Run-scoped removal (agile-focus-worktree 10.2): with TF_MVP_RUN_ID bound (explicit or the
