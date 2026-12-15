@@ -48,7 +48,8 @@
   "dependencies": {
     "pi-taskflow": "file:vendor/pi-taskflow-1.0.0.tgz",
     "taskflow-core": "file:vendor/taskflow-core-1.0.0.tgz",
-    "taskflow-mcp-core": "file:vendor/taskflow-mcp-core-1.0.0.tgz"
+    "taskflow-mcp-core": "file:vendor/taskflow-mcp-core-1.0.0.tgz",
+    "typebox": "^1.4.9"
   },
   "bundledDependencies": [
     "pi-taskflow"
