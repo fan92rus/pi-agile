@@ -42,7 +42,7 @@ const slash = (value: string) => value.replaceAll("\\", "/");
 export function assertRelativeGateCommand(testCommand: string, repo: string): void {
   const roots = [...new Set([slash(repo), repo.replaceAll("/", "\\")].map((r) => r.replace(/[\\/]+$/, "")).filter(Boolean))];
   for (const root of roots) {
-    if (testCommand.includes(root)) {
+    if (testCommand.toLowerCase().includes(root.toLowerCase())) {
       throw new Error(
         `testCommand must use a repo-relative path: the gate runs from the merge-target worktree via cwd, ` +
           `so an absolute repo-root path would test the unmerged tree. Remove "${root}" from: ${testCommand}`,

@@ -12,15 +12,15 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    `tests/pi-rpc-*` spawn real `pi` processes and live campaigns; they belong to
    `campaign-integration` (once, after the merge), never to every leaf. Three leaves and one merge
    gate died on that before the split.
-3. **Models that actually resolve.** The launch now checks the live registry and refuses to start on
-   an unknown id — a model outage must not be discovered in every leaf's review phase hours later
-   (br pi-agile-djc). Pass a fallback list; the first id that resolves is used:
+3. **Models that actually resolve.** Agent models are pinned inside the flow source
+   (`docs/plans/taskflow-pilot/agile-focus.json`); `workModels`/`reviewModels` must MATCH those pins —
+   `buildCampaignDef`/`runLaunch` refuse inputs that contradict them (full-audit-r8 F1 guard), so pass
+   the pinned id (usually `vllm-router/qwen4-35b-a3b`, optional `:xhigh` thinking suffix) or edit the
+   flow pins first:
 
    ```jsonc
-   { "workModels": ["openai-codex/gpt-6-luna"], "reviewModels": ["openai-codex/gpt-6-luna"] }
-   ```
-
-   The default for all agents is `openai-codex/gpt-6-luna`. `openai-codex/gpt-6.2-terra` is
+   { "workModels": ["vllm-router/qwen4-35b-a3b"], "reviewModels": ["vllm-router/qwen4-35b-a3b"] }
+   ``` `openai-codex/gpt-6.2-terra` is
    reserved for explicitly requested individual runs, not a campaign default. Same-model launches
    are valid: reviewer independence comes from its fresh session, not a different model id. Measured
    2026-12-01/02: `zcode/glm-5.3-flash` resolved from the CLI but failed inside spawned children

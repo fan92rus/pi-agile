@@ -28,20 +28,17 @@ when_not_to_use: >-
    в Node-репозитории это `node_modules`) → удалить ветку `tf-campaign/*` →
    перезапустить из текущей сессии. Прецедент 2026-12-05: `mxbejlcv-f7e3e1`.
 2. **Модели — только точные id из живого реестра** `subagent({ action: "models" })`.
-   Для всех агентов по умолчанию используй `openai-codex/gpt-6-luna`;
+   Модели агентов запинены в flow-source; workModels/reviewModels должны совпадать с пинами (обычно `vllm-router/qwen4-35b-a3b[:xhigh]`), иначе запуск отклоняется;
    `openai-codex/gpt-6.2-terra` — только для явно запрошенного индивидуального запуска.
    Work и review могут использовать одну модель: независимость reviewer обеспечивается
    свежей сессией, а не отличием model id. Не подставляй «похожий» id: выдуманный id
    убивает агента на старте.
 3. **Перед запуском:** база чистая; тела листьев проверены парсером
-   `codeFields` из установленного pi-agile, без дублей `Files:`/`Acceptance:`;
+   `codeFields` из установленного pi-agile, без дублей `Acceptance:`;
    старые worktree/ветки убраны, а перед удалением worktree отвязана junction
    или symlink директории зависимостей (иначе рекурсивное удаление повредит
    базу); зависимости восстановлены менеджером репозитория (`npm install`,
-   `pnpm install`, `uv sync` и т.п.); `maxParallel: 1`, если у листа нет `Files:`
-   или Scope листа касается общих артефактов — `vendor/`, установленных зависимостей, lock-файлов
-   (`package-lock.json`, `pnpm-lock.yaml`, `Cargo.lock`, `uv.lock`), внешнего
-   чекаута или путей вне worktree.
+   `pnpm install`, `uv sync` и т.п.).
 4. **Во время кампании:** не вызывай `agile_taskflow action="wait"`; polling
    через `agile_status`, ответы на `contact_supervisor` — из запускающей
    сессии. `br create/update` в planner'е автоматически добавляет
@@ -231,23 +228,23 @@ Unit-тест проверяет только контракт исходног�
 
 Перед `agile_run` каждый открытый лист проходит отдельную дорабочую ветку.
 Она последовательная и заканчивается **до** сборки campaign def — иначе
-`args.filesHint` замораживается старым и `preflight.mjs` падает с drift.
+в def зашивается старое тело листа и план-правка теряет смысл.
 
 1. Для листа вызови planner-агента (свежий, `workModels[leafIndex % len]`,
    по умолчанию `openai-codex/gpt-6-luna`; инструменты read/grep/find/ls/bash,
    **без br/commit/push**). Он читает br-тело листа и repo, пишет `plan.json`
    с полями `analysis`, `criteria[{criterion,check}]`, `filesHint`, `tests`,
    `risks`, `amendment{filesHint,acceptance}`. Планирование **имеет право**
-   расширить `Files:` и уточнить acceptance, но каждое новое поле должно быть
-   обосновано `file:line` call site.
+   заполнить регистр `filesHint` (информационный, не гейт) и уточнить acceptance,
+   но каждое новое поле должно быть обосновано `file:line` call site.
 2. Прогони детерминированный ворота ДО ревью и СОХРАНИ его stdout — это и есть
    канонический план, который позже получит `plan-apply.mjs`:
    `node -e 'const fs=require("node:fs"),cp=require("node:child_process");const r=cp.spawnSync(process.execPath,["docs/plans/taskflow-pilot/campaign/plan-spec.mjs","<repo>","<draft.json>","<original.txt>"],{encoding:"utf8"});if(r.status!==0){process.stderr.write(r.stderr||"");process.exit(r.status||1)}const tmp="<plan.json>.tmp";fs.writeFileSync(tmp,r.stdout);fs.renameSync(tmp,"<plan.json>")'`.
    Это сохраняет stdout во временный файл и заменяет план только после успешной валидации;
    при отказе старый `plan.json` не портится.
-   Он отклоняет conflict с guardrail, installed hot-path (`merge.mjs`,
-   `flow.json`, `extensions/pi-agile/*`), traversal/absolute paths, дубли полей,
-   пустые критерии и несуществующие parent directory.
+   Он отклоняет пустой analysis, пустые/битые criteria, nerabochiy check-ссылку,
+   conflict с guardrail и дубли acceptance; `filesHint` — информационный регистр,
+   его содержимое не отклоняется (механизм Files удалён 2026-12-14).
 3. Свежий reviewer (`reviewModels[0]`, не planner) проверяет только то, что
    машина не может: измеримость критериев, полноту call sites, реальность
    targeted tests. Цикл 1 — полный; циклы 2–3 — только прошлые блокеры.
@@ -353,16 +350,10 @@ br show <epic>.3              # S3: Dependencies -> <epic>.2 (blocks)
 ## Порядок работы
 
 1. Проверь, что репозиторий чист, общий гейт зелёный, а открытые прямые листья
-   эпика содержат `Acceptance:`. `Files:` (или `Файлы:`) — опциональный seed для планировщика,
-   не жёсткая изоляция: при его отсутствии planner выводит файлы из issue и call graph.
-   Для отбора
-   бери явный id эпика; запуск не принимает CSV задач или ready-источник.
-   Когда `Files:` указано, поле file-scope содержит только литеральные пути, brace-группы вида
-   `dir/{a,b}.ts` или markdown-список — без пояснений в скобках и прочего
-   прозового текста внутри токенов; пояснения пиши в тело `description`.
-   Ошибочный токен отклоняет `agile_run` со своей ошибкой — она остаётся
-   авторитетной диагностикой (прецедент relampa-nwif: пояснение в скобках
-   стоило итерации оркестратору).
+   эпика содержат `Acceptance:`. Строка `Files:`/`Файлы:` в теле листа — инертный
+   текст (механизм filesHint удалён, owner decision 2026-12-14): planner выводит
+   файлы из issue и call graph. Для отбора бери явный id эпика; запуск не принимает
+   CSV задач или ready-источник.
 2. Из **текущей live-сессии Pi** с загруженным `pi-agile` запусти (не из внешнего `pi -p` / CLI):
 
    ```text
@@ -374,7 +365,7 @@ br show <epic>.3              # S3: Dependencies -> <epic>.2 (blocks)
    `npm test`. При необходимости передай `cwd`
    другого репозитория, `workModels` и
    `reviewModels` (для запуска берётся первая review-модель). `maxParallel`:
-   1–4, по умолчанию 3; если у какого-либо листа нет `Files:`, используй 1. По умолчанию
+   1–4, по умолчанию 3. По умолчанию
    `agile_run` ЗАПУСКАЕТ кампанию (detached
    Taskflow-ран, вернёт `runId`); `action: "plan"` — явный read-only снимок
    без запуска. Тексты листьев передаются полностью, без обрезок (pi-agile-ocd). `start` строит Taskflow DAG в памяти и передаёт доверенный
