@@ -446,6 +446,33 @@ test('T9: an unregistered directory at the worktree path is removed and re-acqui
   }
 });
 
+// Relampa mxo4zaym class: a killed `git worktree add` left the directory, its admin metadata and
+// the branch behind; git no longer treats it as a working tree. The next fresh acquisition must
+// self-heal (remove residual state, drop the stale branch) instead of dying on 'branch already exists'.
+test('residual locked-worktree state with an existing branch self-heals into a fresh acquire', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-residual-'));
+  try {
+    const { repo, git, sha } = initRepo(dir);
+    const worktree = path.join(dir, 'wt-residual');
+    const branch = 'tf-campaign/residual';
+    // Build the residual state directly: directory + admin metadata with a stale lock, plus the
+    // branch — mirroring a killed `git worktree add` (relampa mxo4zaym).
+    assert.equal(git(['branch', branch, sha]).status, 0);
+    const adminDir = path.join(repo, '.git', 'worktrees', 'wt-residual');
+    fs.mkdirSync(path.join(worktree), { recursive: true });
+    fs.mkdirSync(adminDir, { recursive: true });
+    fs.writeFileSync(path.join(adminDir, 'gitdir'), `${path.join(worktree, '.git')}\n`);
+    fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${adminDir}\n`);
+    fs.writeFileSync(path.join(adminDir, 'locked'), 'initializing\n');
+    const logs = [];
+    const outcome = acquireWorkspace({ repo, worktree, branch, head: sha, log: (m) => logs.push(m) });
+    assert.ok(['created', 'reused'].includes(outcome.mode), `must self-heal to a usable workspace, got ${outcome.mode}`);
+    assert.equal(git(['rev-parse', 'HEAD'], worktree).stdout.trim(), sha, 'workspace lands on the recorded head');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Campaign-start gate: the repo must declare .taskflow/setup.sh; a missing file fails the campaign
 // with a pointer to the skill, an existing one passes.
 test('repo-setup-check: fails with a skill pointer when .taskflow/setup.sh is missing, passes when present', () => {
