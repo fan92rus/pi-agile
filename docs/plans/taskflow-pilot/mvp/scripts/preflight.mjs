@@ -666,7 +666,7 @@ const defaultRunTool = (tool, args, cwd, timeoutMs) => {
   });
 };
 
-export function prepareWorkspace({ repo, worktree, branch, head, taskId = 'leaf', runId = 'unknown-run', resumeRunId, blockerDir = process.env.TF_MVP_BLOCKER_DIR, git = spawnGit, sleep, onAcquired, runTool = defaultRunTool, log = () => {} }) {
+export function acquireWorkspacePhase({ repo, worktree, branch, head, taskId = 'leaf', runId = 'unknown-run', resumeRunId, blockerDir = process.env.TF_MVP_BLOCKER_DIR, git = spawnGit, sleep, onAcquired, log = () => {} }) {
   if (!repo || !worktree || !branch) throw new Error('prepareWorkspace: repo, worktree and branch are required');
   const run = (cwd, args) => {
     const result = git(cwd, args);
@@ -680,6 +680,10 @@ export function prepareWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
   // Report ownership immediately: a later fatal step in prepare must still release a worktree
   // this run created, while a reused worktree keeps its unsaved work (pi-agile-y0x.1).
   if (onAcquired) onAcquired(outcome.mode);
+  return { mode: outcome.mode, baseSha };
+}
+
+export function finishWorkspace({ repo, worktree, baseSha, taskId = 'leaf', runId = 'unknown-run', blockerDir = process.env.TF_MVP_BLOCKER_DIR, git = spawnGit, runTool = defaultRunTool, log = () => {} }) {
   // Dependency setup is repo-owned: the repository declares .taskflow/setup.sh and we run it in the
   // worktree. No hardcoded per-ecosystem branches; cache reuse (--prefer-offline, pnpm store, pub-cache)
   // is the script's own concern. Absent file => skip (the campaign-start gate enforces presence).
@@ -702,7 +706,13 @@ export function prepareWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
   fs.mkdirSync(metadata, { recursive: true });
   fs.writeFileSync(path.join(metadata, 'base-sha.txt'), `${baseSha}\n`, 'utf8');
   writePrepareExclusions({ repo, worktree, blockerDir, taskId, runId, git, log });
-  return { mode: outcome.mode, baseSha };
+}
+
+// Composition kept for direct callers (tests, legacy preflight main): acquire then finish.
+export function prepareWorkspace(params) {
+  const acquired = acquireWorkspacePhase(params);
+  finishWorkspace({ ...params, baseSha: acquired.baseSha });
+  return acquired;
 }
 
 const fail = (message) => { console.error(message); process.exit(1); };

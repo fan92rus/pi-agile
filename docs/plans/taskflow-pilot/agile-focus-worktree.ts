@@ -94,7 +94,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         `TF_MVP_BRANCH=tf-focus/{args.issue}`,
         `TF_MVP_BLOCKER_DIR={args.blockerDir}`,
         ...(input.epicBranch ? [`TF_MVP_BASE_REF={args.epicBranch}`] : []),
-      ]),
+      ], 1800000),
       {
         id: "focus",
         type: "flow",
@@ -256,7 +256,7 @@ export function buildWorktreeFocusDef(input: WorktreeFocusDefInput) {
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
         `TF_MVP_BRANCH=tf-focus/{args.issue}`,
         `TF_MVP_BLOCKER_DIR={args.blockerDir}`,
-      ]),
+      ], 1800000),
       {
         id: "focus",
         type: "flow",

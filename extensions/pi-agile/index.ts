@@ -63,6 +63,16 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
     boundHost = host;
   }
 
+  /** Post-launch bookkeeping shared by agile_run start and campaign resume: the cwd map feeds
+   *  runCwd, the attached-view record stops session_start restore from stacking a second view,
+   *  and the leaf-failure watcher binds the launch repo. */
+  async function trackLaunchedCampaign(result: { runId: string; cwd: string; attached?: boolean }, ctx: ExtensionContext): Promise<void> {
+    campaignCwds.set(result.runId, result.cwd);
+    // attachLaunchedRun succeeded: the view exists, so restore must not stack a second one.
+    if (result.attached === true) attachedViews.add(detachedViewKey(ctx.sessionManager.getSessionId(), result.runId));
+    await bindFailureWatcher(result.cwd);
+  }
+
   // Live extension context: wait events fire outside any turn, and the wake guard needs
   // ctx.isIdle()/ctx.sessionManager. Pi's ctx throws once stale (session replaced), so the
   // freshest session_start wins.
@@ -156,12 +166,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const result = await runLaunch(params, { cwd: ctx.cwd, ui: ctx.ui, getHost: (cwd) => getTaskflowHost(pi, cwd, wakeSurfaces()) });
-      if (result.action === "start") {
-        campaignCwds.set(result.runId, result.cwd);
-        // attachLaunchedRun succeeded: the view exists, so restore must not stack a second one.
-        if (result.attached === true) attachedViews.add(detachedViewKey(ctx.sessionManager.getSessionId(), result.runId));
-        await bindFailureWatcher(result.cwd);
-      }
+      if (result.action === "start") await trackLaunchedCampaign(result, ctx);
       return textResult(JSON.stringify(result, null, 2));
     },
   });
@@ -200,16 +205,28 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "agile_campaigns",
     label: "agile_campaigns",
-    description: "List Taskflow/campaign runs newest-first from .pi/taskflows/runs (id/status/timestamps/failed-or-running phase), or stop one by runId through the shared host channel.",
+    description: "List Taskflow/campaign runs newest-first from .pi/taskflows/runs (dead-host runs reported failed-stale), stop one by runId, resume a stale or failed campaign through the agile_run launch entry, or tail the run's merge-gate/result evidence.",
     parameters: Type.Object({
-      action: Type.Optional(Type.Union([Type.Literal("list"), Type.Literal("stop")], { description: "list (default) scans run-state files; stop halts a run" })),
+      action: Type.Optional(Type.Union([Type.Literal("list"), Type.Literal("stop"), Type.Literal("resume"), Type.Literal("logs")], { description: "list (default) scans run-state files; stop halts a run; resume relaunches a dead-host or failed campaign; logs tails the run's evidence" })),
       cwd: Type.Optional(Type.String({ description: "Repository root to scan or stop in (defaults to session cwd)" })),
       status: Type.Optional(Type.Union([Type.Literal("running"), Type.Literal("failed"), Type.Literal("completed"), Type.Literal("paused")], { description: "list only: keep only runs with this status" })),
       limit: Type.Optional(Type.Integer({ description: "list only: maximum rows (default 20)" })),
-      runId: Type.Optional(Type.String({ description: "Run to stop (required for action=stop)" })),
+      taskId: Type.Optional(Type.String({ description: "logs only: scope to one leaf task id (omit for campaign-level evidence)" })),
+      lines: Type.Optional(Type.Integer({ description: "logs only: number of tail lines to return (default 200)" })),
+      runId: Type.Optional(Type.String({ description: "Run to stop, resume or read (required for action=stop/resume/logs)" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      const result = await campaignsTool(pi, { cwd: runCwd(params.cwd, undefined, ctx.cwd), ui: ctx.ui }, undefined, wakeSurfaces())(params);
+      const result = await campaignsTool(pi, {
+        cwd: runCwd(params.cwd, undefined, ctx.cwd),
+        ui: ctx.ui,
+        // resume rides the exact launch entry agile_run uses (single launch path); injected here
+        // because launch.ts imports taskflow-launch.ts and a direct import would close a cycle.
+        resumeLaunch: async (resumeInput, resumeOpts) => {
+          const launched = await runLaunch(resumeInput, { cwd: resumeOpts.cwd, ui: resumeOpts.ui, getHost: resumeOpts.getHost });
+          if (launched.action === "start") await trackLaunchedCampaign(launched, ctx);
+          return launched;
+        },
+      }, undefined, wakeSurfaces())(params);
       if (!result.ok) throw new Error(result.error.message);
       return textResult(JSON.stringify(result.result, null, 2));
     },

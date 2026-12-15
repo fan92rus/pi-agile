@@ -77,6 +77,9 @@ test('the worktree path binds the campaign run id to leaf artifact phases and sk
     for (const id of ['worktree-prepare', 'report', 'br-export', 'cleanup']) {
       assert.match(runIdOf(id) ?? '', /^TF_MVP_RUN_ID=[a-f0-9]{32}$/, `${id} binds the campaign run id`);
     }
+    // Run mxouwlgs: five concurrent npm installs serialized on the cache lock and the engine
+    // default 600 s cap killed a healthy prepare; the phase needs an explicit cap above it.
+    assert.equal(phaseById(leaf, 'worktree-prepare')?.timeout, 1800000, 'worktree-prepare carries an explicit 30-minute cap above the engine default');
     const hook = leaf.def.hooks?.onFail?.[0];
     assert.ok(hook?.run.some((entry) => /^TF_MVP_RUN_ID=[a-f0-9]{32}$/.test(entry)), 'the failure hook binds the campaign run id');
   } finally { await fs.rm(root, { recursive: true, force: true }); }

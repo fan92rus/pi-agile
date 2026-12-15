@@ -36,13 +36,14 @@ function initFixture(dir) {
   return { fixture, git, log };
 }
 
-function runPrepare(fixture, taskId, worktree = path.join(fixture, `wt-${taskId}`)) {
+function runPrepare(fixture, taskId, worktree = path.join(fixture, `wt-${taskId}`), extraEnv = []) {
   const args = [
     phaseRunner, 'workspace-prepare',
     `TF_MVP_TASK_ID=${taskId}`,
     `TF_MVP_REPO=${slash(fixture)}`,
     `TF_MVP_WORKTREE_CWD=${slash(worktree)}`,
     `TF_MVP_BRANCH=tf-focus/${taskId}`,
+    ...extraEnv,
   ];
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd: fixture, encoding: 'utf8', windowsHide: true });
@@ -140,7 +141,56 @@ test('prepare lock wait budget derives from worktreeAddTimeoutMs and reaches wit
   assert.ok(budgetIndex < lockIndex,
     'the wait budget must be computed before the withLock call so an invalid TF_MVP_WORKTREE_TIMEOUT_MS fails before lock acquisition');
   // (d) withLock receives the budget as its waitMs option
-  const optionsIndex = source.indexOf('}, { waitMs: prepareWaitMs });');
+  const optionsIndex = source.indexOf('{ waitMs: prepareWaitMs }');
   assert.ok(optionsIndex > lockIndex,
     'the withLock call must receive { waitMs: prepareWaitMs } as its third argument');
+  // (e) owner decision 2026-12-15: the lock serializes acquisition only. Dependency setup,
+  // tree check and metadata writes run outside it, so one slow install cannot queue every
+  // other prepare (the awxt.2 lock-timeout cascade behind awxt.3's npm install).
+  const lockBlock = source.slice(lockIndex, optionsIndex);
+  assert.ok(!lockBlock.includes('finishWorkspace('),
+    'finishWorkspace must run outside the withLock block, not inside it');
+  assert.ok(source.indexOf('finishWorkspace(', optionsIndex) > 0,
+    'finishWorkspace must be called after the lock is released');
+});
+
+test('a slow dependency setup does not queue concurrent prepares behind the lock', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-prepare-setup-'));
+  let fixture;
+  let git;
+  try {
+    ({ fixture, git } = initFixture(dir));
+    const setupDir = path.join(fixture, '.taskflow');
+    fs.mkdirSync(setupDir, { recursive: true });
+    const setupLog = slash(path.join(dir, 'setup.log'));
+    fs.writeFileSync(path.join(setupDir, 'setup.sh'), [
+      '#!/usr/bin/env bash',
+      `echo "S $(date +%s%3N)" >> "${setupLog}"`,
+      'sleep 3',
+      `echo "E $(date +%s%3N)" >> "${setupLog}"`,
+      'echo "[setup] done"',
+      '',
+    ].join('\n'), 'utf8');
+    fs.chmodSync(path.join(setupDir, 'setup.sh'), 0o755);
+    assert.equal(git(['add', '.taskflow/setup.sh']).status, 0, 'the setup script must be tracked so worktrees receive it');
+    assert.equal(git(['commit', '-qm', 'setup']).status, 0, 'the setup commit must land before prepare');
+    const [first, second] = await Promise.all([
+      runPrepare(fixture, 'slow1', undefined, [`SETUP_LOG=${setupLog}`]),
+      runPrepare(fixture, 'slow2', undefined, [`SETUP_LOG=${setupLog}`]),
+    ]);
+    assert.equal(first.code, 0, `prepare 1 failed: ${first.stderr}\n${first.stdout}`);
+    assert.equal(second.code, 0, `prepare 2 failed: ${second.stderr}\n${second.stdout}`);
+    // Outside the lock the two setups overlap: the later start precedes the earlier end.
+    const stamps = fs.readFileSync(setupLog, 'utf8').trim().split(/\r?\n/).map((line) => {
+      const [kind, stamp] = line.trim().split(/\s+/);
+      return { kind, stamp: Number(stamp) };
+    });
+    assert.equal(stamps.length, 4, 'both setups must stamp a start and an end');
+    const starts = stamps.filter((s) => s.kind === 'S').map((s) => s.stamp).sort((a, b) => a - b);
+    const ends = stamps.filter((s) => s.kind === 'E').map((s) => s.stamp).sort((a, b) => a - b);
+    assert.ok(starts[1] < ends[0], `setup intervals must overlap (serialized would start[1] >= end[0]): ${JSON.stringify({ starts, ends })}`);
+  } finally {
+    if (fixture) cleanup(dir, fixture, git);
+    else fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

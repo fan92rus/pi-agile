@@ -114,7 +114,14 @@ test("plan-author authors the OpenSpec change from taskText", () => {
   assert.match(task, /Do NOT author `design\.md` or `tasks\.md` upfront/);
   assert.ok(task.includes("{args.gateCommand}"));
   assert.match(task, /does not write product code/);
+  // Reverted ctx-only surface (evidence: run mxozywoi leaf .5 sessions show child registries
+  // contain only the fork's ctx_read/ctx_write/ctx_report/ctx_spawn; whitelisted ctx_shell/
+  // ctx_grep/ffgrep names never resolve in child sessions and --tools then strips every
+  // builtin, leaving agents unable to run commands or write files).
+  assert.ok(phase("plan-author").tools.includes("bash"));
   assert.ok(phase("plan-author").tools.includes("edit"));
+  assert.ok(!phase("plan-author").tools.includes("ctx_shell"));
+  assert.ok(!phase("plan-author").tools.includes("ctx_grep"));
 });
 
 test("both review cycles run strict OpenSpec validation", () => {
@@ -163,12 +170,10 @@ test("work-author requires agreement and applies tasks without spec edits", () =
   assert.ok(task.includes("{args.gateCommand}"));
   assert.ok(task.includes("{args.flowSource}"));
   assert.equal(task.includes(banned.helperArg), false);
-  assert.ok(worker.tools.includes("taskflow"));
+  assert.ok(!worker.tools.includes("taskflow"));
+  assert.ok(worker.tools.includes("codemode"));
   assert.match(task, /no escalation channel/);
-  const saveCall = 'taskflow({ action: "save", name: "agile-focus", defineFile: "{args.flowSource}", scope: "user" })';
-  const verifyCall = 'taskflow({ action: "verify", name: "agile-focus" })';
-  assert.ok(task.includes(saveCall), "exact save call is in the worker prompt");
-  assert.ok(task.includes(verifyCall), "exact verify call is in the worker prompt");
+  assert.ok(!task.includes('action: \"save\"'), "worker no longer saves the flow via taskflow");
 });
 
 test("work-review checks evidence and gates; the change-dir path list never blocks", () => {
@@ -205,7 +210,7 @@ test("final reports both verdicts and denies commit, push, tracker close and app
   assert.match(task, /the parent\/orchestrator handles those/);
   assert.match(task, /OpenSpec slug and planner\/reviewer agreement/);
   assert.match(task, /both strict-validation results/);
-  assert.match(task, /taskflow save\/verify results/);
+  assert.ok(!task.includes("save/verify"), "final no longer expects taskflow save/verify results");
   assert.match(task, /pass\/fail numbers/);
   assert.ok(task.includes("{steps.plan-review.output}"));
   assert.ok(task.includes("{steps.work-review.output}"));

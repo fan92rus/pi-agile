@@ -83,3 +83,10 @@ test('prepareWorkspace runs .taskflow/setup.sh with a stripped PATH (host-spawne
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('repo .taskflow/setup.sh skips the install via junction or marker under parallel load', () => {
+  const script = fs.readFileSync(path.join(repoRoot, '.taskflow', 'setup.sh'), 'utf8');
+  assert.match(script, /mklink \/J node_modules/, 'identical base lockfile reuses the base tree through a junction');
+  assert.match(script, /\.pi-agile-setup\.marker/, 'installed lockfile hash marker skips re-install on resume');
+  assert.match(script, /--prefer-offline/, 'fallback install reuses the npm cache');
+});

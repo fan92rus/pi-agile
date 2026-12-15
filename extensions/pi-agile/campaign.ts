@@ -80,6 +80,16 @@ function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 12);
 }
 
+/** The worktree-root convention every campaign launch derives leaf worktrees from
+ *  (buildCampaignDef): `<worktreeRoot ?? tmpdir/pi-agile-worktrees-<hash(repo)>>/<leafId>`. The
+ *  repo is slash-normalized before hashing, matching the launcher's own `repo` value, so callers
+ *  holding a native Windows path resolve the same root. Exported for the campaign control
+ *  surface (agile_campaigns logs), which locates a leaf worktree without re-deriving the hash. */
+export function campaignWorktreeRoot(repo: string, worktreeRoot?: string): string {
+  const repoKey = hash(slash(path.resolve(repo)));
+  return path.resolve(worktreeRoot ?? path.join(tmpdir(), `pi-agile-worktrees-${repoKey}`));
+}
+
 const REQUIRED_LEAF_EXPORTS: Array<[string, string]> = [
   ["codeFields", "function"], ["guardrailConflict", "function"], ["safeId", "object"],
 ];
@@ -145,8 +155,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
 
   const repo = slash(path.resolve(input.repo));
   assertRelativeGateCommand(input.testCommand, repo);
-  const repoKey = hash(repo);
-  const root = path.resolve(input.worktreeRoot ?? path.join(tmpdir(), `pi-agile-worktrees-${repoKey}`));
+  const root = campaignWorktreeRoot(repo, input.worktreeRoot);
   const ids = [...new Set((input.tasks ?? []).map((id) => id.trim()).filter(Boolean))];
   for (const id of epic ? [epic] : ids) {
     if (!safeId.test(id)) throw new Error(`unsafe br id: ${id}`);

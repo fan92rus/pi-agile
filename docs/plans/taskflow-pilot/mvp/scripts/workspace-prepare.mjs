@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { withLock } from './merge-lock.mjs';
-import { prepareWorkspace, releaseWorkspace, worktreeAddTimeoutMs, spawnGit } from './preflight.mjs';
+import { prepareWorkspace, acquireWorkspacePhase, finishWorkspace, releaseWorkspace, worktreeAddTimeoutMs, spawnGit } from './preflight.mjs';
 
 const env = process.env;
 const required = ['TF_MVP_REPO', 'TF_MVP_WORKTREE_CWD', 'TF_MVP_BRANCH', 'TF_MVP_TASK_ID'];
@@ -36,31 +36,41 @@ if (env.TF_MVP_BASE_REF) {
 // plus the WORKTREE_ADD_BACKOFF_MS retry backoff sum (0.5 + 2 + 5 = 7500 ms). Computed before
 // withLock, so an invalid TF_MVP_WORKTREE_TIMEOUT_MS fails before lock acquisition.
 const prepareWaitMs = 3 * worktreeAddTimeoutMs() + 7500;
-await withLock(prepareLock, async () => {
-  let created = false;
-  try {
-    const prepared = prepareWorkspace({
-      repo: env.TF_MVP_REPO,
-      worktree: env.TF_MVP_WORKTREE_CWD,
-      branch: env.TF_MVP_BRANCH,
-      head: baseHead,
-      taskId: env.TF_MVP_TASK_ID,
-      runId: env.TF_MVP_RUN_ID || 'unknown-run',
-      resumeRunId: env.TF_MVP_RESUME_RUN_ID || '',
-      blockerDir: env.TF_MVP_BLOCKER_DIR,
-      onAcquired: (mode) => { created = mode === 'created'; },
-      log: (message) => console.log(message),
-    });
-    console.log(`WORKSPACE PREPARE OK mode=${prepared.mode} baseSha=${prepared.baseSha}`);
-  } catch (error) {
-    if (created) {
-      try {
-        releaseWorkspace({ repo: env.TF_MVP_REPO, worktree: env.TF_MVP_WORKTREE_CWD, branch: env.TF_MVP_BRANCH });
-      } catch (releaseError) {
-        console.error(`WORKSPACE PREPARE FAIL: release after the fatal step failed: ${releaseError.message}`);
-      }
+let created = false;
+try {
+  // Only the acquisition is serialized (worktree add / branch / junction): racing `git worktree add`
+  // starves on one base repo (2026-12-09). Dependency setup, tree check and metadata writes run
+  // OUTSIDE the lock, so one slow install cannot queue every other prepare (awxt.2 lock-timeout
+  // cascade while awxt.3 held the lock inside its own npm install).
+  const acquired = await withLock(prepareLock, () => acquireWorkspacePhase({
+    repo: env.TF_MVP_REPO,
+    worktree: env.TF_MVP_WORKTREE_CWD,
+    branch: env.TF_MVP_BRANCH,
+    head: baseHead,
+    taskId: env.TF_MVP_TASK_ID,
+    runId: env.TF_MVP_RUN_ID || 'unknown-run',
+    resumeRunId: env.TF_MVP_RESUME_RUN_ID || '',
+    onAcquired: (mode) => { created = mode === 'created'; },
+    log: (message) => console.log(message),
+  }), { waitMs: prepareWaitMs });
+  finishWorkspace({
+    repo: env.TF_MVP_REPO,
+    worktree: env.TF_MVP_WORKTREE_CWD,
+    baseSha: acquired.baseSha,
+    taskId: env.TF_MVP_TASK_ID,
+    runId: env.TF_MVP_RUN_ID || 'unknown-run',
+    blockerDir: env.TF_MVP_BLOCKER_DIR,
+    log: (message) => console.log(message),
+  });
+  console.log(`WORKSPACE PREPARE OK mode=${acquired.mode} baseSha=${acquired.baseSha}`);
+} catch (error) {
+  if (created) {
+    try {
+      releaseWorkspace({ repo: env.TF_MVP_REPO, worktree: env.TF_MVP_WORKTREE_CWD, branch: env.TF_MVP_BRANCH });
+    } catch (releaseError) {
+      console.error(`WORKSPACE PREPARE FAIL: release after the fatal step failed: ${releaseError.message}`);
     }
-    console.error(`WORKSPACE PREPARE FAIL: ${error.message}`);
-    process.exit(1);
   }
-}, { waitMs: prepareWaitMs });
+  console.error(`WORKSPACE PREPARE FAIL: ${error.message}`);
+  process.exit(1);
+}
