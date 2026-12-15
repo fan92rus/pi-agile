@@ -157,7 +157,29 @@ export function worktreeAddTimeoutMs(env = process.env) {
   return value;
 }
 
-export const spawnGit = (cwd, args, timeoutMs = GIT_CALL_TIMEOUT_MS) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
+// Runner PATH can transiently lose git (ENOENT observed in workspace-prepare, relampa run
+// mxo4vu53): resolve an absolute git.exe once and retry the spawn a bounded number of times on
+// process-pressure/transient codes only — never masks real git failures.
+const GIT_ABSOLUTE_CANDIDATES = [
+  'C:\\Program Files\\Git\\cmd\\git.exe',
+  'C:\\Program Files (x86)\\Git\\cmd\\git.exe',
+];
+let resolvedGit;
+function resolveGitBinary() {
+  if (resolvedGit !== undefined) return resolvedGit;
+  resolvedGit = process.platform === 'win32'
+    ? (GIT_ABSOLUTE_CANDIDATES.find((candidate) => fs.existsSync(candidate)) ?? 'git')
+    : 'git';
+  return resolvedGit;
+}
+const TRANSIENT_SPAWN_CODES = new Set(['ENOENT', 'ETIMEDOUT', 'EAGAIN', 'EBUSY', 'EMFILE', 'ENFILE']);
+export const spawnGit = (cwd, args, timeoutMs = GIT_CALL_TIMEOUT_MS) => {
+  for (let attempt = 1; ; attempt += 1) {
+    const result = spawnSync(resolveGitBinary(), args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
+    if (!TRANSIENT_SPAWN_CODES.has(result.error?.code) || attempt >= 3) return result;
+    sleepSync(200 * attempt);
+  }
+};
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
@@ -678,7 +700,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 
 function main() {
 if (![repo, worktree, branch, taskId, acceptance, criteria].every(Boolean)) fail('Missing required TF_MVP_* environment variable');
-const run = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 30_000 });
+const run = (cwd, args) => spawnGit(cwd, args, 30_000);
 // The orchestrator's br create/update auto-stage .beads/** and the dolt-server rewrites it late
 // (pi-agile-2wq, pi-agile-czm): normalize that through the one boundary BEFORE the clean check.
 // The check itself stays a full `git status --porcelain` — a blanket allowlist that excludes

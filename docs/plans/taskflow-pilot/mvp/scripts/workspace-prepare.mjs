@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { withLock } from './merge-lock.mjs';
-import { prepareWorkspace, releaseWorkspace, worktreeAddTimeoutMs } from './preflight.mjs';
+import { prepareWorkspace, releaseWorkspace, worktreeAddTimeoutMs, spawnGit } from './preflight.mjs';
 
 const env = process.env;
 const required = ['TF_MVP_REPO', 'TF_MVP_WORKTREE_CWD', 'TF_MVP_BRANCH', 'TF_MVP_TASK_ID'];
@@ -24,7 +24,7 @@ const prepareLock = path.join(env.TF_MVP_REPO, '.git', 'tf-workspace-prepare.loc
 // branch (master) and the behavior is unchanged.
 let baseHead;
 if (env.TF_MVP_BASE_REF) {
-  const resolved = spawnSync('git', ['rev-parse', '--verify', env.TF_MVP_BASE_REF], { cwd: env.TF_MVP_REPO, encoding: 'utf8', shell: false, windowsHide: true });
+  const resolved = spawnGit(env.TF_MVP_REPO, ['rev-parse', '--verify', env.TF_MVP_BASE_REF]);
   if (resolved.status !== 0) {
     console.error(`WORKSPACE PREPARE FAIL: cannot resolve base ref ${env.TF_MVP_BASE_REF}: ${(resolved.stderr || resolved.stdout || '').trim()}`);
     process.exit(1);
