@@ -16,7 +16,10 @@
     "def": {
       "name": "rpc-host-flow",
       "phases": [
-        { "id": "probe", "type": "script" }
+        {
+          "id": "probe",
+          "type": "script"
+        }
       ]
     },
     "phases": {
@@ -30,7 +33,7 @@
     "finalOutput": "RPC_HOST_OK"
   },
   "widgetLines": [
-    "✓ taskflow rpc-host-flow  1/1",
-    "    ✓ probe  script  script"
+    "✓ taskflow rpc-host-flow  1/1 · ↑0↓0",
+    "  done 1/1: probe"
   ]
 }

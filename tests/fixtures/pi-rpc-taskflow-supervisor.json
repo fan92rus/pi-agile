@@ -29,7 +29,10 @@
     "def": {
       "name": "rpc-supervisor-flow",
       "phases": [
-        { "id": "work", "type": "script" }
+        {
+          "id": "work",
+          "type": "script"
+        }
       ]
     },
     "phases": {
@@ -56,7 +59,10 @@
     "def": {
       "name": "rpc-supervisor-flow",
       "phases": [
-        { "id": "work", "type": "script" }
+        {
+          "id": "work",
+          "type": "script"
+        }
       ]
     },
     "phases": {
@@ -68,7 +74,7 @@
     }
   },
   "widgetLines": [
-    "✓ taskflow rpc-supervisor-flow  1/1",
-    "    ✓ work  script  script"
+    "✓ taskflow rpc-supervisor-flow  1/1 · ↑0↓0",
+    "  done 1/1: work"
   ]
 }

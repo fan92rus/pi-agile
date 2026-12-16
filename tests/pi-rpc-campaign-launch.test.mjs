@@ -295,7 +295,7 @@ async function recordedPids(file) {
   return [...new Set(raw.trim().split(/\s+/).filter(Boolean).map(Number))];
 }
 
-test("real Pi RPC launches, renders and stops a real detached one-leaf campaign", { timeout: 120000 }, async (t) => withMachineSuiteLock(async () => {
+test("real Pi RPC launches, renders and stops a real detached one-leaf campaign", { timeout: 300000 }, async (t) => withMachineSuiteLock(async () => {
   const roots = moduleRoots();
   const cli = [process.env.PI_CLI_PATH, ...roots.map((root) => path.join(root, "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js"))]
     .find((candidate) => candidate && existsSync(candidate));
@@ -400,7 +400,10 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
   }), modelErrors);
   const launch = await rpc.tool("agile_run", {
     epic: fixture.epic.id, testCommand: fixture.repo.testCommand, maxParallel: 1,
-    workModels: [model("work")], reviewModels: [model("review")],
+    // The F1 guard rejects models contradicting the flow-pinned vllm-router/qwen4-35b-a3b;
+    // the fixture provider registers that id on the fixture server (models.json above),
+    // so pinning it keeps the test hermetic and guard-clean.
+    workModels: ["vllm-router/qwen4-35b-a3b"], reviewModels: ["vllm-router/qwen4-35b-a3b"],
   });
   assert.equal(launch.action, "start", "omitting action defaults to start (agile_run launches, it does not only plan)");
   assert.equal(launch.leafIds.length, 1);
@@ -421,7 +424,9 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
   const widget = (f) => f.type === "extension_ui_request" && f.method === "setWidget" && f.widgetKey === `taskflow:detached:${runId}`;
   await rpc.waitFor((f) => widget(f) && f.widgetLines?.some((line) => line.includes(flowName)), "campaign progress widget");
   const isResult = (message) => message?.customType === "taskflow-run-result";
-  const terminal = await rpc.waitFor((f) => f.type === "message_end" && isResult(f.message), "taskflow-run-result", 0, 60000);
+  // Campaign wall time grew with epic-land/integration phases; 60s is no longer
+  // enough for a full fixture campaign to reach its terminal result.
+  const terminal = await rpc.waitFor((f) => f.type === "message_end" && isResult(f.message), "taskflow-run-result", 0, 300000);
   const report = await readJson(path.join(cwd, ".pi", "taskflows", "results", `campaign-${flowName}.json`))
     .catch((error) => assert.fail(`${error.message}\nCampaign: ${terminal.message.content[0].text}`));
   assert.equal(report.status, "merged", JSON.stringify(report));
@@ -433,10 +438,17 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
     { taskId: fixture.leaf.id, status: "merged", merged: true, brClosed: true },
   ]);
   assert.equal(await fs.readFile(path.join(cwd, fixture.repo.file), "utf8"), fixture.repo.after);
-  assert.equal(await fs.readFile(closedFile, "utf8"), git("rev-parse", "HEAD"));
+  // The close comment carries the landed merge commit; HEAD moves after br-owner
+  // (br-export commits the beads sync), so pin against the leaf result's commit,
+  // not against HEAD at assertion time.
+  // The close comment carries the landed merge commit; HEAD moves after br-owner
+  // (br-export commits the beads sync), so pin against the campaign report's
+  // per-task commit (report.mjs maps result.commit), not against HEAD.
+  assert.equal(await fs.readFile(closedFile, "utf8"), report.tasks[0].commit, "closed sha must be the landed merge commit");
   const gateCwds = (await fs.readFile(gateLog, "utf8")).trim().split("\n");
   assert.ok(gateCwds.some((dir) => path.basename(dir) === fixture.leaf.id), "the fixture gate must run in the leaf worktree");
-  assert.equal(git("worktree", "list", "--porcelain").match(/^worktree /gm)?.length, 1, "only the fixture base worktree may remain");
+  const wtList = git("worktree", "list", "--porcelain");
+  assert.equal(wtList.match(/^worktree /gm)?.length, 1, `only the fixture base worktree may remain, got:\n${wtList}`);
   await rpc.waitFor((f) => widget(f) && !f.widgetLines, "campaign widget cleared");
   await rpc.waitFor((f) => f.type === "agent_settled", "terminal follow-up to settle", rpc.frames.indexOf(terminal));
 

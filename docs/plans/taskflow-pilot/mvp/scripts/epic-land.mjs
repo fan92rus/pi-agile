@@ -10,6 +10,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { restoreOperatorWip, stashOperatorWip } from './merge.mjs';
+import { releaseWorkspace } from './preflight.mjs';
 import { withLock, parseLockWaitMs } from './merge-lock.mjs';
 
 const GIT_TIMEOUT_MS = 30_000;
@@ -88,4 +89,22 @@ try {
     const sha = run(['rev-parse', 'HEAD'], repo);
     console.log(`EPIC LAND OK ${sha} epic=${epicBranch} task=${taskId}`);
   }, { waitMs: parseLockWaitMs(process.env.TF_MVP_TEST_LOCK_WAIT_MS, EPIC_LAND_LOCK_WAIT_MS) });
+
+  // The epic worktree is dead weight after landing: the epic branch is merged into
+  // master, so keep no registration behind (leaf cleanup releases its worktree the
+  // same way; a stale epic worktree breaks later prepares and the RPC fixture
+  // invariant "only the base worktree remains"). Release failure never fails the
+  // landing - the merge already landed - it is logged instead.
+  const wtList = runAllow(['worktree', 'list', '--porcelain'], repo);
+  const block = (wtList.stdout || '').split(/\r?\n\r?\n/).filter(Boolean)
+    .find((candidate) => candidate.split(/\r?\n/).some((line) => line === `branch refs/heads/${epicBranch}`));
+  if (block) {
+    const worktree = block.split(/\r?\n/)[0].replace(/^worktree /, '');
+    try {
+      releaseWorkspace({ repo, worktree, branch: epicBranch });
+      console.log(`EPIC LAND: released epic worktree ${worktree}`);
+    } catch (error) {
+      console.error(`EPIC LAND: epic worktree release failed (${error.message}); left in place`);
+    }
+  }
 } catch (e) { console.error(`EPIC LAND FAIL: ${e.message}`); process.exit(1); }
