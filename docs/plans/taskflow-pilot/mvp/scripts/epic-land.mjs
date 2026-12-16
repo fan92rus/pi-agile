@@ -68,7 +68,14 @@ try {
       throw new Error(`epic-land: base repo is on ${baseBranch}, expected master/main`);
     }
     const evidence = collectRedLeaves(repo, runId);
-    if (evidence.scanned === 0) console.log('EPIC LAND: no leaf gate evidence exported for this run; proceeding without the red-leaf guard');
+    if (evidence.scanned === 0) {
+      // se8c remainder N1: absence of leaf gate evidence is an export failure, not a green run.
+      // Warn loudly by name — the results dir scanned, the expected run-scoped artifact pattern and
+      // the run id — but still land: stalling the epic landing on an export failure is worse.
+      const resultsDir = path.join(repo, '.pi', 'taskflows', 'results');
+      const pattern = runId ? `*.${runId}.post-merge-gate.json` : '*.post-merge-gate.json';
+      console.error(`EPIC LAND WARNING: no leaf gate evidence exported for run ${runId || '(unset)'}; proceeding without the red-leaf guard. Scanned ${resultsDir} for ${pattern} — absence means an export failure, so the landing is NOT stalled on it`);
+    }
     if (evidence.red.length) throw new Error(`epic-land: refusing to land red leaf evidence: ${evidence.red.join(', ')}`);
     // Operator WIP window around the landing merge, same containment as focus-merge: incidental
     // local dirt must not kill the single epic landing.

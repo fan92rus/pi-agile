@@ -160,3 +160,41 @@ test('epic-land refuses a red leaf gate evidence of the same run and lands on gr
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// se8c remainder N1: absence of leaf gate evidence is an export failure, not a green run. The
+// no-evidence path must warn loudly by name (results dir scanned, expected run-scoped artifact
+// pattern, run id) AND still land — stalling the epic landing on an export failure is worse.
+test('epic-land warns loudly by name when no leaf gate evidence exists and still lands', (t) => {
+  const fx = clean(t);
+  const dir = fs.mkdtempSync(path.join(process.env.TEMP || path.join(fx.dir, 'tmp'), 'epic-land-noevidence-'));
+  try {
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(repo, { recursive: true });
+    git(repo, ['init', '-q']);
+    git(repo, ['config', 'user.email', 'l@l.com']);
+    git(repo, ['config', 'user.name', 'L']);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+    git(repo, ['add', '.']);
+    git(repo, ['commit', '-qm', 'base']);
+    git(repo, ['checkout', '-qb', 'tf-epic/demo']);
+    fs.writeFileSync(path.join(repo, 'e.txt'), 'e\n');
+    git(repo, ['add', '.']);
+    git(repo, ['commit', '-qm', 'epic work']);
+    git(repo, ['checkout', '-']);
+    // The results dir exists (other runs may have written to it) but carries NO artifact of this run.
+    const resultsDir = path.join(repo, '.pi', 'taskflows', 'results');
+    fs.mkdirSync(resultsDir, { recursive: true });
+    const lock = path.join(dir, 'merge.lock');
+    const env = { ...process.env, TF_MVP_MERGE_LOCK: lock, TF_MVP_RUN_ID: 'runNE', TF_MVP_TASK_ID: 'camp' };
+    const out = spawnSync(process.execPath, [path.join(scripts, 'epic-land.mjs'), repo, 'tf-epic/demo'], { encoding: 'utf8', env, windowsHide: true });
+    assert.equal(out.status, 0, `the landing must still succeed on absent evidence: ${out.stderr || out.stdout}`);
+    const text = out.stdout + out.stderr;
+    assert.match(text, /EPIC LAND WARNING/, 'the no-evidence path emits a loud warning');
+    assert.ok(text.includes(resultsDir), `the warning names the results dir scanned (${resultsDir})`);
+    assert.match(text, /\*\.runNE\.post-merge-gate\.json/, 'the warning names the expected run-scoped artifact pattern');
+    assert.match(text, /runNE/, 'the warning names the run id');
+    assert.match(out.stdout, /EPIC LAND OK/, 'the landing completes despite the absent evidence');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

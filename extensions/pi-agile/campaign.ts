@@ -123,8 +123,34 @@ export function assertHotPathExports(mod: unknown = inlineLeaf): void {
   throw new Error(`Cannot build campaign: hot-path export missing ${missing.join(", ")}; extension path ${root}; version ${version}; git HEAD ${head}`);
 }
 
+/** F6 (se8c remainder): the model-pin guard fails loud on its OWN errors. A missing or malformed
+ *  pin source refuses the build instead of passing workModels/reviewerModel through unvalidated — a
+ *  guard that cannot parse must never validate nothing and proceed. The pin source is a parameter so
+ *  a unit test can point the guard at a malformed or absent file; buildCampaignDef passes the
+ *  campaign's real agile-focus.json. Exported for unit tests, matching assertRelativeGateCommand. */
+export function assertModelPins(
+  input: { workModels?: string[]; reviewerModel?: string },
+  pinSource: string,
+): void {
+  let flow: { phases?: Array<{ model?: string }> };
+  try {
+    flow = JSON.parse(fs.readFileSync(pinSource, "utf8")) as { phases?: Array<{ model?: string }> };
+  } catch (error) {
+    throw new Error(
+      `model-pin guard cannot read its pin source ${pinSource} `
+      + `(${error instanceof Error ? error.message : String(error)}); refusing to pass models through unvalidated`,
+    );
+  }
+  const pinned = new Set((flow.phases ?? []).map((phase) => phase.model).filter(Boolean));
+  const mismatched = [...(input.workModels ?? []), ...(input.reviewerModel ? [input.reviewerModel] : [])]
+    .filter((model) => !pinned.has(model.replace(/:xhigh$/, "")) && ![...pinned].some((p) => model.startsWith(`${p}:`)));
+  if (pinned.size > 0 && mismatched.length > 0) {
+    throw new Error(`workModels/reviewerModel ${mismatched.join(", ")} contradict the flow-pinned models ${[...pinned].join(", ")}; edit agile-focus.json pins or pass matching models`);
+  }
+}
+
 /** Read br and packaged templates, but do not generate flow files or materialize runtime artifacts. */
-export async function buildCampaignDef(input: CampaignInput, { run = runBr, headSha, diffSha256, hotPathModule = inlineLeaf }: { run?: BrRunner; headSha?: () => string | undefined; diffSha256?: () => string | undefined; hotPathModule?: unknown } = {}) {
+export async function buildCampaignDef(input: CampaignInput, { run = runBr, headSha, diffSha256, hotPathModule = inlineLeaf, pinSource }: { run?: BrRunner; headSha?: () => string | undefined; diffSha256?: () => string | undefined; hotPathModule?: unknown; pinSource?: string } = {}) {
   assertHotPathExports(hotPathModule);
   const epic = input.epic?.trim();
   if (Boolean(epic) === Boolean(input.tasks)) throw new Error("provide exactly one of epic or tasks");
@@ -147,20 +173,11 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   if ([...workModels, reviewerModel].some((model) => !/^\S+$/.test(model))) {
     throw new Error("workModels and reviewerModel must contain non-empty model ids without whitespace");
   }
-  // full-audit-r8 F1: the nested flow pins its agent models in agile-focus.json; workModels/
-  // reviewerModel are NOT forwarded into it (phase.model is never interpolated). Refuse inputs
-  // that contradict the pins instead of silently running the pinned model.
-  try {
-    const flow = JSON.parse(fs.readFileSync(path.join(pilotDir, "agile-focus.json"), "utf8")) as { phases?: Array<{ model?: string }> };
-    const pinned = new Set((flow.phases ?? []).map((phase) => phase.model).filter(Boolean));
-    const mismatched = [...(input.workModels ?? []), ...(input.reviewerModel ? [input.reviewerModel] : [])]
-      .filter((model) => !pinned.has(model.replace(/:xhigh$/, "")) && ![...pinned].some((p) => model.startsWith(`${p}:`)));
-    if (pinned.size > 0 && mismatched.length > 0) {
-      throw new Error(`workModels/reviewerModel ${mismatched.join(", ")} contradict the flow-pinned models ${[...pinned].join(", ")}; edit agile-focus.json pins or pass matching models`);
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("contradict")) throw error;
-  }
+  // full-audit-r8 F1 + se8c remainder F6: the nested flow pins its agent models in agile-focus.json;
+  // workModels/reviewerModel are NOT forwarded into it (phase.model is never interpolated). Refuse
+  // inputs that contradict the pins, AND refuse the build when the guard itself cannot read or parse
+  // the pin source — a guard that cannot parse must never validate nothing and pass models through.
+  assertModelPins(input, pinSource ?? path.join(pilotDir, "agile-focus.json"));
 
   const repo = slash(path.resolve(input.repo));
   assertRelativeGateCommand(input.testCommand, repo);

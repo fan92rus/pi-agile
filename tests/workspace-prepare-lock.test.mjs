@@ -154,6 +154,15 @@ test('prepare lock wait budget derives from worktreeAddTimeoutMs and reaches wit
     'finishWorkspace must be called after the lock is released');
 });
 
+// se8c remainder F5: the audited zero-margin cascade around the prepare-lock budget is superseded
+// by two already-merged fixes; the note at the budget site must cite both so the "do not re-raise"
+// decision stays traceable. The budget formula itself is unchanged (the derivation pin above owns it).
+test('the prepare-lock budget site documents the 0kl5 + ljvj supersession', () => {
+  const source = fs.readFileSync(workspacePrepare, 'utf8');
+  assert.match(source, /0kl5/, 'the budget site cites the junction-skip fix (0kl5) as superseding evidence');
+  assert.match(source, /ljvj/, 'the budget site cites the merge-lock budget raise (ljvj) as superseding evidence');
+});
+
 test('a slow dependency setup does not queue concurrent prepares behind the lock', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-prepare-setup-'));
   let fixture;

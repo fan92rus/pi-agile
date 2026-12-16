@@ -1,8 +1,9 @@
-/** Pure resume decision for a reused leaf worktree (br pi-agile-5oj.3).
+/** Resume-artifact helpers for a reused leaf worktree (br pi-agile-5oj.3).
  *
- * The caller owns all file and git reads. This module only answers one question: does a stamped
- * checkpoint still describe the current main HEAD and a passed gate/review pair? Any doubt is a
- * full restart — resume must never weaken a gate.
+ * The caller owns all file and git reads. parseResumeCheckpoint validates a stamped resume
+ * checkpoint — malformed, wrong-phase or otherwise invalid input returns null, so the caller falls
+ * back to a full restart — and gatesRunId extracts the run id a gates log was stamped with. Both
+ * back the production resume path (preflight.mjs) and the review gate (review-gate.mjs).
  */
 const SAFE = /^[A-Za-z0-9._-]+$/;
 export const RESUME_PHASES = ['gates'];
@@ -22,22 +23,4 @@ export function parseResumeCheckpoint(raw) {
 export function gatesRunId(log) {
   const match = /^GATES RUN ([A-Za-z0-9._-]+)\r?$/m.exec(String(log ?? ''));
   return match ? match[1] : null;
-}
-
-export function resumePlan({ checkpoint, gatesLog, reviewGate, mainSha }) {
-  if (!checkpoint || !mainSha) return { verdict: 'full', reason: 'no stamped checkpoint or main SHA' };
-  if (checkpoint.baseSha !== mainSha) return { verdict: 'full', reason: 'checkpoint base moved' };
-  if (gatesRunId(gatesLog) !== checkpoint.runId) return { verdict: 'full', reason: 'gates stamp is absent or foreign' };
-  if (!/^GATES OK\s*$/m.test(String(gatesLog ?? ''))) return { verdict: 'full', reason: 'gates are not OK' };
-  if (!reviewGate || reviewGate.runId !== checkpoint.runId) return { verdict: 'full', reason: 'review gate stamp is absent or foreign' };
-  if (reviewGate.initialPass !== true) return { verdict: 'full', reason: 'review gate did not pass' };
-  if (!Array.isArray(reviewGate.blockers)) return { verdict: 'full', reason: 'review gate blockers are malformed' };
-  if (reviewGate.blockers.length) return { verdict: 'full', reason: 'review gate has blockers' };
-  return {
-    verdict: `resume at ${checkpoint.phase}`,
-    phase: checkpoint.phase,
-    runId: checkpoint.runId,
-    baseSha: checkpoint.baseSha,
-    reviewGate,
-  };
 }
