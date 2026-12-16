@@ -31,11 +31,11 @@ function runAllow(args, cwd) {
   if (r.error) throw r.error;
   return r;
 }
-function test(command, cwd) {
+function test(command, cwd, timeoutMs) {
   const { executable, args, useShell } = parseCommand(command);
   // Same environment rule as gates (lib/suite-env.mjs): the suite sees an operator's environment.
   const env = suiteEnv(process.env);
-  const r = spawnSync(executable, args, { cwd, encoding: 'utf8', shell: useShell, windowsHide: true, env });
+  const r = spawnSync(executable, args, { cwd, encoding: 'utf8', shell: useShell, windowsHide: true, env, timeout: timeoutMs });
   // A merge-gate failure used to leave no trace: the worktree was removed and the only evidence
   // was "testCommand failed (1)" plus the first lines of the log. Keep the whole thing.
   const log = `${r.stdout || ''}${r.stderr || ''}`;
@@ -43,12 +43,47 @@ function test(command, cwd) {
     mkdirSync(join(cwd, '.taskflow-mvp'), { recursive: true });
     writeFileSync(join(cwd, '.taskflow-mvp', 'merge-test.log'), log, 'utf8');
   } catch { /* diagnostics must never mask the real failure */ }
+  // A hang used to be the phase template's problem: nothing bounded this spawn, so a stuck suite
+  // ran until the merge phase was killed, and a template kill skips the finally block that runs
+  // restoreOperatorWip - the operator's WIP was lost without a word (audit 2026-12-03). Bounding
+  // the spawn here makes the script reach its own failure path, where the restore does run. The
+  // error names the command and the budget so the operator sees what hung and for how long.
+  if (r.error?.code === 'ETIMEDOUT' || (r.status === null && r.signal)) {
+    throw new Error(`testCommand timed out after ${timeoutMs}ms: ${command}\nlog: .taskflow-mvp/merge-test.log`);
+  }
   if (r.error) throw r.error;
   if (r.status !== 0) {
     const failed = log.split(/\r?\n/).filter(line => /^not ok /.test(line)).slice(0, 10);
     const detail = failed.length ? `\nfailing tests:\n${failed.join('\n')}` : '';
     throw new Error(`testCommand failed (${r.status})${detail}\nlog: .taskflow-mvp/merge-test.log`);
   }
+}
+
+const SUITE_TIMEOUT_ENV = 'TF_MVP_TEST_TIMEOUT_MS';
+// Budget rule (merge-landing spec): the default suite-lock wait (merge-lock.mjs
+// DEFAULT_LOCK_WAIT_MS, 600000) plus up to TWO suite runs (the rebase run and the union-resolve
+// re-test) must stay inside the merge phase template budget of 1800000 ms, which
+// tests/campaign-timeouts.test.mjs pins. 600000 + 2 * 540000 = 1680000, leaving 120s of headroom;
+// any default >= 600000 would push the window past the template and hand the kill back to it.
+export const DEFAULT_SUITE_TIMEOUT_MS = 540_000;
+
+/**
+ * The validation contract of parseLockWaitMs, for the suite-spawn budget: an unusable override
+ * fails at phase start naming the variable and the value, instead of quietly becoming an
+ * unbounded spawn (the exact shape this timeout exists to remove).
+ */
+export function parseSuiteTimeoutMs(raw, fallbackMs = DEFAULT_SUITE_TIMEOUT_MS) {
+  if (raw === undefined || raw === '') {
+    if (!Number.isSafeInteger(fallbackMs) || fallbackMs <= 0) {
+      throw new Error(`parseSuiteTimeoutMs fallback must be a positive integer (milliseconds); got: ${String(fallbackMs)}`);
+    }
+    return fallbackMs;
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`${SUITE_TIMEOUT_ENV} must be a positive integer (milliseconds); got: ${String(raw)}`);
+  }
+  return value;
 }
 
 // Build a diagnostic for a failed git command: the child exit code, whether stderr/stdout were
@@ -190,6 +225,85 @@ export function restoreBeadsArtifacts({ worktree, baseSha }) {
 }
 
 /**
+ * Undo git's C-quoting of a path name. `git diff --name-only` / `ls-files` wrap any path holding a
+ * non-ASCII or control byte as `"\303\274n\303\257.txt"`, and the change list this filter is fed is
+ * built from exactly that form. Probing the worktree with the quoted string misses the file, so
+ * without decoding here a real new file would vanish from the staging list *silently* — a worse
+ * failure than the pathspec error this helper exists to remove.
+ */
+function unquoteGitPath(file) {
+  if (file.length < 2 || !file.startsWith('"') || !file.endsWith('"')) return file;
+  const body = file.slice(1, -1);
+  if (!body.includes('\\')) return body;
+  const bytes = [];
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index];
+    if (char !== '\\') {
+      bytes.push(...Buffer.from(char, 'utf8'));
+      continue;
+    }
+    const octal = body.slice(index + 1, index + 4);
+    if (/^[0-7]{3}$/.test(octal)) {
+      bytes.push(Number.parseInt(octal, 8));
+      index += 3;
+      continue;
+    }
+    const escaped = body[index + 1];
+    if (escaped === '"' || escaped === '\\') {
+      bytes.push(...Buffer.from(escaped, 'utf8'));
+      index += 1;
+      continue;
+    }
+    bytes.push(...Buffer.from(char, 'utf8'));
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+/**
+ * Does this path still exist in the worktree? `lstat`, not `exists`: existsSync FOLLOWS symlinks,
+ * so a link whose target is absent reads as "not there" and would be dropped from the staging list
+ * in silence, even though `git add` stages such a link without complaint. Losing a change that git
+ * would have committed is exactly the failure this filter exists to prevent.
+ */
+function existsInWorktree(worktree, file) {
+  try {
+    lstatSync(join(worktree, file));
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * Filter a change list down to the paths `git add -- <path>` can actually stage: those that exist
+ * in the worktree or are tracked in the index.
+ *
+ * The change list comes from `git diff --name-only <baseSha>`, which also lists files the leaf
+ * DELETED. A deletion the leaf already committed is in neither tree, and naming it in an add is a
+ * hard failure: `fatal: pathspec '<path>' did not match any files`, exit 128 (verified
+ * 2026-12-16; live shape pi-agile-ontq splitting a test file and deleting the original, campaign
+ * mxpsdso3, leaf dead at FOCUS MERGE after the worker had committed). Dropping it here loses
+ * nothing: the deletion is already inside a leaf commit, so the `git merge --no-ff` of the branch
+ * ref lands it.
+ *
+ * The filter belongs at the staging site ONLY. The change-set classification upstream still has to
+ * see the deletion — an out-of-scope deletion must stay visible to the scope gate — so this never
+ * moves into restoreBeadsArtifacts.
+ *
+ * One ls-files call answers "which of these are still in the index" for the whole list: a committed
+ * deletion is absent from it, while an uncommitted deletion (tracked in the index, missing from the
+ * worktree) is present and stays stageable — git records that deletion.
+ */
+export function stageablePaths({ worktree, paths }) {
+  if (!paths.length) return [];
+  // -z keeps git from re-quoting the names it reports, so the index side of the comparison holds
+  // real filenames rather than the escaped form the input list arrived in.
+  const tracked = new Set(run(['ls-files', '-z', '--', ...paths], worktree)
+    .split('\0').filter(Boolean).map((file) => file.replaceAll('\\', '/')));
+  return paths
+    .map((file) => unquoteGitPath(file))
+    .filter((file) => tracked.has(file.replaceAll('\\', '/')) || existsInWorktree(worktree, file));
+}
+
+/**
  * Stash the operator's WIP away for a merge window. Operator WIP is not leaf work: a few
  * uncommitted operator edits used to fail a whole campaign with 'MERGE GATE FAIL: base repo is
  * not clean' (measured 2026-12-02, run mx69lx4x — an hour of leaf work lost to unrelated dirt).
@@ -244,6 +358,9 @@ try {
   // `Date.now() > NaN` forever, so the merge template killed the window before the
   // operator-stash restore. The shared parser fails here, naming variable and value.
   const suiteWaitMs = parseLockWaitMs(process.env.TF_MVP_TEST_LOCK_WAIT_MS);
+  // Bounded suite spawn (see DEFAULT_SUITE_TIMEOUT_MS): parsed at phase start so an invalid
+  // override fails here, naming the variable, instead of at the first suite run mid-window.
+  const suiteTimeoutMs = parseSuiteTimeoutMs(process.env.TF_MVP_TEST_TIMEOUT_MS);
   const repo = process.env.TF_MVP_REPO;
   const worktree = process.env.TF_MVP_WORKTREE_CWD;
   const branch = process.env.TF_MVP_BRANCH;
@@ -309,8 +426,9 @@ try {
       }
     }
   }
-  if (changed.length) {
-    run(['add', '--', ...changed], worktree);
+  const stageable = stageablePaths({ worktree, paths: changed });
+  if (stageable.length) {
+    run(['add', '--', ...stageable], worktree);
     commitInternal(['-m', `taskflow MVP: ${process.env.TF_MVP_TASK_ID || 'leaf'}`], worktree, 'leaf commit');
   }
   const baseBranch = run(['branch', '--show-current'], repo);
@@ -348,7 +466,7 @@ try {
   // skips the finally block, losing the operator-stash restore/artifact and
   // orphaning the merge lock (audit 2026-12-03).
   const suiteLock = process.env.TF_MVP_TEST_LOCK || join(os.tmpdir(), 'pi-agile-test-suite.lock');
-  await withLock(suiteLock, () => test(command, worktree), { waitMs: suiteWaitMs, ownerEnv: 'TF_MVP_TEST_LOCK_OWNER' });
+  await withLock(suiteLock, () => test(command, worktree, suiteTimeoutMs), { waitMs: suiteWaitMs, ownerEnv: 'TF_MVP_TEST_LOCK_OWNER' });
   const merged = runAllow(['merge', '--no-edit', '--no-ff', branch], repo);
   if (merged.status !== 0) {
     const conflicts = runAllow(['diff', '--name-only', '--diff-filter=U'], repo).stdout.split(/\r?\n/).filter(Boolean);
@@ -375,7 +493,7 @@ try {
         runAllow(['merge', '--abort'], repo);
         throw new Error(`unresolved merge conflict in ${unresolved.join(', ')}; resolve manually or rerun a conflict workflow`);
       }
-      try { test(command, repo); }
+      try { test(command, repo, suiteTimeoutMs); }
       catch (error) {
         runAllow(['merge', '--abort'], repo);
         throw error;

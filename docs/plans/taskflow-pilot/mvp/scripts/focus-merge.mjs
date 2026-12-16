@@ -14,6 +14,7 @@ import {
   fingerprintDependencyTree,
   restoreBeadsArtifacts,
   restoreOperatorWip,
+  stageablePaths,
   stashOperatorWip,
 } from './merge.mjs';
 
@@ -129,7 +130,12 @@ try {
       .split(/\r?\n/).filter(Boolean);
     const wipChanged = [...new Set([...wipTracked, ...wipUntracked])].filter((file) => !isBookkeeping(file));
     if (wipChanged.length) {
-      run(['add', '--', ...wipChanged], worktree);
+      // Same deletion-aware staging as the step-3 add below: a `git rm` the worker staged but did
+      // not commit is in neither the worktree nor the index, so naming it here dies with
+      // "fatal: pathspec ... did not match any files". The index already carries that deletion, so
+      // the --cached check below still commits it.
+      const wipStageable = stageablePaths({ worktree, paths: wipChanged });
+      if (wipStageable.length) run(['add', '--', ...wipStageable], worktree);
       if (runAllow(['diff', '--cached', '--quiet'], worktree).status !== 0) {
         commitInternal(['-m', `taskflow focus: ${taskId} pre-rebase WIP`], worktree, 'pre-rebase WIP commit');
       }
@@ -156,12 +162,18 @@ try {
   const leafBranch = run(['branch', '--show-current'], worktree);
   if (!leafBranch) throw new Error('worktree is in detached HEAD state');
   if (changed.length) {
-    run(['add', '--', ...changed], worktree);
-    // Only commit when the add actually staged something: already-committed leaf work leaves an
-    // empty index, and git's "nothing added to commit but untracked files present" message is not
-    // the empty-index case commitInternal tolerates.
-    if (runAllow(['diff', '--cached', '--quiet'], worktree).status !== 0) {
-      commitInternal(['-m', `taskflow focus: ${taskId} conflict resolutions`], worktree, 'focus resolution commit');
+    // Deletion-aware staging: `changed` comes from a diff against the base SHA and can name a file
+    // the leaf already deleted, which exists in neither the worktree nor the index and would kill
+    // the add with "fatal: pathspec ... did not match any files". The branch merge lands those.
+    const stageable = stageablePaths({ worktree, paths: changed });
+    if (stageable.length) {
+      run(['add', '--', ...stageable], worktree);
+      // Only commit when the add actually staged something: already-committed leaf work leaves an
+      // empty index, and git's "nothing added to commit but untracked files present" message is not
+      // the empty-index case commitInternal tolerates.
+      if (runAllow(['diff', '--cached', '--quiet'], worktree).status !== 0) {
+        commitInternal(['-m', `taskflow focus: ${taskId} conflict resolutions`], worktree, 'focus resolution commit');
+      }
     }
   }
   // 4. The locked merge window: operator WIP is stashed around it (the same helpers the legacy

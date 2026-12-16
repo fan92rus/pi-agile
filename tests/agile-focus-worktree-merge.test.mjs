@@ -19,8 +19,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const scripts = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts');
 const mergeScript = path.join(scripts, 'merge.mjs');
 const EXPECTED_EXPORTS = [
-  'assertDependencyTreeIntactAfter', 'commitInternal', 'fingerprintDependencyTree',
-  'restoreBeadsArtifacts', 'restoreOperatorWip', 'runWithHookIsolation', 'stashOperatorWip',
+  'DEFAULT_SUITE_TIMEOUT_MS', 'assertDependencyTreeIntactAfter', 'commitInternal',
+  'fingerprintDependencyTree', 'parseSuiteTimeoutMs', 'restoreBeadsArtifacts', 'restoreOperatorWip',
+  'runWithHookIsolation', 'stageablePaths', 'stashOperatorWip',
 ];
 
 const sampleInput = {
