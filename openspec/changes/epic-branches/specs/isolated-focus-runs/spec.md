@@ -14,10 +14,10 @@ For an `epic` campaign launch, the system MUST merge each leaf into the campaign
 
 #### Scenario: Final epic→master merge refuses red leaves
 
-- **WHEN** the campaign reaches its final phase and every landed commit has acceptable leaf-gate evidence
+- **WHEN** the campaign reaches its final phase and no landed commit carries red leaf-gate evidence
 - **THEN** the epic branch is merged into master under `TF_MVP_MERGE_LOCK`
 - **AND** the campaign report marks the campaign complete only after that merge lands
-- **AND** if any landed commit lacks acceptable leaf-gate evidence, the landing is refused, master stays unchanged, affected issues stay open, and a failure report is emitted
+- **AND** if any landed commit carries RED leaf-gate evidence, the landing is refused, master stays unchanged, affected issues stay open, and a failure report is emitted; absence of gate evidence (post-merge-gate disabled per owner decision 2026-12-16) warns by name in epic-land but never blocks the landing
 
 #### Scenario: Different epics do not contend on the master lock
 
