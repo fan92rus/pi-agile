@@ -118,8 +118,11 @@ change без отпечатков; тот же объект пишется в `
 появляются без намерения воркера. Сравнения отпечатков нет; review также сверяет
 сохранённый флоу с исходником.
 
-В search-фазах флоу явно разрешены `ctx_grep`, `ctx_search`, `ffgrep`, `fffind`;
-`grep` / `find` / `ls` из shell-команд не используются.
+Tool surface child-сессий флоу: native `read`/`write`/`edit`/`bash` плюс blackboard-инструменты
+`ctx_read`, `ctx_write`, `ctx_report`, `ctx_spawn` — это единственные инструменты ctx-семейства,
+которые резолвятся.
+`ctx_grep`, `ctx_search`, `ffgrep`, `fffind` и остальное ctx/ff-семейство не зарегистрированы
+в child-сессиях — не вызывайте их; поиск содержимого и путей и запуск команд — через bash.
 
 Источник флоу — `docs/plans/taskflow-pilot/agile-focus.json`; на machine он
 сохранён как `/tf:agile-focus`. Если JSON меняли, заново сохрани флоу из файла:
