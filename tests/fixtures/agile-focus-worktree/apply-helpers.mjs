@@ -14,7 +14,7 @@ export const mergeLockModule = path.join(scripts, 'merge-lock.mjs');
 // so importing the unused name would be dead code. The surface below is pinned exactly.
 export const FOCUS_MERGE_IMPORTS = [
   'assertDependencyTreeIntactAfter', 'commitInternal', 'fingerprintDependencyTree',
-  'restoreBeadsArtifacts', 'restoreOperatorWip', 'stashOperatorWip',
+  'restoreBeadsArtifacts', 'restoreOperatorWip', 'stageablePaths', 'stashOperatorWip',
 ];
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

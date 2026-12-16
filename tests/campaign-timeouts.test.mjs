@@ -200,6 +200,31 @@ test('script phases stay inside the engine cap and gates holds the suite lock', 
   }
 });
 
+test('the legacy suite spawn carries a bounded timeout that fits the merge-window budget', () => {
+  // Scope extension se8c-F7: an unbounded legacy suite spawn could only be stopped by the phase
+  // template kill, and that kill skips the finally block running restoreOperatorWip — the
+  // operator's WIP was lost silently and the merge lock orphaned (audit 2026-12-03). The bound is
+  // only real if the arithmetic fits: the merge window holds the suite lock for up to TWO suite
+  // runs (the rebase run plus the union-resolve re-test), so lock-wait + 2 x timeout must stay
+  // inside the merge phase template budget or the template kills the window again anyway.
+  const ENGINE_SCRIPT_CAP_MS = 1_800_000;
+  const mergeSource = fs.readFileSync(path.join(mvp, 'scripts', 'merge.mjs'), 'utf8');
+  const lockSource = fs.readFileSync(path.join(mvp, 'scripts', 'merge-lock.mjs'), 'utf8');
+  assert.match(mergeSource, /spawnSync\(executable, args, \{[^}]*timeout: timeoutMs \}/,
+    'the legacy suite spawn must carry the parsed timeout');
+  assert.match(mergeSource, /parseSuiteTimeoutMs\(process\.env\.TF_MVP_TEST_TIMEOUT_MS\)/,
+    'the suite timeout is parsed at phase start through its validator, naming the variable');
+  const suiteTimeoutDefault = Number(mergeSource.match(/DEFAULT_SUITE_TIMEOUT_MS\s*=\s*([\d_]+)/)?.[1]?.replaceAll('_', ''));
+  assert.ok(Number.isSafeInteger(suiteTimeoutDefault) && suiteTimeoutDefault > 0,
+    `merge.mjs must declare a positive DEFAULT_SUITE_TIMEOUT_MS, got: ${mergeSource.match(/DEFAULT_SUITE_TIMEOUT_MS\s*=\s*([^;]+);/)?.[1]}`);
+  const mergeWaitDefault = Number(lockSource.match(/DEFAULT_LOCK_WAIT_MS\s*=\s*(\d+)/)?.[1]);
+  assert.ok(Number.isSafeInteger(mergeWaitDefault) && mergeWaitDefault > 0, 'the suite-lock wait default must be readable');
+  assert.ok(
+    mergeWaitDefault + 2 * suiteTimeoutDefault < ENGINE_SCRIPT_CAP_MS,
+    `merge lock-wait ${mergeWaitDefault} + two ${suiteTimeoutDefault}ms suite runs must stay below the merge phase budget ${ENGINE_SCRIPT_CAP_MS}`,
+  );
+});
+
 test('leaf token budget survives the observed repeated-final-cycle spend', () => {
   // eax.3 in mx8iiykz-ef2cd8: the nested mvp-loop spent 1010049 input+output tokens,
   // leaving 189951 of the 1200000 leaf cap; the next cycle asked for 192923 and was
