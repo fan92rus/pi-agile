@@ -58,10 +58,23 @@ test('a change set is a partition: every path lands in exactly one bucket', () =
 // pi-agile-ex4o: no scope fence exists any more — every non-ignored, non-forbidden path is
 // scoped regardless of hints, and the only problem message is the forbidden one.
 test('scoped paths ignore hints and the verdict matches the buckets', () => {
+  // r10-C3: with the old generator the forbidden bucket was unreachable — '.taskflow-mvp' is 13
+  // chars vs the 12-char segment cap, and 'node_modules' (12 chars) is drawable only with
+  // ~1e-15 probability per run — so the correlation below was vacuously true. Seed roughly half
+  // of the runs with a real PIPELINE_FORBIDDEN-prefixed path and count both directions of the
+  // correlation, so it stays falsifiable and a vacuous regression fails loudly.
+  const forbiddenPath = fc.constantFrom(...PIPELINE_FORBIDDEN)
+    .chain((prefix) => segment.map((suffix) => `${prefix}${suffix}`));
+  let seededRuns = 0;
+  let cleanRuns = 0;
   fc.assert(fc.property(
+    fc.oneof(fc.constant(undefined), forbiddenPath),
     fc.array(relativePath, { maxLength: 12 }),
     fc.array(hint, { maxLength: 4 }),
-    (changed, hints) => {
+    (seeded, rest, hints) => {
+      const changed = seeded === undefined ? rest : [seeded, ...rest];
+      if (seeded === undefined) cleanRuns += 1;
+      else seededRuns += 1;
       const buckets = classifyChanges({ changed, hints });
       for (const file of buckets.scoped) {
         // hints never constrain the change set any more; scoped membership is hint-independent.
@@ -72,6 +85,8 @@ test('scoped paths ignore hints and the verdict matches the buckets', () => {
       assert.equal(problem === null, clean, 'a clean change set must have no problem message');
     },
   ), { numRuns: RUNS });
+  assert.ok(seededRuns > 0 && cleanRuns > 0,
+    `the generator must exercise both sides of the correlation (seeded: ${seededRuns}, clean: ${cleanRuns})`);
 });
 
 test('a repo-root hint covers dot paths and normalized roots', () => {
@@ -134,19 +149,43 @@ test('quoting is preserved and broken quoting is reported, not swallowed', () =>
 });
 
 test('the suite never inherits a leaf variable, and everything else survives unchanged', () => {
-  const key = fc.stringMatching(/^[A-Z_]{1,8}$/);
+  // r10-C2: the old generator (^[A-Z_]{1,8}$) could never draw a real env name — every strip-pattern
+  // name exceeds 8 chars (TF_MVP_TEST_LOCK is 16, NODE_V8_COVERAGE is 16, NODE_TEST is 9) — so the
+  // lock-keep and strip branches never executed and the property was vacuous against stripping
+  // mutants (measured 2026-12-16: a LEAF_PREFIXES-strip-disabled mutant passed this property green).
+  // Draw the real families instead and count branch execution, so a future generator regression
+  // cannot silently re-vacuate the property.
+  const suiteEnvKey = fc.oneof(
+    fc.constantFrom('TF_MVP_TEST_LOCK', 'TF_MVP_TEST_LOCK_OWNER', 'TF_MVP_TEST_LOCK_WAIT_MS'),
+    fc.constantFrom('TF_MVP_', 'TASKFLOW_', 'PI_TASKFLOW_')
+      .chain((prefix) => fc.stringMatching(/^[A-Za-z0-9_]{1,8}$/).map((suffix) => `${prefix}${suffix}`)),
+    fc.constantFrom('NODE_TEST', 'NODE_V8_COVERAGE')
+      .chain((prefix) => fc.oneof(fc.constant(''), fc.stringMatching(/^[A-Z0-9_]{1,6}$/))
+        .map((suffix) => `${prefix}${suffix}`)),
+    fc.oneof(
+      fc.stringMatching(/^[A-Z_]{1,8}$/),
+      fc.constantFrom('PATH', 'HOME', 'TEMP', 'SystemRoot', 'ComSpec'),
+    ),
+  );
+  const branches = { lock: 0, leaf: 0, runner: 0, benign: 0 };
   fc.assert(fc.property(
-    fc.dictionary(key, fc.string({ maxLength: 8 }), { maxKeys: 12 }),
+    fc.dictionary(suiteEnvKey, fc.string({ maxLength: 8 }), { maxKeys: 12 }),
     (generated) => {
       const env = { ...generated };
       const before = Object.entries(env).sort();
       const cleaned = suiteEnv(env);
       for (const [name, value] of Object.entries(env)) {
         if (LOCK_KEYS.test(name)) {
+          branches.lock += 1;
           assert.equal(cleaned[name], value, 'the lock handshake must survive');
-        } else if (LEAF_PREFIXES.test(name) || RUNNER_KEYS.test(name)) {
+        } else if (LEAF_PREFIXES.test(name)) {
+          branches.leaf += 1;
+          assert.equal(name in cleaned, false, `${name} leaked into the suite`);
+        } else if (RUNNER_KEYS.test(name)) {
+          branches.runner += 1;
           assert.equal(name in cleaned, false, `${name} leaked into the suite`);
         } else {
+          branches.benign += 1;
           assert.equal(cleaned[name], value, `${name} must pass through untouched`);
         }
       }
@@ -154,6 +193,8 @@ test('the suite never inherits a leaf variable, and everything else survives unc
       assert.deepEqual(Object.entries(env).sort(), before, 'input must not be mutated');
     },
   ), { numRuns: RUNS });
+  assert.ok(branches.lock > 0 && branches.leaf > 0 && branches.runner > 0 && branches.benign > 0,
+    `every branch must execute against drawn names, got ${JSON.stringify(branches)}`);
 });
 
 test('the cycle contract is total: an accepted aggregate is usable, anything else explains itself', () => {
