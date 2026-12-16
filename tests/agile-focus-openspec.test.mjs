@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { verifyTaskflow } from "taskflow-core/verify";
 
 const flowPath = fileURLToPath(new URL("../docs/plans/taskflow-pilot/agile-focus.json", import.meta.url));
+const summaryScriptPath = fileURLToPath(new URL("../docs/plans/taskflow-pilot/mvp/scripts/final-summary.mjs", import.meta.url));
 const sourceFlow = JSON.parse(readFileSync(flowPath, "utf8"));
 const phase = (id) => sourceFlow.phases.find((candidate) => candidate.id === id);
 const phaseIds = sourceFlow.phases.map((candidate) => candidate.id);
@@ -71,6 +72,25 @@ test("agile-focus keeps seven phases and no approval phase", () => {
   assert.equal(phase("final").final, true);
 });
 
+test("agent phases carry the explicit idle watchdog and no other phase gains it", () => {
+  // pi-agile-3a6b: a subagent that produces no output for 25 minutes is killed as stalled
+  // instead of consuming its wall-clock timeout. taskflow-core accepts idleTimeout on agent
+  // and gate phase types (schema.js) and arms the per-phase stall kill (runner-core.js).
+  const WATCHDOG_MS = 1500000;
+  const AGENT_PHASES = ["plan-author", "plan-review", "work-author", "work-review"];
+  for (const id of AGENT_PHASES) {
+    assert.equal(phase(id).idleTimeout, WATCHDOG_MS, `${id}: idleTimeout is 25 minutes`);
+  }
+  for (const candidate of sourceFlow.phases) {
+    if (AGENT_PHASES.includes(candidate.id)) continue;
+    assert.equal(Object.hasOwn(candidate, "idleTimeout"), false, `${candidate.id}: no idle watchdog outside the agent phases`);
+  }
+  // The spec requires the edited def to still verify with zero issues. The saved-copy pin
+  // may legitimately lag until the owner-run re-save; the source must verify now.
+  const result = verifyTaskflow(sourceFlow);
+  assert.deepEqual({ ok: result.ok, issues: result.issues }, { ok: true, issues: [] }, "the edited def verifies cleanly");
+});
+
 test("taskText is required and no phase reads an issue tracker", () => {
   assert.deepEqual(Object.keys(sourceFlow.args).sort(), [
     "blockerDir", "flowSource", "gateCommand", "issueCwd", "openspecSlug", "planSeed", "taskText",
@@ -86,7 +106,7 @@ test("taskText is required and no phase reads an issue tracker", () => {
     assert.equal(candidate.task.includes(banned.oldIssueArg), false, `${candidate.id}: no removed argument`);
     assert.equal(candidate.task.includes(banned.trackerRead), false, `${candidate.id}: no tracker read`);
     assert.equal(candidate.task.includes(banned.trackerStatus), false, `${candidate.id}: no tracker step`);
-    assert.equal(candidate.task.includes(banned.trackerClose), candidate.id === "final", `${candidate.id}: closure wording only in final`);
+    assert.equal(candidate.task.includes(banned.trackerClose), false, `${candidate.id}: closure wording lives in the final script output, not an agent prompt`);
   }
   assert.equal(sourceFlow.description.includes(banned.trackerRead), false);
 });
@@ -202,18 +222,39 @@ test("work-review checks evidence and gates; the change-dir path list never bloc
   assert.equal(task.includes(banned.helperName), false);
 });
 
-test("final reports both verdicts and denies commit, push, tracker close and approval", () => {
-  const task = phase("final").task;
-  assert.ok(task.includes(banned.trackerClose));
+test("final is an output-preserving script that reports verdicts and denies commit, push, tracker close and approval", () => {
+  // pi-agile-1zir (output-preserving per the accepted leaf): the merge stage reads
+  // {steps.focus.output} = the final:true phase's output, so the script's printed output
+  // must carry the evidence the doc-writer agent used to produce: both verdicts, the slug,
+  // blocker counts, the changed-file list, the gate status and the boundary statement.
+  const final = phase("final");
+  assert.equal(final.type, "script");
+  assert.equal(final.final, true);
+  assert.equal(final.optional, true);
+  assert.deepEqual(final.dependsOn, ["plan-review", "work-review", "persist-verdict"]);
+  assert.equal(final.run[0], "node");
+  assert.ok(final.run[1].endsWith("mvp/scripts/phase-runner.mjs"), "existing phase-runner adapter, portable path");
+  assert.equal(final.run[2], "final-summary");
+  assert.ok(final.run.includes("TF_MVP_WORKTREE_CWD={args.issueCwd}"));
+  assert.ok(final.run.includes("TF_MVP_PLAN_REVIEW_JSON={steps.plan-review.json}"));
+  assert.ok(final.run.includes("TF_MVP_WORK_REVIEW_JSON={steps.work-review.json}"));
+  assert.equal(typeof final.task, "undefined", "the agent prompt is gone");
+  assert.ok(existsSync(summaryScriptPath), "the summary script ships with the def");
+  const summaryScript = readFileSync(summaryScriptPath, "utf8");
   const negative = "no commit, push, `" + banned.trackerClose + "` or human approval was performed by the flow";
-  assert.ok(task.includes(negative), "explicit negative statement");
-  assert.match(task, /the parent\/orchestrator handles those/);
-  assert.match(task, /OpenSpec slug and planner\/reviewer agreement/);
-  assert.match(task, /both strict-validation results/);
-  assert.ok(!task.includes("save/verify"), "final no longer expects taskflow save/verify results");
-  assert.match(task, /pass\/fail numbers/);
-  assert.ok(task.includes("{steps.plan-review.output}"));
-  assert.ok(task.includes("{steps.work-review.output}"));
+  assert.ok(summaryScript.includes(negative), "explicit negative statement preserved in the printed output");
+  assert.match(summaryScript, /the parent\/orchestrator handles those/);
+  assert.match(summaryScript, /release sync and issue close/);
+  // The phases that prompt an agent keep exactly their previous identity.
+  for (const [id, type, agent] of [
+    ["plan-author", "agent", "worker"],
+    ["plan-review", "gate", "reviewer"],
+    ["work-author", "agent", "worker"],
+    ["work-review", "gate", "reviewer"],
+  ]) {
+    assert.equal(phase(id).type, type, `${id} keeps its phase type`);
+    assert.equal(phase(id).agent, agent, `${id} keeps its agent role`);
+  }
 });
 
 test("every prompt-bearing phase carries the compact-output rule", () => {
@@ -225,8 +266,8 @@ test("every prompt-bearing phase carries the compact-output rule", () => {
   const REASON = "length-truncation";
   const promptBearing = sourceFlow.phases.filter((candidate) => typeof candidate.task === "string");
   assert.deepEqual(promptBearing.map((candidate) => candidate.id), [
-    "plan-author", "plan-review", "work-author", "work-review", "final",
-  ], "the prompt-bearing set is exactly the five authoring/review phases");
+    "plan-author", "plan-review", "work-author", "work-review",
+  ], "the prompt-bearing set is the four authoring/review phases; final is a script");
   // Script phases carry no prompt, so "every prompt-bearing phase" stays well-defined.
   for (const candidate of sourceFlow.phases) {
     if (typeof candidate.task === "string") continue;
