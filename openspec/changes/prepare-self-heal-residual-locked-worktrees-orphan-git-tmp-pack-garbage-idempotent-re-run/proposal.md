@@ -1,0 +1,31 @@
+# Proposal
+
+## Why
+
+`epic-prepare` and `workspace-prepare` die on residual git state with no self-heal (observed live 2026-12-16, relampa campaign mxq58e60): `git worktree add` hit the 120000 ms spawn timeout (ETIMEDOUT) because the repo held a locked worktree (reason `initializing`), three orphaned git.exe processes and an interrupted pack's `tmp_pack_*` garbage ("warning: garbage found"). Measurements: clean `git worktree add --detach` = 30.7 s; under residuals > 180 s (checkout stalls at 63%); `git status` = 0.17 s — the timeout fires on residual competition, not slow checkout, and d029de4 (spawn retry in focus-merge) does not cover this path. A restart after such a failure requires manual cleanup; the fix is root-cause self-heal, not a bigger timeout.
+
+## What Changes
+
+- **Shared residual heal in the workspace boundary** (`docs/plans/taskflow-pilot/mvp/scripts/preflight.mjs`, the one owner of worktree/branch mutation): export a heal helper that (a) unlocks and force-removes a locked worktree registration at the target worktree path (junction-safe removal already exists as `removeWorktreeWorkspace`; a worktree locked mid-add holds no mergeable work — the pi-agile-9mm rationale already applied by `acquireWorkspace`), (b) prunes prunable registrations, (c) — leaf boundary only — drops the target branch when it exists but is checked out nowhere (existing `acquireWorkspace` step 2, extended to the between-attempt cleanup where the `worktree add -b` retry requires it; epic-prepare's heal does NOT include this step: the epic branch is the work and REATTACH re-adds on the surviving tip), and (d) deletes stale interrupted-pack temporaries `tmp_pack_*` from the target repo's object-store pack directory (only files older than a conservative age threshold — a live pack operation owns fresh ones). Wire it into `acquireWorkspace` before the fresh add and into `addWorktreeWithRetry` **between attempts** (a timed-out attempt leaves its own partial locked worktree, which today makes attempts 2–3 fail pointlessly).
+- **`epic-prepare.mjs` self-heal + bounded retry**: run the heal before the branch/worktree decision tree (a locked registration at the epic path currently routes into RESUME and dies `epic-worktree-unreadable`, or into REATTACH refusal) — the heal there never touches the epic branch ref — and give the FRESH/REATTACH `git worktree add` paths the same bounded retry the boundary already uses (3 attempts, 500/2000/5000 ms backoff — pinned by T7/T8) with cleanup between attempts. Output contract lines (`EPIC PREPARE OK/RESUME/REATTACH/FAIL`) unchanged.
+- **`workspace-prepare` coverage**: its acquisition goes through `acquireWorkspacePhase → acquireWorkspace`, so the boundary heal covers it; the pinned wait-budget line `const prepareWaitMs = 3 * worktreeAddTimeoutMs() + 7500;` in `workspace-prepare.mjs` stays byte-identical (its test pins the literal).
+- **Fixture pins**: new tests that artificially leave a locked worktree (reason `initializing`) + backdated `tmp_pack_*` garbage in a fixture repo and run both prepare entry points (expect success, garbage gone, no manual cleanup); a restart-after-failure idempotence pin (second run on residuals succeeds); a between-attempt cleanup pin with an injected git (attempt count and backoff schedule unchanged); a scope-guard counterfactual (locked worktree at another path with a live directory, and a fresh `tmp_pack_*`, are left untouched).
+
+No BREAKING changes: healthy RESUME/REATTACH/reuse behavior and every existing pin are preserved; self-heal only acts on locked/prunable/stale state under the prepare lock.
+
+## Capabilities
+
+### New Capabilities
+
+- `prepare-self-heal`: the residual-state self-heal contract shared by `epic-prepare` and `workspace-prepare` before `git worktree add` — what is detected, what is healed, the single-repo/no-process-kill scope guard, bounded ETIMEDOUT retry with cleanup between attempts, and restart idempotence.
+
+### Modified Capabilities
+
+None. The self-heal is additive behavior on top of the existing workspace boundary (`isolated-focus-runs` "Worktree isolation" already requires creation "through the existing workspace boundary"; that requirement's text does not change).
+
+## Impact
+
+- Files: `docs/plans/taskflow-pilot/mvp/scripts/preflight.mjs` (heal helper + `acquireWorkspace`/`addWorktreeWithRetry` wiring), `docs/plans/taskflow-pilot/mvp/scripts/epic-prepare.mjs` (heal before decision tree, bounded retry on add paths), new test file `tests/prepare-self-heal.test.mjs` and additions to `tests/epic-prepare.test.mjs`. `workspace-prepare.mjs` is expected to need NO change (pinned budget line stays); it joins the file set only if a gate proves otherwise.
+- Scheduling: fields overlap pi-agile-6bax (epic-prepare timeouts) — this leaf runs AFTER 6bax merges (wave 4), one writer per file. 6bax is merged (313ce6d); the tree already carries its `spawnError`/per-call timeout shape.
+- Gate: `npm run test:unit` (excludes `tests/pi-rpc-*` and `tests/preflight-worktree-bulk`, package.json L63) must pass with 0 failures; existing preflight/workspace-prepare pins (`tests/workspace-boundary.test.mjs`, `tests/preflight-worktree-selfheal.test.mjs`, `tests/preflight-worktree-timeout-acquire.test.mjs`, `tests/workspace-prepare-lock.test.mjs`, `tests/epic-prepare.test.mjs`) stay green.
+- Risks: (1) lock hold time — a retry cascade extends how long the holder keeps `tf-workspace-prepare.lock`; `workspace-prepare`'s waiter budget is pinned unchanged, and `epic-prepare` uses the default `withLock` wait (5 min) — a worst-case holder (3×120 s + backoff) can exceed a concurrent waiter's budget; noted, not fixed here (no pin, no acceptance coverage). (2) An operator-intentionally-locked worktree sitting exactly at the prepare target path is treated as residual and removed; its branch tip (the actual work) survives and REATTACH re-creates the checkout. (3) Orphaned git.exe processes are never killed (owner scope guard); the bounded backoff gives them time to exit.

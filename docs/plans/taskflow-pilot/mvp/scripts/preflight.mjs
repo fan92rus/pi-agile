@@ -136,6 +136,12 @@ export const WORKTREE_ADD_ATTEMPTS = 3;
 // 100% with zero changes minutes later.
 export const WORKTREE_ADD_BACKOFF_MS = [500, 2_000, 5_000];
 
+// Staleness threshold for interrupted-pack temporaries (openspec prepare-self-heal): a live
+// pack operation owns fresh `tmp_pack_*` files; anything older than this is garbage of an
+// interrupted pack (relampa mxq58e60: "warning: garbage found"). 5 minutes is conservative
+// against the measured 30.7 s clean `git worktree add` and the 1 h backdating the fixtures use.
+export const TMP_PACK_STALE_AFTER_MS = 5 * 60_000;
+
 // Ordinary git calls keep their historical 30 s deadline. Only `git worktree add` gets the
 // longer deadline below: a detached focus-only campaign hit the old 30 s add timeout at 64-76%
 // of a 1415-file/~114 MB checkout (four prepares racing on one base repo). Serializing prepares
@@ -251,15 +257,15 @@ const gitFailure = (args, result, timeoutMs) => [
   (result.stdout || '').trim() ? `stdout: ${result.stdout.trim()}` : null,
 ].filter(Boolean).join('; ');
 
-function addWorktreeWithRetry({ repo, worktree, branch, head, git, sleep, log, timeoutMs }) {
+// Bounded retry schedule for `git worktree add` (openspec prepare-self-heal): at most
+// WORKTREE_ADD_ATTEMPTS attempts with the unchanged 500/2000/5000 ms backoff, and the residual
+// heal BETWEEN attempts - a timed-out attempt leaves its own partial locked worktree, which
+// makes the next attempt fail pointlessly without cleanup (relampa mxq58e60). A failing cleanup
+// step is logged and never masks the add failure; after the final attempt the throw carries
+// every attempt's full diagnostics (command, timeout value, stderr). No path loops unboundedly.
+export function retryWorktreeAdd({ repo, args, git = spawnGit, sleep = sleepSync, log = () => {}, timeoutMs, heal }) {
   const failures = [];
-  // parallel-10way: create the worktree from the recorded base SHA, not a re-resolved HEAD. A
-  // concurrent merge can move main between prepareWorkspace's `rev-parse HEAD` and this call; using
-  // the recorded SHA keeps base-sha.txt equal to the worktree's checkout (the race the unlocked
-  // preflight would otherwise introduce).
-  const startRef = head || 'HEAD';
   for (let attempt = 1; attempt <= WORKTREE_ADD_ATTEMPTS; attempt += 1) {
-    const args = ['worktree', 'add', '-b', branch, worktree, startRef];
     // The timeout rides as the third git argument; injected test gits ignore it.
     const result = git(repo, args, timeoutMs);
     if (!result.error && result.status === 0) {
@@ -272,8 +278,31 @@ function addWorktreeWithRetry({ repo, worktree, branch, head, git, sleep, log, t
     // One backoff step per failure (0.5 s, 2 s, 5 s): a transient Windows file lock clears in
     // seconds; the wait after the final failure lets an immediate manual retry start clean.
     sleep(WORKTREE_ADD_BACKOFF_MS[Math.min(attempt - 1, WORKTREE_ADD_BACKOFF_MS.length - 1)]);
+    // Cleanup between attempts only - no attempt follows the last one. The heal runs after the
+    // backoff so the killed process has had time to release its Windows file locks. The last
+    // attempt's own residual stays for the next prepare run to heal (restart idempotence).
+    if (attempt < WORKTREE_ADD_ATTEMPTS && heal) {
+      try { heal(); }
+      catch (error) { log(`WORKSPACE: residual heal between attempts failed: ${error.message}`); }
+    }
   }
   throw new Error(`Could not create worktree after ${WORKTREE_ADD_ATTEMPTS} attempts:\n- ${failures.join('\n- ')}`);
+}
+
+function addWorktreeWithRetry({ repo, worktree, branch, head, git, sleep, log, timeoutMs }) {
+  // parallel-10way: create the worktree from the recorded base SHA, not a re-resolved HEAD. A
+  // concurrent merge can move main between prepareWorkspace's `rev-parse HEAD` and this call; using
+  // the recorded SHA keeps base-sha.txt equal to the worktree's checkout (the race the unlocked
+  // preflight would otherwise introduce).
+  const startRef = head || 'HEAD';
+  retryWorktreeAdd({
+    repo,
+    args: ['worktree', 'add', '-b', branch, worktree, startRef],
+    git, sleep, log, timeoutMs,
+    // Leaf boundary: the between-attempt heal also drops the stale target branch - the
+    // `worktree add -b` retry needs the name free after a timed-out attempt created it.
+    heal: () => healResidualState({ repo, worktree, git, log, dropStaleBranch: true, branch }),
+  });
 }
 
 // Removes the worktree directory AND its registration. The node_modules junction is unlinked
@@ -316,6 +345,120 @@ function removeWorktreeWorkspace({ repo, worktree, git, log, locked = false }) {
   // recursive delete stops halfway, a cleanup killed mid-walk) passed it and surfaced later as
   // missing packages inside the gate. Any lost top-level entry is now named.
   assertDependencyTreeIntact({ dir: repo, before: baseDepsBefore, phase: 'worktree removal' });
+}
+
+// Residual-state self-heal (openspec prepare-self-heal-residual-locked-worktrees-orphan-git-
+// tmp-pack-garbage-idempotent-re-run): clear the target repo's own residuals before
+// `git worktree add`, because residual competition - not slow checkout - is what makes the add
+// hit its spawn timeout (relampa mxq58e60: locked worktree reason 'initializing' + orphaned
+// git.exe + tmp_pack_* garbage; clean add 30.7 s, under residuals >180 s). Scope guard: only
+// the target repository, only the target worktree path, no process kill/signal, no work
+// destruction (a locked mid-add registration holds no mergeable work; healthy trees are never
+// removed). Every step is best-effort: a failing cleanup is logged and MUST NOT mask the add
+// failure that follows - the retry contract names that failure instead.
+//
+// Steps:
+//  1. prune prunable registrations - but SKIP the global prune while a prunable registration
+//     sits at the target path: pruning underneath would re-route the caller's decision tree
+//     (epic-prepare's registered-but-missing refusal, pinned by tests/epic-prepare.test.mjs,
+//     must stay reachable). Foreign dead registrations are pruned when the target is clean.
+//  2. remove a LOCKED worktree registration at the target path through removeWorktreeWorkspace
+//     (junction-safe: the node_modules link is unlinked before the recursive removal).
+//  3. leaf boundary only (dropStaleBranch): drop the target branch when it exists and no
+//     remaining registration checks it out - the `worktree add -b` retry schedule needs the
+//     name free between attempts. epic-prepare never passes this flag: the epic branch is the
+//     work, and REATTACH re-adds on the surviving tip.
+//  4. delete `tmp_pack_*` temporaries older than tmpPackMaxAgeMs from the target repo's
+//     object-store pack directory.
+// Returns { actions } describing what was done; it never throws (a broken repo surfaces as
+// logged step failures plus the subsequent add diagnostics).
+export function healResidualState({ repo, worktree, git = spawnGit, log = () => {}, dropStaleBranch = false, branch = null, tmpPackMaxAgeMs = TMP_PACK_STALE_AFTER_MS }) {
+  if (!repo || !worktree) throw new Error('healResidualState: repo and worktree are required');
+  const actions = [];
+  const safe = (step, fn) => {
+    try { return fn(); }
+    catch (error) { log(`WORKSPACE: residual heal step "${step}" failed: ${error.message}`); return null; }
+  };
+  // One list view drives the prune guard and the locked-worktree step.
+  const list = safe('worktree list', () => {
+    const result = git(repo, ['worktree', 'list', '--porcelain']);
+    if (result.error) throw new Error(`git worktree list failed: ${result.error.message}`);
+    if (result.status !== 0) throw new Error(`git worktree list failed: ${(result.stderr || '').trim()}`);
+    return parseWorktreeList(result.stdout);
+  });
+  if (list) {
+    const targetPrunable = list.some((entry) => entry.prunable && samePath(entry.path, worktree));
+    if (targetPrunable) {
+      log(`WORKSPACE: residual heal: a prunable registration sits at the target path ${worktree}; skipping the global prune so the caller's decision tree stays authoritative`);
+    } else {
+      const pruned = safe('worktree prune', () => git(repo, ['worktree', 'prune']));
+      if (pruned && !pruned.error && pruned.status === 0) actions.push('prune');
+      else if (pruned && pruned.status !== 0) log(`WORKSPACE: git worktree prune failed: ${(pruned.stderr || '').trim()}`);
+    }
+    // A locked registration at the target path is the residual of a killed add: unlock +
+    // remove it (junction-safe) so the add below starts from clean state.
+    const targetEntry = list.find((entry) => samePath(entry.path, worktree));
+    let removedTarget = false;
+    if (targetEntry?.locked) {
+      log(`WORKSPACE: residual heal: removing the locked worktree at ${worktree}`);
+      const removed = safe('worktree removal', () => {
+        removeWorktreeWorkspace({ repo, worktree, git, log, locked: true });
+        return true;
+      });
+      removedTarget = Boolean(removed);
+      if (removedTarget) actions.push(`removed-locked-worktree:${worktree}`);
+    }
+    // Leaf boundary only: free the branch name for the `worktree add -b` retry. The check uses
+    // the live entries (the removed target registration no longer checks anything out); a
+    // branch checked out anywhere else is left alone - acquireWorkspace refuses that shape.
+    if (dropStaleBranch && branch) {
+      const live = list.filter((entry) => !(removedTarget && samePath(entry.path, worktree)));
+      const checkedOut = live.some((entry) => entry.branch === branch);
+      if (!checkedOut) {
+        const ref = safe('branch probe', () => git(repo, ['rev-parse', '--verify', `refs/heads/${branch}`]));
+        if (ref && !ref.error && ref.status === 0) {
+          const dropped = safe('branch drop', () => git(repo, ['branch', '-D', branch]));
+          if (dropped && !dropped.error && dropped.status === 0) {
+            log(`WORKSPACE: residual heal: dropping the stale branch ${branch}`);
+            actions.push(`dropped-branch:${branch}`);
+          } else if (dropped && dropped.status !== 0 && !/not found|no such branch/i.test(dropped.stderr || '')) {
+            log(`WORKSPACE: residual heal: could not delete the stale branch ${branch}: ${(dropped.stderr || '').trim() || `exit ${dropped.status}`}`);
+          }
+        }
+      }
+    }
+  }
+  // Stale interrupted-pack temporaries: only files, only past the staleness threshold.
+  const packDir = safe('pack dir probe', () => {
+    const result = git(repo, ['rev-parse', '--git-path', 'objects/pack']);
+    if (result.error) throw new Error(`git rev-parse --git-path objects/pack failed: ${result.error.message}`);
+    if (result.status !== 0) throw new Error(`git rev-parse --git-path objects/pack failed: ${(result.stderr || '').trim()}`);
+    const resolved = String(result.stdout).trim();
+    if (!resolved) throw new Error('git returned no objects/pack path');
+    return path.isAbsolute(resolved) ? resolved : path.resolve(repo, resolved);
+  });
+  if (packDir) {
+    let entries;
+    try { entries = fs.readdirSync(packDir); } catch { entries = null; } // no pack directory yet: nothing to clean
+    if (entries) {
+      const now = Date.now();
+      for (const name of entries) {
+        if (!name.startsWith('tmp_pack_')) continue;
+        const file = path.join(packDir, name);
+        let stat;
+        try { stat = fs.statSync(file); } catch { continue; }
+        if (!stat.isFile() || now - stat.mtimeMs <= tmpPackMaxAgeMs) continue;
+        try {
+          fs.rmSync(file, { force: true });
+          log(`WORKSPACE: residual heal: removed the stale pack temporary ${name} (older than ${tmpPackMaxAgeMs} ms)`);
+          actions.push(`removed-tmp-pack:${name}`);
+        } catch (error) {
+          log(`WORKSPACE: residual heal: could not remove ${file}: ${error.message}`);
+        }
+      }
+    }
+  }
+  return { actions };
 }
 
 // Reuse path of acquisition: a healthy worktree already sitting at the target path on the
@@ -451,6 +594,11 @@ export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
     if (result.error) throw new Error(`git ${args.join(' ')} timed out or failed in ${cwd}: ${result.error.message}`);
     return result;
   };
+  // Residual self-heal before anything else (openspec prepare-self-heal): a locked registration
+  // at the target path, prunable registrations and stale tmp_pack garbage are cleared first, so
+  // the first attempt does not die on residual competition. The first-attempt branch drop stays
+  // with step 2 below; the between-attempt heal (addWorktreeWithRetry) carries the leaf drop.
+  healResidualState({ repo, worktree, git, log });
   const list = run(repo, ['worktree', 'list', '--porcelain']);
   if (list.status !== 0) throw new Error(`git worktree list failed in ${repo}: ${(list.stderr || '').trim()}`);
   const entries = parseWorktreeList(list.stdout);
