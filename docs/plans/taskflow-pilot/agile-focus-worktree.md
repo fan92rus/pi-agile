@@ -9,7 +9,7 @@ the result to master. The base `agile-focus` flow and its six phases are compose
 (`flow { use: "agile-focus" }`) and stay unchanged: a direct saved `agile-focus` launch still runs
 with no worktree, no commit, no push and no issue close, including its inherited log example.
 
-## Argument contract (11 arguments)
+## Argument contract (12 arguments)
 
 | Arg | Meaning |
 |---|---|
@@ -21,19 +21,20 @@ with no worktree, no commit, no push and no issue close, including its inherited
 | `openspecSlug` | OpenSpec change slug bound verbatim to the nested base flow; empty lets the base planner derive it from `taskText` |
 | `taskText` | required caller-supplied requirement text; the nested base flow's only requirements source |
 | `flowSource` | absolute path to the source `agile-focus.json` used by the nested base flow's save step |
+| `scriptCwd` | absolute flow-owning repo root (the pi-agile install path); bound to the nested flow's `scriptCwd` — its script phases (`persist-verdict`, `final`) resolve `phase-runner.mjs` through it, never through the target worktree |
 | `planSeed` | optional authoritative planning seed from prior review and owner decisions |
 | `mergeModel` | explicit model id, checked against the live registry before worktree creation |
 | `push` | boolean; default `false`, maps to `TF_MVP_PUSH=0`; `true` maps to `TF_MVP_PUSH=1` |
 
-The nested `flow { use: "agile-focus" }` stage binds exactly the seven args declared by the base
+The nested `flow { use: "agile-focus" }` stage binds exactly the eight args declared by the base
 flow: `taskText`, `issueCwd` (from `worktreeCwd`), `blockerDir`, `gateCommand`, `openspecSlug`,
-`flowSource` and `planSeed`.
+`flowSource`, `planSeed` and `scriptCwd` (the flow-owning repo root).
 
 Full arg list (pinned against the builder by `tests/agile-focus-worktree-docs.test.mjs`):
 
 ```text
 issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
-flowSource, planSeed, mergeModel, push, allowNoWork, epicBranch, epicWorktree, epicLock
+flowSource, scriptCwd, planSeed, mergeModel, push, allowNoWork, epicBranch, epicWorktree, epicLock
 ```
 
 ## Phase order and cwd split (eight phases)

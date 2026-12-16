@@ -37,6 +37,11 @@
       "required": true,
       "description": "absolute path to the source agile-focus.json used by taskflow save"
     },
+    "scriptCwd": {
+      "type": "path",
+      "required": true,
+      "description": "absolute flow-owning repo root (the pi-agile install path); script phases resolve pipeline scripts through it, never through the target worktree"
+    },
     "planSeed": {
       "default": "",
       "description": "Authoritative corrections from prior review and owner decisions"
@@ -243,7 +248,7 @@
       "type": "script",
       "run": [
         "node",
-        "{args.issueCwd}/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+        "{args.scriptCwd}/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
         "persist-verdict",
         "TF_MVP_WORKTREE_CWD={args.issueCwd}",
         "TF_MVP_VERDICT_JSON={steps.work-review.json}"
@@ -259,7 +264,7 @@
       "type": "script",
       "run": [
         "node",
-        "{args.issueCwd}/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
+        "{args.scriptCwd}/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
         "final-summary",
         "TF_MVP_WORKTREE_CWD={args.issueCwd}",
         "TF_MVP_PLAN_REVIEW_JSON={steps.plan-review.json}",

@@ -26,6 +26,7 @@ const sampleInput = {
   openspecSlug: "agile-focus-worktree",
   taskText: "Implement group 1 only from the accepted change",
   flowSource: path.join(repo, "docs", "plans", "taskflow-pilot", "agile-focus.json"),
+  scriptCwd: repo,
   mergeModel: "zcode/glm-5.4",
   push: false,
 };
@@ -49,7 +50,7 @@ const EXPECTED_IDS = [
 const BASE_IDS = ["plan-author", "plan-review", "work-author", "work-gates", "work-review", "persist-verdict", "final"];
 const EXPECTED_ARGS = [
   "issue", "repoCwd", "worktreeCwd", "blockerDir", "gateCommand",
-  "openspecSlug", "taskText", "flowSource", "planSeed", "mergeModel", "push", "allowNoWork",
+  "openspecSlug", "taskText", "flowSource", "scriptCwd", "planSeed", "mergeModel", "push", "allowNoWork",
   "epicBranch", "epicWorktree", "epicLock",
 ];
 const EXPECTED_WITH = {
@@ -60,6 +61,7 @@ const EXPECTED_WITH = {
   planSeed: "{args.planSeed}",
   openspecSlug: "{args.openspecSlug}",
   flowSource: "{args.flowSource}",
+  scriptCwd: "{args.scriptCwd}",
 };
 const WORKTREE_CWD_IDS = ["focus", "merge-agent", "focus-merge"];
 const REPO_CWD_IDS = ["worktree-prepare", "br-owner", "br-export", "report", "cleanup"];
@@ -203,12 +205,33 @@ test("persist-verdict sits after work-review and binds the work-review verdict t
   assert.equal(persist.type, "script");
   assert.deepEqual(persist.dependsOn, ["work-review"]);
   assert.equal(persist.run[0], "node", "persist-verdict: direct node invocation");
+  assert.ok(persist.run[1].startsWith("{args.scriptCwd}/"), "persist-verdict: phase-runner resolves through scriptCwd, never the target worktree");
   assert.ok(persist.run[1].endsWith("mvp/scripts/phase-runner.mjs"), "persist-verdict: existing phase-runner adapter, portable path");
+  assert.equal(persist.run[1].startsWith("{args.issueCwd}"), false, "persist-verdict: no worktree-resolved script path remains");
   assert.equal(persist.run[2], "persist-verdict", "persist-verdict: planned phase name");
   assert.ok(persist.run.includes("TF_MVP_VERDICT_JSON={steps.work-review.json}"), "persist-verdict binds the same-flow work-review verdict reference");
   assert.ok(persist.run.some((part) => part === "TF_MVP_WORKTREE_CWD={args.issueCwd}"), "persist-verdict targets the issue worktree from args");
   const final = baseFlow.phases.find((entry) => entry.id === "final");
+  assert.ok(final.run[1].startsWith("{args.scriptCwd}/"), "final: phase-runner resolves through scriptCwd, never the target worktree");
+  assert.ok(final.run.some((part) => part === "TF_MVP_WORKTREE_CWD={args.issueCwd}"), "final: artifacts stay under the issue worktree");
   assert.ok(final.dependsOn.includes("persist-verdict"), "final waits for the persisted verdict");
+});
+
+// D1 (external-repo campaigns): the base flow declares scriptCwd as a required path arg, so a
+// launch that omits it or supplies a non-absolute value fails at argument validation — before
+// persist-verdict or final run — instead of dying inside a script phase with "Cannot find module".
+test("a launch missing or mis-typed scriptCwd fails at argument validation", () => {
+  const materialized = Object.fromEntries(Object.entries(phase("focus").with).map(([key, value]) => {
+    const match = /^\{args\.([a-zA-Z0-9_-]+)\}$/.exec(value);
+    assert.ok(match, `${key}: nested value is a single arg binding`);
+    return [key, sampleInput[match[1]]];
+  }));
+  const withoutScriptCwd = { ...materialized };
+  delete withoutScriptCwd.scriptCwd;
+  const missing = validateInvocationArgs(baseFlow, withoutScriptCwd);
+  assert.ok(missing.some((error) => error.includes("scriptCwd")), `missing scriptCwd fails validation, got: ${missing.join("; ") || "no errors"}`);
+  const relative = validateInvocationArgs(baseFlow, { ...materialized, scriptCwd: "relative/path" });
+  assert.ok(relative.length > 0, `a non-absolute scriptCwd fails path validation, got: ${relative.join("; ")}`);
 });
 
 const focusInput = {
@@ -221,6 +244,7 @@ const focusInput = {
   openspecSlug: sampleInput.openspecSlug,
   taskText: sampleInput.taskText,
   flowSource: sampleInput.flowSource,
+  scriptCwd: sampleInput.scriptCwd,
 };
 const focusDef = buildWorktreeFocusDef(focusInput);
 const focusPhase = (id) => focusDef.phases.find((candidate) => candidate.id === id);
@@ -495,7 +519,7 @@ test("epic-mode focus-merge binds the epic merge lock; post-merge gate is absent
 test("operator docs state the actual argument count and match the pinned arg table", () => {
   const campaignDoc = readFileSync(new URL("../docs/CAMPAIGN.md", import.meta.url), "utf8");
   const skillDoc = readFileSync(new URL("../skills/agile-solve/SKILL.md", import.meta.url), "utf8");
-  assert.equal(EXPECTED_ARGS.length, 15, "the pinned table has fifteen names");
+  assert.equal(EXPECTED_ARGS.length, 16, "the pinned table has sixteen names");
   for (const [name, doc] of [["CAMPAIGN.md", campaignDoc], ["SKILL.md", skillDoc]]) {
     const blocks = [...doc.matchAll(/```text\r?\n([A-Za-z0-9_,\s]+)\r?\n```/g)];
     assert.equal(blocks.length, 1, `${name}: exactly one plain arg-list block`);
