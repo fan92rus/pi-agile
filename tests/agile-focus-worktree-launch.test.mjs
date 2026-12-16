@@ -222,6 +222,8 @@ test("the base agile-focus flow stays seven-phase with its negative statement an
   const workAuthor = base.phases.find((entry) => entry.id === "work-author");
   assert.ok(workAuthor.task.includes("D:/tmp/<name>.log"), "the inherited log example stays in work-author");
   const final = base.phases.find((entry) => entry.id === "final");
-  assert.ok(final.task.includes("no commit, push, `br close` or human approval was performed by the flow"),
-    "the final-phase negative statement is unchanged");
+  assert.equal(final.type, "script", "the final summary phase is a script");
+  const summaryScript = fs.readFileSync(path.join(repoRoot, "docs", "plans", "taskflow-pilot", "mvp", "scripts", "final-summary.mjs"), "utf8");
+  assert.ok(summaryScript.includes("no commit, push, `br close` or human approval was performed by the flow"),
+    "the final-phase negative statement is unchanged (carried by the summary script's printed output)");
 });
