@@ -327,9 +327,10 @@ test('every child spawn in merge-gate, gates and epic-prepare carries an explici
     }
   }
   // se8c remainder N4: epic-prepare parameterises the budget (run/runAllow default to the per-call
-  // git budget GIT_CALL_TIMEOUT_MS; the two `git worktree add` sites pass worktreeAddTimeoutMs()),
-  // so the literal-value scan above does not apply. Every spawn must still carry a timeout option,
-  // and the dual budgets must be the preflight ones.
+  // git budget GIT_CALL_TIMEOUT_MS; the two `git worktree add` sites route through the bounded
+  // retry path addEpicWorktreeBounded() -> retryWorktreeAdd, which passes worktreeAddTimeoutMs()
+  // as its timeoutMs option - prepare-self-heal), so the literal-value scan above does not apply.
+  // Every spawn must still carry a timeout option, and the dual budgets must be the preflight ones.
   const epicPrepare = path.join(mvp, 'scripts', 'epic-prepare.mjs');
   const prepSrc = fs.readFileSync(epicPrepare, 'utf8');
   let prepIdx = prepSrc.indexOf('spawnSync(');
@@ -352,7 +353,13 @@ test('every child spawn in merge-gate, gates and epic-prepare carries an explici
   const importedNames = preflightImport[1].split(',').map((name) => name.trim());
   assert.ok(importedNames.includes('GIT_CALL_TIMEOUT_MS'), 'the per-call git budget must be the preflight GIT_CALL_TIMEOUT_MS');
   assert.ok(importedNames.includes('worktreeAddTimeoutMs'), 'the worktree-add budget must be the preflight worktreeAddTimeoutMs()');
-  assert.equal((prepSrc.match(/run\(\['worktree', 'add'[^\n]*worktreeAddTimeoutMs\(\)\)/g) ?? []).length, 2, 'both git worktree add call sites carry the add budget');
+  // prepare-self-heal: the old direct-call shape (run(['worktree','add',...,worktreeAddTimeoutMs()]))
+  // was replaced by the bounded retry path; the budget intent is unchanged - the bounded add
+  // carries worktreeAddTimeoutMs() and both decision branches (FRESH, REATTACH) route through it.
+  assert.match(prepSrc, /const addEpicWorktreeBounded = \(\) => retryWorktreeAdd\(/, 'epic-prepare must define the bounded epic add path via retryWorktreeAdd');
+  assert.match(prepSrc, /timeoutMs:\s*worktreeAddTimeoutMs\(\)/, 'the bounded epic add must carry the preflight worktree-add budget');
+  assert.equal((prepSrc.match(/addEpicWorktreeBounded\(\)/g) ?? []).length, 2, 'both git worktree add call sites (FRESH + REATTACH) route through the bounded add path');
+  assert.equal((prepSrc.match(/run\(\['worktree', 'add'/g) ?? []).length, 0, 'no unbounded direct worktree add call sites remain in epic-prepare');
   assert.deepEqual(offenders, []);
 });
 

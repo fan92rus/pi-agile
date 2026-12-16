@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { withLock } from './merge-lock.mjs';
-import { GIT_CALL_TIMEOUT_MS, SETUP_TIMEOUT_MS, defaultRunTool, worktreeAddTimeoutMs } from './preflight.mjs';
+import { GIT_CALL_TIMEOUT_MS, SETUP_TIMEOUT_MS, defaultRunTool, healResidualState, retryWorktreeAdd, spawnGit, worktreeAddTimeoutMs } from './preflight.mjs';
 
 // se8c remainder N4: every child spawn carries an explicit bounded timeout. Ordinary git calls use
 // the per-call git budget (GIT_CALL_TIMEOUT_MS); the `git worktree add` calls pass the longer
@@ -37,6 +37,24 @@ try {
   const [repo, epicBranch, epicWorktree] = process.argv.slice(2);
   const taskId = process.env.TF_MVP_TASK_ID || 'epic';
   if (!repo || !epicBranch || !epicWorktree) throw new Error('usage: epic-prepare.mjs <repo> <epicBranch> <epicWorktree>');
+  // Residual self-heal BEFORE the branch/ownership decision tree (openspec prepare-self-heal):
+  // a locked registration at the epic path currently routes into RESUME and dies
+  // epic-worktree-unreadable (or into a REATTACH refusal), and stale tmp_pack_* garbage slows
+  // every add. The heal here NEVER deletes the epic branch ref - REATTACH re-adds on the
+  // surviving tip (the R2 guarantee); the leaf-boundary branch drop does not belong here.
+  const healEpicResiduals = () => healResidualState({ repo, worktree: epicWorktree, git: spawnGit, log: (message) => console.log(message) });
+  healEpicResiduals();
+  // The FRESH/REATTACH add paths adopt the boundary's bounded schedule (3 attempts, 500/2000/
+  // 5000 ms backoff - pinned by T7/T8) with the residual heal between attempts, and WITHOUT
+  // the branch drop: the epic branch is the work. Failures carry the boundary's full
+  // diagnostics (command, timeout value, stderr) under the existing EPIC PREPARE FAIL line.
+  const addEpicWorktreeBounded = () => retryWorktreeAdd({
+    repo,
+    args: ['worktree', 'add', epicWorktree, epicBranch],
+    git: spawnGit,
+    timeoutMs: worktreeAddTimeoutMs(),
+    heal: healEpicResiduals,
+  });
   const branchExists = runAllow(['rev-parse', '--verify', `refs/heads/${epicBranch}`], repo).status === 0;
   const worktreeList = runAllow(['worktree', 'list', '--porcelain'], repo).stdout;
   // Git prints registered paths with its own case (D:/temp vs input D:/Temp on Windows), so the
@@ -87,7 +105,7 @@ try {
     await withLock(prepareLock, () => {
       const masterSha = run(['rev-parse', 'HEAD'], repo);
       run(['branch', epicBranch, masterSha], repo);
-      run(['worktree', 'add', epicWorktree, epicBranch], repo, worktreeAddTimeoutMs());
+      addEpicWorktreeBounded();
       console.log(`EPIC PREPARE OK branch=${epicBranch} worktree=${epicWorktree} base=${masterSha}`);
     });
   } else if (branchExists && !worktreeOwned) {
@@ -99,7 +117,7 @@ try {
     const prepareLock = path.join(repo, '.git', 'tf-workspace-prepare.lock');
     await withLock(prepareLock, () => {
       runAllow(['worktree', 'prune'], repo);
-      run(['worktree', 'add', epicWorktree, epicBranch], repo, worktreeAddTimeoutMs());
+      addEpicWorktreeBounded();
       console.log(`EPIC PREPARE REATTACH branch=${epicBranch} worktree=${epicWorktree}`);
     });
   } else {

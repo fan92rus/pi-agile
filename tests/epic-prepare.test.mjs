@@ -183,3 +183,72 @@ test('RESUME tolerates a missing node_modules when the repo has no .taskflow/set
   assert.equal(fs.existsSync(path.join(worktree, 'node_modules')), false,
     'no setup.sh: no dependency setup is attempted, the gap belongs to the gate phase');
 });
+
+// === prepare-self-heal (openspec prepare-self-heal-residual-locked-worktrees-orphan-git-tmp-pack-garbage-idempotent-re-run) ===
+// The epic-prepare heal runs BEFORE the decision tree: it removes a locked registration at the
+// epic path and stale tmp_pack garbage, and NEVER deletes the epic branch ref - REATTACH
+// re-adds on the surviving tip (the R2 "re-attaches at the existing tip; never resets" guarantee).
+
+// The residual shape of a killed epic prepare: the epic branch ref exists, its worktree is
+// registered and locked with reason 'initializing', and an interrupted pack left tmp_pack_*
+// garbage (backdated past the staleness threshold) in the object store.
+function makeEpicResidual(repo, worktree, branch) {
+  git(repo, ['branch', branch]); // the helper asserts exit 0 and returns trimmed stdout
+  git(repo, ['worktree', 'add', '-q', worktree, branch]);
+  git(repo, ['worktree', 'lock', '--reason', 'initializing', worktree]);
+  const packDir = path.join(repo, '.git', 'objects', 'pack');
+  fs.mkdirSync(packDir, { recursive: true });
+  const tmpPack = path.join(packDir, 'tmp_pack_fixture');
+  fs.writeFileSync(tmpPack, 'interrupted pack fragment\n');
+  const when = new Date(Date.now() - 60 * 60_000);
+  fs.utimesSync(tmpPack, when, when);
+  return tmpPack;
+}
+
+test('self-heal: a locked epic worktree + tmp_pack garbage heals into REATTACH; restart is idempotent', (t) => {
+  const repo = makeRepo(t);
+  const branch = 'tf-epic/heal';
+  const worktree = path.join(path.dirname(repo), 'epic-heal').replaceAll('\\', '/');
+  const tmpPack = makeEpicResidual(repo, worktree, branch);
+  const tip = git(repo, ['rev-parse', `refs/heads/${branch}`]);
+  const r = run([repo, branch, worktree], repo);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /EPIC PREPARE REATTACH/);
+  assert.equal(fs.existsSync(tmpPack), false, 'the stale tmp_pack garbage must be gone');
+  const listAfter = git(repo, ['worktree', 'list', '--porcelain']); // helper returns trimmed stdout
+  assert.doesNotMatch(listAfter, /^locked/m, `the lock must be gone; list=${JSON.stringify(listAfter)} run-out=${JSON.stringify(r.out)}`);
+  assert.equal(git(repo, ['rev-parse', `refs/heads/${branch}`]), tip, 'the epic branch ref must survive the heal');
+  assert.equal(git(worktree, ['rev-parse', 'HEAD']), tip, 'REATTACH re-adds at the surviving tip');
+  // Restart idempotence: the same command again adopts the re-attached worktree without cleanup.
+  const second = run([repo, branch, worktree], repo);
+  assert.equal(second.status, 0, second.out);
+  assert.match(second.out, /EPIC PREPARE RESUME/);
+});
+
+test('REATTACH keeps the surviving branch tip: locked registration and no registration alike', (t) => {
+  const repo = makeRepo(t);
+  const branch = 'tf-epic/tip';
+  const worktree = path.join(path.dirname(repo), 'epic-tip').replaceAll('\\', '/');
+  assert.equal(run([repo, branch, worktree], repo).status, 0); // fresh prepare
+  // Carry a commit on the epic branch: the tip is the work and must survive any heal.
+  fs.writeFileSync(path.join(worktree, 'work.txt'), 'epic work\n');
+  git(worktree, ['add', '--', 'work.txt']);
+  git(worktree, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'epic work']);
+  const tip = git(repo, ['rev-parse', `refs/heads/${branch}`]);
+  assert.notEqual(tip, git(repo, ['rev-parse', 'HEAD']), 'the fixture must carry a real commit');
+  // Shape 1: locked registration at the target path -> the heal removes it, REATTACH re-adds.
+  git(repo, ['worktree', 'lock', '--reason', 'initializing', worktree]);
+  const first = run([repo, branch, worktree], repo);
+  assert.equal(first.status, 0, first.out);
+  assert.match(first.out, /EPIC PREPARE REATTACH/);
+  assert.equal(git(repo, ['rev-parse', `refs/heads/${branch}`]), tip, 'shape 1: the branch ref still resolves to the pre-run tip');
+  assert.equal(git(worktree, ['rev-parse', 'HEAD']), tip, 'shape 1: the re-attached worktree carries the tip');
+  // Shape 2: no registration at all (directory removed) -> same guarantee, no branch deletion.
+  fs.rmSync(worktree, { recursive: true, force: true });
+  git(repo, ['worktree', 'prune']);
+  const second = run([repo, branch, worktree], repo);
+  assert.equal(second.status, 0, second.out);
+  assert.match(second.out, /EPIC PREPARE REATTACH/);
+  assert.equal(git(repo, ['rev-parse', `refs/heads/${branch}`]), tip, 'shape 2: no branch deletion was issued against the epic branch');
+  assert.equal(git(worktree, ['rev-parse', 'HEAD']), tip, 'shape 2: the re-attached worktree carries the tip');
+});
