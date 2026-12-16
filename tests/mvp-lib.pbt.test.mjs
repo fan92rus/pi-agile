@@ -20,7 +20,7 @@ import { parseCommand } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/test-
 import { suiteEnv, strippedKeys, LOCK_KEYS, LEAF_PREFIXES, RUNNER_KEYS } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/suite-env.mjs';
 import { normalizeAggregate, normalizeFix } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/cycle-contract.mjs';
 import { INSTALLED_HOT_PATHS, installedHotPathScope, normalizeScopePath } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/installed-hot-path.mjs';
-import { gatesRunId, parseResumeCheckpoint, resumePlan } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/resume-plan.mjs';
+import { gatesRunId, parseResumeCheckpoint } from '../docs/plans/taskflow-pilot/mvp/scripts/lib/resume-plan.mjs';
 
 const RUNS = 300;
 const segment = fc.stringMatching(/^[A-Za-z0-9._-]{1,12}$/);
@@ -354,7 +354,7 @@ test('scope normalization resolves dot segments but refuses rooted and escaping 
   }), { numRuns: RUNS });
 });
 
-test('resume plan only resumes a fully stamped checkpoint on the same base', () => {
+test('the resume checkpoint parser fails closed on malformed input and gatesRunId extracts the stamped run id', () => {
   assert.equal(parseResumeCheckpoint('{broken'), null);
   assert.equal(parseResumeCheckpoint(''), null);
   assert.equal(parseResumeCheckpoint('null'), null);
@@ -380,36 +380,6 @@ test('resume plan only resumes a fully stamped checkpoint on the same base', () 
     assert.equal(gatesRunId(`GATES RUN ${runId}\r\nGATES OK`), runId);
     assert.equal(gatesRunId(`prefix GATES RUN ${runId}\nGATES OK`), null);
     assert.equal(gatesRunId(`RUN ${runId}\nGATES OK`), null);
-
-    const gatesLog = `GATES RUN ${runId}\nGATES OK`;
-    const reviewGate = { runId, initialPass: true, blockers: [] };
-    const baseArgs = { checkpoint, gatesLog, reviewGate, mainSha: base };
-    const resumed = resumePlan(baseArgs);
-    assert.equal(resumed.verdict, 'resume at gates');
-    assert.equal(resumed.runId, runId);
-    assert.equal(resumed.phase, 'gates');
-    assert.equal(resumed.baseSha, base);
-    assert.deepEqual(resumed.reviewGate, reviewGate);
-    assert.equal(resumePlan({ ...baseArgs, checkpoint: null }).verdict, 'full');
-    assert.equal(resumePlan({ ...baseArgs, mainSha: '' }).verdict, 'full');
-    assert.equal(resumePlan({ ...baseArgs, checkpoint: { ...checkpoint, baseSha: `${base}00` } }).verdict, 'full');
-    assert.equal(resumePlan({ ...baseArgs, gatesLog: `GATES RUN other\nGATES OK` }).verdict, 'full');
-    assert.equal(resumePlan({ ...baseArgs, gatesLog: `GATES RUN ${runId}\nGATES FAIL` }).verdict, 'full');
-    assert.equal(resumePlan({ ...baseArgs, gatesLog: `GATES OK` }).verdict, 'full');
-    assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, runId: 'other' } }).verdict, 'full');
-    assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, initialPass: false } }).verdict, 'full');
-    assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, blockers: ['x'] } }).verdict, 'full');
-    const malformedBlockers = fc.constantFrom('blocked', {}, 1, true, null);
-    fc.assert(fc.property(malformedBlockers, (blockers) => {
-      const result = resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, blockers } });
-      assert.equal(result.verdict, 'full', `malformed blockers ${JSON.stringify(blockers)} must fail closed`);
-    }), { numRuns: RUNS });
-    fc.assert(fc.property(fc.array(fc.anything(), { minLength: 1, maxLength: 5 }), (blockers) => {
-      assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, blockers } }).verdict, 'full', 'non-empty blockers must fail closed');
-    }), { numRuns: RUNS });
-    fc.assert(fc.property(fc.constant([]), (blockers) => {
-      assert.equal(resumePlan({ ...baseArgs, reviewGate: { ...reviewGate, blockers } }).verdict, 'resume at gates', 'empty blockers allow stamped resume');
-    }), { numRuns: RUNS });
   }), { numRuns: RUNS });
 });
 

@@ -277,7 +277,7 @@ test('two concurrent full suites serialize behind the machine-wide suite lock', 
   }
 });
 
-test('every child spawn in merge-gate and gates helpers carries an explicit bounded timeout', () => {
+test('every child spawn in merge-gate, gates and epic-prepare carries an explicit bounded timeout', () => {
   // r8-F11: unbounded spawns could hang a leaf forever. Git class is capped at 30 s,
   // gate/test-runner class at the 1500 s phase budget; an unbounded spawn fails here.
   const offenders = [];
@@ -301,6 +301,33 @@ test('every child spawn in merge-gate and gates helpers carries an explicit boun
       idx = src.indexOf('spawnSync(', end + 1);
     }
   }
+  // se8c remainder N4: epic-prepare parameterises the budget (run/runAllow default to the per-call
+  // git budget GIT_CALL_TIMEOUT_MS; the two `git worktree add` sites pass worktreeAddTimeoutMs()),
+  // so the literal-value scan above does not apply. Every spawn must still carry a timeout option,
+  // and the dual budgets must be the preflight ones.
+  const epicPrepare = path.join(mvp, 'scripts', 'epic-prepare.mjs');
+  const prepSrc = fs.readFileSync(epicPrepare, 'utf8');
+  let prepIdx = prepSrc.indexOf('spawnSync(');
+  while (prepIdx >= 0) {
+    let prepDepth = 0;
+    let prepEnd = -1;
+    for (let i = prepIdx + 'spawnSync'.length; i < prepSrc.length; i += 1) {
+      if (prepSrc[i] === '(') prepDepth += 1;
+      else if (prepSrc[i] === ')' && (prepDepth -= 1) === 0) { prepEnd = i; break; }
+    }
+    assert.ok(prepEnd > prepIdx, `${epicPrepare}: spawnSync call closes`);
+    const prepCall = prepSrc.slice(prepIdx, prepEnd + 1);
+    if (!/timeout:\s*[A-Za-z0-9_]/.test(prepCall)) {
+      offenders.push(`epic-prepare.mjs:${prepSrc.slice(0, prepIdx).split('\n').length}: spawn without a timeout option`);
+    }
+    prepIdx = prepSrc.indexOf('spawnSync(', prepEnd + 1);
+  }
+  const preflightImport = prepSrc.match(/import\s*\{([^}]*)\}\s*from\s*'\.\/preflight\.mjs'/);
+  assert.ok(preflightImport, 'epic-prepare.mjs must import the budget constants from ./preflight.mjs');
+  const importedNames = preflightImport[1].split(',').map((name) => name.trim());
+  assert.ok(importedNames.includes('GIT_CALL_TIMEOUT_MS'), 'the per-call git budget must be the preflight GIT_CALL_TIMEOUT_MS');
+  assert.ok(importedNames.includes('worktreeAddTimeoutMs'), 'the worktree-add budget must be the preflight worktreeAddTimeoutMs()');
+  assert.equal((prepSrc.match(/run\(\['worktree', 'add'[^\n]*worktreeAddTimeoutMs\(\)\)/g) ?? []).length, 2, 'both git worktree add call sites carry the add budget');
   assert.deepEqual(offenders, []);
 });
 

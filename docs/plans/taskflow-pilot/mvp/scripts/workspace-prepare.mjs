@@ -35,6 +35,14 @@ if (env.TF_MVP_BASE_REF) {
 // preflight.mjs), each allowed worktreeAddTimeoutMs() (TF_MVP_WORKTREE_TIMEOUT_MS, default 120 s),
 // plus the WORKTREE_ADD_BACKOFF_MS retry backoff sum (0.5 + 2 + 5 = 7500 ms). Computed before
 // withLock, so an invalid TF_MVP_WORKTREE_TIMEOUT_MS fails before lock acquisition.
+//
+// se8c remainder F5 (supersession note): the audited zero-margin cascade around this budget is
+// CLOSED by two already-merged fixes, so the budget is deliberately NOT re-raised here. Evidence:
+//   - 0kl5 (commit 8085952, "leaf setup junction-skip + explicit prepare timeout") removed the
+//     node_modules junction-walk that made prepares blow the worktree-add deadline.
+//   - ljvj (commit c1d44fe, "per-epic merge lock for epic-mode gate; 1.8M lock wait budget")
+//     raised the merge-lock wait budget that was the other half of the cascade.
+// The derivation above is unchanged; the pins in tests/workspace-prepare-lock.test.mjs stay green.
 const prepareWaitMs = 3 * worktreeAddTimeoutMs() + 7500;
 let created = false;
 try {

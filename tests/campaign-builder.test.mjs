@@ -540,6 +540,38 @@ test('F2/F1: env-prefixed gate commands and contradicting model inputs fail the 
   );
 });
 
+// se8c remainder F6: the model-pin guard fails loud on its OWN errors. A malformed or absent pin
+// source must refuse the build (no campaign def, models not passed through) instead of swallowing
+// the read/parse error and proceeding unvalidated. The pin source is injectable so this test points
+// the guard at a controlled file; buildCampaignDef defaults it to the campaign's real agile-focus.json.
+test('F6: a malformed or missing model-pin source refuses the build instead of passing models through', async () => {
+  const fx = fixture([row('L1')]);
+  const dir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'f6-model-pin-'));
+  try {
+    const malformed = path.join(dir, 'agile-focus.json');
+    fsSync.writeFileSync(malformed, '{ this is not json');
+    await assert.rejects(
+      () => fx.build({ tasks: ['L1'] }, {}, { pinSource: malformed }),
+      (error) => {
+        assert.match(error.message, /model-pin guard cannot read its pin source/);
+        assert.ok(error.message.includes(malformed), `the diagnostic must name the pin source (${malformed})`);
+        return true;
+      },
+      'a malformed pin source must refuse the build, naming the pin source',
+    );
+    const missing = path.join(dir, 'absent-agile-focus.json');
+    await assert.rejects(
+      () => fx.build({ tasks: ['L1'] }, {}, { pinSource: missing }),
+      (error) => {
+        assert.match(error.message, /model-pin guard cannot read its pin source/);
+        assert.ok(error.message.includes(missing), `the diagnostic must name the pin source (${missing})`);
+        return true;
+      },
+      'a missing pin source must refuse the build, naming the pin source',
+    );
+  } finally { fsSync.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // full-audit-r9 A12: the user-facing parallelism error names the public schema term, not an
 // internal identifier (extensions/pi-agile/index.ts declares maxParallel).
 test('out-of-range parallelism names the public schema term maxParallel', async () => {

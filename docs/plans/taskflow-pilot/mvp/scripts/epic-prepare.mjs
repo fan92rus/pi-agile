@@ -9,17 +9,27 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { withLock } from './merge-lock.mjs';
-import { SETUP_TIMEOUT_MS, defaultRunTool } from './preflight.mjs';
+import { GIT_CALL_TIMEOUT_MS, SETUP_TIMEOUT_MS, defaultRunTool, worktreeAddTimeoutMs } from './preflight.mjs';
 
-function run(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
-  if (r.error) throw r.error;
+// se8c remainder N4: every child spawn carries an explicit bounded timeout. Ordinary git calls use
+// the per-call git budget (GIT_CALL_TIMEOUT_MS); the `git worktree add` calls pass the longer
+// worktree-add budget (worktreeAddTimeoutMs()) so a legitimate long add is not killed. A spawn that
+// exceeds its budget fails loudly naming the timeout and the call instead of hanging the phase.
+function spawnError(args, timeoutMs, error) {
+  if (/ETIMEDOUT/i.test(`${error?.code ?? ''} ${error?.message ?? ''}`)) {
+    return new Error(`git ${args.join(' ')} exceeded its ${timeoutMs} ms spawn timeout (${error.message})`);
+  }
+  return error;
+}
+function run(args, cwd, timeoutMs = GIT_CALL_TIMEOUT_MS) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
+  if (r.error) throw spawnError(args, timeoutMs, r.error);
   if (r.status !== 0) throw new Error((r.stderr || r.stdout || `git exited ${r.status}`).trim());
   return r.stdout.trim();
 }
-function runAllow(args, cwd) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
-  if (r.error) throw r.error;
+function runAllow(args, cwd, timeoutMs = GIT_CALL_TIMEOUT_MS) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
+  if (r.error) throw spawnError(args, timeoutMs, r.error);
   return r;
 }
 
@@ -77,7 +87,7 @@ try {
     await withLock(prepareLock, () => {
       const masterSha = run(['rev-parse', 'HEAD'], repo);
       run(['branch', epicBranch, masterSha], repo);
-      run(['worktree', 'add', epicWorktree, epicBranch], repo);
+      run(['worktree', 'add', epicWorktree, epicBranch], repo, worktreeAddTimeoutMs());
       console.log(`EPIC PREPARE OK branch=${epicBranch} worktree=${epicWorktree} base=${masterSha}`);
     });
   } else if (branchExists && !worktreeOwned) {
@@ -89,7 +99,7 @@ try {
     const prepareLock = path.join(repo, '.git', 'tf-workspace-prepare.lock');
     await withLock(prepareLock, () => {
       runAllow(['worktree', 'prune'], repo);
-      run(['worktree', 'add', epicWorktree, epicBranch], repo);
+      run(['worktree', 'add', epicWorktree, epicBranch], repo, worktreeAddTimeoutMs());
       console.log(`EPIC PREPARE REATTACH branch=${epicBranch} worktree=${epicWorktree}`);
     });
   } else {

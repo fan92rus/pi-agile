@@ -55,6 +55,12 @@ test('blocked leaf exports gate-verdict.json and nested runs before release, wit
     const meta = path.join(worktree, '.taskflow-mvp');
     fs.mkdirSync(meta, { recursive: true });
     fs.writeFileSync(path.join(meta, 'gate-verdict.json'), `${JSON.stringify(verdict)}\n`, 'utf8');
+    // se8c remainder N2: the pre-merge gate writes worktree-gate.json + worktree-gate.log into the
+    // leaf worktree; cleanup must export both into the results dir under the run-scoped names.
+    const gateJson = { status: 'ok', exitCode: 0, command: 'npm test' };
+    const gateLog = 'tests 3 pass 3 fail 0\n';
+    fs.writeFileSync(path.join(meta, 'worktree-gate.json'), `${JSON.stringify(gateJson)}\n`, 'utf8');
+    fs.writeFileSync(path.join(meta, 'worktree-gate.log'), gateLog, 'utf8');
     const runsSource = path.join(worktree, '.pi', 'taskflows', 'runs', 'mxo52pu6-08df43');
     fs.mkdirSync(runsSource, { recursive: true });
     fs.writeFileSync(path.join(runsSource, 'state.json'), '{"status":"blocked"}\n');
@@ -68,6 +74,12 @@ test('blocked leaf exports gate-verdict.json and nested runs before release, wit
     const exportedVerdict = path.join(resultsDir, 'jk2ih.10.mxo52pu6-08df43.gate-verdict.json');
     assert.ok(fs.existsSync(exportedVerdict), `gate-verdict export missing (stdout: ${text})`);
     assert.deepEqual(JSON.parse(fs.readFileSync(exportedVerdict, 'utf8')), verdict, 'exported verdict must parse to the source object');
+    const exportedGateJson = path.join(resultsDir, 'jk2ih.10.mxo52pu6-08df43.worktree-gate.json');
+    assert.ok(fs.existsSync(exportedGateJson), `worktree-gate.json export missing (stdout: ${text})`);
+    assert.deepEqual(JSON.parse(fs.readFileSync(exportedGateJson, 'utf8')), gateJson, 'exported worktree-gate.json must parse to the source object');
+    const exportedGateLog = path.join(resultsDir, 'jk2ih.10.mxo52pu6-08df43.worktree-gate.log');
+    assert.ok(fs.existsSync(exportedGateLog), `worktree-gate.log export missing (stdout: ${text})`);
+    assert.equal(fs.readFileSync(exportedGateLog, 'utf8'), gateLog, 'worktree-gate.log must be byte-identical to its source');
     const exportedRuns = path.join(resultsDir, 'jk2ih.10.mxo52pu6-08df43.runs');
     const exportedState = path.join(exportedRuns, 'mxo52pu6-08df43', 'state.json');
     assert.ok(fs.existsSync(exportedState), `nested run state export missing (stdout: ${text})`);
@@ -85,6 +97,8 @@ test('absent verdict and runs sources are skipped non-fatally, exporting nothing
     const text = (result.stdout || '') + (result.stderr || '');
     assert.equal(result.status, 0, `cleanup must stay non-fatal on absent sources: ${text}`);
     assert.match(text, /gate-verdict\.json/, 'the skip log names the missing verdict artifact');
+    assert.match(text, /worktree-gate\.json/, 'the skip log names the missing worktree-gate.json');
+    assert.match(text, /worktree-gate\.log/, 'the skip log names the missing worktree-gate.log');
     assert.match(text, /nested run state absent/, 'the skip log names the missing runs dir');
     const resultsDir = path.join(repo, '.pi', 'taskflows', 'results');
     assert.ok(!fs.existsSync(path.join(resultsDir, 'jk2ih.10.mxo52pu6-08df43.gate-verdict.json')), 'nothing exported for an absent verdict');

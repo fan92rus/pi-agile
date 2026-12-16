@@ -73,7 +73,10 @@ try {
   // gate-verdict.json is written in-turn by work-review on BOTH outcomes (artifact-first), so a
   // blocked leaf — where the engine latch skips persist-verdict and no result.json exists — still
   // leaves its verdict here for export.
-  for (const name of ['focus-merge-decisions.json', 'merge-conflict.json', 'merge-resolution.json', 'post-merge-gate.json', 'gate-verdict.json']) {
+  // worktree-gate.json/.log are the pre-merge gate's status record and full output (worktree-gate.mjs
+  // writes both into <worktree>/.taskflow-mvp); se8c remainder N2 exports them so the leaf's gate
+  // evidence survives the worktree release, under the same run-scoped names and byte-verification.
+  for (const name of ['focus-merge-decisions.json', 'merge-conflict.json', 'merge-resolution.json', 'post-merge-gate.json', 'gate-verdict.json', 'worktree-gate.json', 'worktree-gate.log']) {
     const source = path.join(worktree, '.taskflow-mvp', name);
     if (!fs.existsSync(source)) {
       console.log(`CLEANUP: evidence artifact absent; skipping copy (${source})`);
