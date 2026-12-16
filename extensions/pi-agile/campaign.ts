@@ -54,6 +54,15 @@ const phaseRunnerScript = slash(path.join(pilotDir, "mvp", "scripts", "phase-run
 // vllm-router/qwen4-35b-a3b. A campaign that does not pass an explicit mergeModel uses it.
 const DEFAULT_MERGE_MODEL = "vllm-router/qwen4-35b-a3b";
 
+/** audit r10 A-F3: the campaign merge-lock wait budget, bound per call into every campaign
+ * phase that carries TF_MVP_MERGE_LOCK. A post-merge-gate hold reaches the 30-minute phase
+ * cap (GATE_TIMEOUT_MS 25 min x up to GATE_MAX_ATTEMPTS spawns), so a sibling queueing behind
+ * one needs at least that budget — the 5-minute shared default in merge-lock.mjs (unchanged
+ * for other callers) timed leaf .5 out in run mxpar9ze while leaf .2 held the lock for its
+ * gate. The 20-minute acceptance floor (1,200,000 ms) does NOT cover the 30-minute cap; this
+ * value does. */
+export const CAMPAIGN_LOCK_WAIT_MS = 1_800_000;
+
 type Leaf = Pick<BrIssue, "id" | "title"> & ReturnType<typeof codeFields>;
 
 function orderLeaves(leaves: Map<string, Leaf>, blockers: Map<string, string[]>): Leaf[] {
@@ -280,6 +289,15 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       if (args.epicWorktree) args.epicWorktree.default = epicWorktree;
       if (args.epicLock) args.epicLock.default = epicLock;
     }
+    // audit r10 A-F3: every phase carrying a merge-lock binding also carries the raised per-call
+    // wait budget, so a sibling gate/merge queueing behind a 30-minute hold waits with the
+    // campaign budget instead of the 5-minute shared default. (br-owner's lock binding is
+    // intentionally inert for phase-runner; the budget pair rides along with it.)
+    for (const phase of def.phases) {
+      if (phase.run?.some((entry) => entry.startsWith("TF_MVP_MERGE_LOCK=")) && !phase.run.some((entry) => entry.startsWith("TF_MVP_TEST_LOCK_WAIT_MS="))) {
+        phase.run.push(`TF_MVP_TEST_LOCK_WAIT_MS=${CAMPAIGN_LOCK_WAIT_MS}`);
+      }
+    }
     for (const id of ["worktree-prepare", "report", "br-export", "cleanup"]) {
       const phase = def.phases.find((candidate) => candidate.id === id);
       if (phase?.run) phase.run = bindRunId(phase.run);
@@ -330,8 +348,12 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
     // phase-runner so KEY=value pairs become env — a direct node invocation left TF_MVP_MERGE_LOCK
     // unset and killed every epic landing (script-audit r2 BLOCKER).
     phases.push({
-      id: "epic-land", type: "script", cwd: repo, timeout: 600000,
-      run: ["node", phaseRunnerScript, "epic-land", repo, epicBranch, `TF_MVP_TASK_ID=${name}`, `TF_MVP_RUN_ID=${tailRunId}`, `TF_MVP_MERGE_LOCK=${repo}/.git/tf-agile-focus-worktree.lock`],
+      id: "epic-land", type: "script", cwd: repo, timeout: 1_800_000,
+      // audit r10 A-F3 (work-review blocker): epic-land acquires the master merge lock, so it
+      // carries the campaign wait budget too; the phase cap must fit the budget (engine script
+      // cap 1_800_000) or the budget is unobservable — the engine would kill the phase before
+      // the wait can elapse.
+      run: ["node", phaseRunnerScript, "epic-land", repo, epicBranch, `TF_MVP_TASK_ID=${name}`, `TF_MVP_RUN_ID=${tailRunId}`, `TF_MVP_MERGE_LOCK=${repo}/.git/tf-agile-focus-worktree.lock`, `TF_MVP_TEST_LOCK_WAIT_MS=${CAMPAIGN_LOCK_WAIT_MS}`],
       dependsOn: phases.filter((phase) => phase.id.startsWith("leaf-")).map((phase) => phase.id),
     });
   }

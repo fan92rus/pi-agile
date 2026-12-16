@@ -10,10 +10,16 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { restoreOperatorWip, stashOperatorWip } from './merge.mjs';
-import { withLock } from './merge-lock.mjs';
+import { withLock, parseLockWaitMs } from './merge-lock.mjs';
 
 const GIT_TIMEOUT_MS = 30_000;
 const MERGE_TIMEOUT_MS = 120_000;
+// audit r10 A-F3 (work-review blocker): epic-land is a campaign-launched phase that acquires the
+// master merge lock, so its wait budget is the campaign-bound per-call value; the campaign binds
+// TF_MVP_TEST_LOCK_WAIT_MS (CAMPAIGN_LOCK_WAIT_MS = 30-min phase-cap hold). Unset keeps this
+// gate-class floor instead of the 5-minute shared default — same pattern as post-merge-gate.mjs;
+// merge-lock.mjs defaults stay unchanged for other callers.
+const EPIC_LAND_LOCK_WAIT_MS = 1_800_000;
 
 function run(args, cwd, timeoutMs = GIT_TIMEOUT_MS) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: timeoutMs });
@@ -81,5 +87,5 @@ try {
     if (popError) console.error(`EPIC LAND: operator WIP conflicts with the merged files; it remains in git stash — recover with: git -C ${repo} stash pop`);
     const sha = run(['rev-parse', 'HEAD'], repo);
     console.log(`EPIC LAND OK ${sha} epic=${epicBranch} task=${taskId}`);
-  });
+  }, { waitMs: parseLockWaitMs(process.env.TF_MVP_TEST_LOCK_WAIT_MS, EPIC_LAND_LOCK_WAIT_MS) });
 } catch (e) { console.error(`EPIC LAND FAIL: ${e.message}`); process.exit(1); }

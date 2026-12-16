@@ -165,7 +165,11 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         // Epic campaigns merge into the epic branch in the epic worktree, not base master: the
         // post-merge gate must verify the handoff SHA there (same pointer focus-merge merges to).
         input.epicBranch ? `TF_MVP_MERGE_REPO={args.epicWorktree}` : '',
-        `TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock`,
+        // audit r10 A-F2: the epic gate READS the epic worktree while sibling leaf merges WRITE
+        // into it, so it holds the same per-epic merge lock focus-merge binds — the master lock
+        // does not serialize that read. epicPath resolves from TF_MVP_MERGE_REPO, so the gate
+        // reads no base-repo worktree metadata the master lock would protect.
+        input.epicBranch ? `TF_MVP_MERGE_LOCK={args.epicLock}` : `TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock`,
         `TF_MVP_GATE_COMMAND={args.gateCommand}`,
       ].filter((entry) => entry !== ''), 1_800_000),
       script("br-owner", "br-owner", "{args.repoCwd}", [
