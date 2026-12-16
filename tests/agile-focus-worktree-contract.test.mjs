@@ -137,7 +137,10 @@ test("script phases use the existing phase-runner and carry the merge lock where
   assert.equal(phase("merge-agent").model, sampleInput.mergeModel, "merge agent uses mergeModel");
   // Owner decision 2026-12-13 (audit r2 minor): the task states there is no escalation channel,
   // so the tool list must not offer contact_supervisor — trusting it hangs until the phase timeout.
-  assert.deepEqual(phase("merge-agent").tools, ["bash", "read", "write", "edit", "intercom", "ctx_read", "ctx_grep", "ctx_find", "ctx_ls", "ctx_shell", "ffgrep", "fffind"]);
+  // Audit r10 F1 (fix-flow-contract-cleanup): the ctx/ff names never resolve in child sessions
+  // (the fork registers only ctx_read/ctx_write/ctx_report/ctx_spawn; intercom is injected via
+  // pi-intercom), so the list is trimmed to the resolvable set.
+  assert.deepEqual(phase("merge-agent").tools, ["bash", "read", "write", "edit", "intercom", "ctx_read"]);
   // The decisions schema must be pinned in the prompt: focus-merge rejects any decision
   // without non-empty `file` and `evidence` (smoke campaign mxht3b70 died on an agent-invented
   // decision shape without `file`).

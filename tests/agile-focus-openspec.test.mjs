@@ -191,7 +191,13 @@ test("work-author requires agreement and applies tasks without spec edits", () =
   assert.ok(task.includes("{args.flowSource}"));
   assert.equal(task.includes(banned.helperArg), false);
   assert.ok(!worker.tools.includes("taskflow"));
-  assert.ok(worker.tools.includes("codemode"));
+  // Audit r10 F3 (fix-flow-contract-cleanup): codemode never resolves in child sessions (the
+  // whitelist, the enforcement wording and this pin must state one truth: not registered).
+  assert.ok(!worker.tools.includes("codemode"), "codemode absence: it never resolves in child sessions");
+  // Audit r10 F3 residue: the work-author task must not direct ctx_edit (unregistered); the
+  // replacement wording names the registered edit tool.
+  assert.equal(task.includes("Use ctx_edit for existing files"), false, "the ctx_edit residue is gone");
+  assert.ok(task.includes("Use edit for existing files"), "the residue is replaced by the edit wording");
   assert.match(task, /no escalation channel/);
   assert.ok(!task.includes('action: \"save\"'), "worker no longer saves the flow via taskflow");
 });

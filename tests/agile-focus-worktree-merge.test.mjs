@@ -53,7 +53,10 @@ test('merge-agent phase carries the locked tool set, mergeModel, the verdict sch
   const def = buildAgileFocusWorktreeDef(sampleInput);
   const mergeAgent = def.phases.find((entry) => entry.id === 'merge-agent');
   assert.equal(mergeAgent.type, 'agent');
-  assert.deepEqual(mergeAgent.tools, ['bash', 'read', 'write', 'edit', 'intercom', 'ctx_read', 'ctx_grep', 'ctx_find', 'ctx_ls', 'ctx_shell', 'ffgrep', 'fffind']);
+  // Audit r10 F1 (fix-flow-contract-cleanup): trimmed to the resolvable child registry — the
+  // ctx/ff names never resolve there (only the fork's ctx_read/ctx_write/ctx_report/ctx_spawn
+  // plus the injected intercom); the verdict/expect contract below is untouched.
+  assert.deepEqual(mergeAgent.tools, ['bash', 'read', 'write', 'edit', 'intercom', 'ctx_read']);
   assert.equal(mergeAgent.model, sampleInput.mergeModel, 'merge agent uses mergeModel');
   assert.ok(mergeAgent.task.includes('top-level keys verdict (non-empty string), decisions (array), commit, conflicts, gates, pushed'),
     'the task text names the JSON verdict schema');
