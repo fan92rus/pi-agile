@@ -13,13 +13,30 @@ function git(cwd, args) {
   return r.stdout.trim();
 }
 
-function makeRepo(t) {
+// A repo that declares its own dependency setup, mirroring the fixture in tests/preflight-deps.test.mjs:
+// setup.sh installs a small package into node_modules and leaves a marker file, so a test can prove
+// setup ran (marker present) or did not run (marker absent). Committed on master, so every worktree
+// cut from the repo carries the script.
+const SETUP_OK = `#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p node_modules/dep
+printf '%s\\n' 'module.exports = 42;' > node_modules/dep/index.js
+printf '%s\\n' '{"name":"dep","main":"index.js"}' > node_modules/dep/package.json
+printf 'ran\\n' > .taskflow-setup-ran
+`;
+
+function makeRepo(t, { setupScript } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epic-prepare-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(repo);
   git(repo, ['init', '-q']);
   fs.writeFileSync(path.join(repo, 'a.txt'), 'base\n');
+  if (setupScript !== undefined) {
+    fs.mkdirSync(path.join(repo, '.taskflow'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.taskflow', 'setup.sh'), setupScript);
+    git(repo, ['add', '--', '.taskflow']);
+  }
   git(repo, ['add', '--', 'a.txt']);
   git(repo, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init']);
   return repo;
@@ -86,4 +103,83 @@ test('NIT: a registered-but-missing worktree directory fails with a named error,
   const r = run([repo, 'tf-epic/nit', wtDir], repo);
   assert.notEqual(r.status, 0);
   assert.match(r.out, /epic-worktree-unreadable/);
+});
+
+test('RESUME repairs a missing node_modules by running the committed .taskflow/setup.sh', (t) => {
+  const repo = makeRepo(t, { setupScript: SETUP_OK });
+  const branch = 'tf-epic/deps-repair';
+  const worktree = path.join(path.dirname(repo), 'epic-deps-repair').replaceAll('\\', '/');
+  assert.equal(run([repo, branch, worktree], repo).status, 0); // fresh prepare
+  // The fresh path installs nothing (unchanged contract): the epic worktree starts bare.
+  assert.equal(fs.existsSync(path.join(worktree, 'node_modules')), false);
+  const resumed = run([repo, branch, worktree], repo);
+  assert.equal(resumed.status, 0, resumed.out);
+  assert.match(resumed.out, /EPIC PREPARE RESUME/);
+  assert.ok(fs.existsSync(path.join(worktree, 'node_modules')),
+    'node_modules must exist after the repair (directory or junction)');
+  assert.ok(fs.existsSync(path.join(worktree, '.taskflow-setup-ran')),
+    'the committed setup.sh must have run in the worktree');
+  // Gate postcondition: the package the setup installed resolves from the epic worktree.
+  const probe = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(require("dep")))'],
+    { cwd: worktree, encoding: 'utf8' });
+  assert.equal(probe.stdout, '42', `dependency not resolvable from the worktree: ${probe.stderr}`);
+});
+
+const SETUP_FAIL = `#!/usr/bin/env bash
+set -euo pipefail
+echo "boom: simulated setup failure" >&2
+exit 7
+`;
+
+test('RESUME propagates a failing .taskflow/setup.sh as EPIC PREPARE FAIL', (t) => {
+  const repo = makeRepo(t, { setupScript: SETUP_FAIL });
+  const branch = 'tf-epic/deps-fail';
+  const worktree = path.join(path.dirname(repo), 'epic-deps-fail').replaceAll('\\', '/');
+  assert.equal(run([repo, branch, worktree], repo).status, 0);
+  const resumed = run([repo, branch, worktree], repo);
+  assert.notEqual(resumed.status, 0, 'a failing setup must not resume silently');
+  assert.match(resumed.out, /EPIC PREPARE FAIL/);
+  assert.match(resumed.out, /exit 7/, 'the failure detail must carry the setup exit code');
+  assert.match(resumed.out, /boom: simulated setup failure/, 'the failure detail must carry the setup output');
+});
+
+test('RESUME with an intact node_modules directory skips setup', (t) => {
+  const repo = makeRepo(t, { setupScript: SETUP_OK });
+  const branch = 'tf-epic/deps-intact';
+  const worktree = path.join(path.dirname(repo), 'epic-deps-intact').replaceAll('\\', '/');
+  assert.equal(run([repo, branch, worktree], repo).status, 0);
+  fs.mkdirSync(path.join(worktree, 'node_modules'), { recursive: true }); // dependencies already present
+  const resumed = run([repo, branch, worktree], repo);
+  assert.equal(resumed.status, 0, resumed.out);
+  assert.match(resumed.out, /EPIC PREPARE RESUME/);
+  assert.equal(fs.existsSync(path.join(worktree, '.taskflow-setup-ran')), false,
+    'setup must not run when node_modules is present');
+});
+
+test('RESUME treats a node_modules junction as present and skips setup',
+  { skip: process.platform !== 'win32' ? 'junctions are Windows-only' : false }, (t) => {
+  const repo = makeRepo(t, { setupScript: SETUP_OK });
+  const branch = 'tf-epic/deps-junction';
+  const worktree = path.join(path.dirname(repo), 'epic-deps-junction').replaceAll('\\', '/');
+  assert.equal(run([repo, branch, worktree], repo).status, 0);
+  const target = path.join(path.dirname(repo), 'nm-target');
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, path.join(worktree, 'node_modules'), 'junction');
+  const resumed = run([repo, branch, worktree], repo);
+  assert.equal(resumed.status, 0, resumed.out);
+  assert.match(resumed.out, /EPIC PREPARE RESUME/);
+  assert.equal(fs.existsSync(path.join(worktree, '.taskflow-setup-ran')), false,
+    'a junction counts as present: setup must not run');
+});
+
+test('RESUME tolerates a missing node_modules when the repo has no .taskflow/setup.sh', (t) => {
+  const repo = makeRepo(t); // no setup.sh committed
+  const branch = 'tf-epic/deps-no-setup';
+  const worktree = path.join(path.dirname(repo), 'epic-deps-no-setup').replaceAll('\\', '/');
+  assert.equal(run([repo, branch, worktree], repo).status, 0);
+  const resumed = run([repo, branch, worktree], repo);
+  assert.equal(resumed.status, 0, resumed.out);
+  assert.match(resumed.out, /EPIC PREPARE RESUME/);
+  assert.equal(fs.existsSync(path.join(worktree, 'node_modules')), false,
+    'no setup.sh: no dependency setup is attempted, the gap belongs to the gate phase');
 });

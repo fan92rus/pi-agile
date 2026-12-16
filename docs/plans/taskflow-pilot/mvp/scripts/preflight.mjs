@@ -658,7 +658,9 @@ function runToolEnv(bin) {
   const extra = [path.join(root, 'usr', 'bin'), path.join(root, 'mingw64', 'bin')];
   return { ...process.env, PATH: [...extra, process.env.PATH].filter(Boolean).join(';') };
 }
-const defaultRunTool = (tool, args, cwd, timeoutMs) => {
+// Exported for reuse: epic-prepare.mjs (RESUME dependency repair) runs the repo setup.sh through
+// the same Git-Bash resolution and PATH hardening instead of keeping a second spawn site.
+export const defaultRunTool = (tool, args, cwd, timeoutMs) => {
   const bin = resolveBash(tool);
   return spawnSync(bin, args, {
     cwd, encoding: 'utf8', shell: process.platform === 'win32' && bin === tool, windowsHide: true, timeout: timeoutMs,

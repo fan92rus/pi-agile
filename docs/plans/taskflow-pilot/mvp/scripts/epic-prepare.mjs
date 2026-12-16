@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { withLock } from './merge-lock.mjs';
+import { SETUP_TIMEOUT_MS, defaultRunTool } from './preflight.mjs';
 
 function run(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true });
@@ -53,6 +54,22 @@ try {
       throw new Error(`epic-worktree-branch-mismatch: ${epicWorktree} has '${current}' checked out, not '${epicBranch}'; refusing to adopt`);
     }
     const head = run(['rev-parse', `refs/heads/${epicBranch}`], repo);
+    // Resume-deps (epic-prepare-resume-deps): the adopted worktree may have lost node_modules
+    // (removed, never created, or cut before the junction-skip fix), and post-merge gates then die
+    // with ERR_MODULE_NOT_FOUND. Verify presence (directory, junction or symlink all count); when
+    // absent, repair via the repo's own .taskflow/setup.sh, which handles the junction-skip itself.
+    // A repo without the script is tolerated: the dependency gap belongs to the gate phase, not here.
+    if (!existsSync(path.join(epicWorktree, 'node_modules'))) {
+      const setupScript = path.join(epicWorktree, '.taskflow', 'setup.sh');
+      if (existsSync(setupScript)) {
+        const result = defaultRunTool('bash', [setupScript], epicWorktree, SETUP_TIMEOUT_MS);
+        if (result.error) throw new Error(`epic-resume-setup: could not run .taskflow/setup.sh in ${epicWorktree}: ${result.error.message}`);
+        if (result.status !== 0) {
+          const detail = [result.stdout, result.stderr].map((part) => String(part ?? '').trim()).filter(Boolean).join('\n');
+          throw new Error(`epic-resume-setup: .taskflow/setup.sh failed in ${epicWorktree} (exit ${result.status})${detail ? `:\n${detail}` : ' with no output; the script exited non-zero silently'}`);
+        }
+      }
+    }
     console.log(`EPIC PREPARE RESUME branch=${epicBranch} worktree=${epicWorktree} head=${head}`);
   } else if (!branchExists && !worktreeOwned) {
     // Fresh epic: create the ref and worktree under the prepare lock.
