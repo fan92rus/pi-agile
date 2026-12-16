@@ -69,12 +69,13 @@ try {
     }
     const evidence = collectRedLeaves(repo, runId);
     if (evidence.scanned === 0) {
-      // se8c remainder N1: absence of leaf gate evidence is an export failure, not a green run.
-      // Warn loudly by name — the results dir scanned, the expected run-scoped artifact pattern and
-      // the run id — but still land: stalling the epic landing on an export failure is worse.
+      // se8c remainder N1 + owner 2026-12-16: absence of leaf gate evidence is EXPECTED now that
+      // post-merge-gate is disabled in the def — it is neither an export failure nor a green-run
+      // claim. Warn loudly by name (results dir, artifact pattern, run id) but still land: stalling
+      // the epic landing on absent optional evidence is worse.
       const resultsDir = path.join(repo, '.pi', 'taskflows', 'results');
       const pattern = runId ? `*.${runId}.post-merge-gate.json` : '*.post-merge-gate.json';
-      console.error(`EPIC LAND WARNING: no leaf gate evidence exported for run ${runId || '(unset)'}; proceeding without the red-leaf guard. Scanned ${resultsDir} for ${pattern} — absence means an export failure, so the landing is NOT stalled on it`);
+      console.error(`EPIC LAND WARNING: no leaf gate evidence exported for run ${runId || '(unset)'}; proceeding without the red-leaf guard. Scanned ${resultsDir} for ${pattern} — absence is expected with post-merge-gate disabled in the def (owner 2026-12-16), so the landing is NOT stalled on it`);
     }
     if (evidence.red.length) throw new Error(`epic-land: refusing to land red leaf evidence: ${evidence.red.join(', ')}`);
     // Operator WIP window around the landing merge, same containment as focus-merge: incidental

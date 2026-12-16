@@ -184,12 +184,12 @@ export function isLiveCampaignRun(run: { status: string; flowName: string; detac
   return run.flowName.startsWith("agile-campaign-") && isLiveDetachedRun(run);
 }
 
-/** Flow-name prefix of the isolated worktree launches: the ten-phase `agile-focus-worktree` def
+/** Flow-name prefix of the isolated worktree launches: the eight-phase `agile-focus-worktree` def
  *  and its `agile-focus-worktree-focus-only` variant both carry it; the base `agile-focus` flow
  *  never does, so a direct base launch stays distinguishable from a worktree launch. */
 export const FOCUS_WORKTREE_FLOW_PREFIX = "agile-focus-worktree";
 
-/** True for the saved worktree flows (both the ten-phase def and the focus-only variant). */
+/** True for the saved worktree flows (both the eight-phase def and the focus-only variant). */
 export function isFocusWorktreeFlow(flowName: unknown): boolean {
   return typeof flowName === "string" && flowName.startsWith(FOCUS_WORKTREE_FLOW_PREFIX);
 }

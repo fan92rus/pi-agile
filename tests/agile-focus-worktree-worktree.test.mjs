@@ -354,8 +354,10 @@ test('failure hooks retain the worktree and the flow wiring stays text-only', as
   assert.deepEqual(phase('focus').with, expectedWith, 'exactly seven nested bindings');
   assert.deepEqual(Object.keys(phase('focus').with).sort(), Object.keys(baseFlow.args).sort());
   assert.equal(phase('focus').cwd, '{args.worktreeCwd}');
-  assert.equal(phase('post-merge-gate').cwd, '{args.repoCwd}');
-  assert.ok(phase('post-merge-gate').run.includes(`TF_MVP_GATE_COMMAND={args.gateCommand}`), 'repo-cwd gate gets the same command');
+  assert.ok(!phase('post-merge-gate'), 'owner 2026-12-16: the post-merge-gate phase is disabled in the def');
+  assert.ok(!phase('worktree-gate'), 'owner 2026-12-16: the worktree-gate phase is removed from the def');
+  assert.equal(phase('br-owner').cwd, '{args.repoCwd}');
+  assert.ok(phase('br-owner').run.includes(`TF_MVP_REPO={args.repoCwd}`), 'the repo-cwd phases keep the repo pointer');
   const hook = def.hooks.onFail[0];
   assert.equal(hook.type, 'command');
   assert.equal(hook.timeoutMs, 60000);

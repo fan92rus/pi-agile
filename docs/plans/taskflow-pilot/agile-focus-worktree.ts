@@ -51,7 +51,7 @@ export interface WorktreeFocusDefInput {
 
 const phaseRunner = fileURLToPath(new URL("./mvp/scripts/phase-runner.mjs", import.meta.url)).replaceAll("\\", "/");
 
-/** Build the ten-phase `agile-focus-worktree` def. Portable: cwd/branch/lock are `{args.X}`. */
+/** Build the eight-phase `agile-focus-worktree` def. Portable: cwd/branch/lock are `{args.X}`. */
 export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
   const script = (id: string, phaseName: string, cwd: string, env: string[], timeout?: number) => ({
     id,
@@ -74,7 +74,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
       repoCwd: { type: "path", description: "Absolute repository root where master and the merge lock live" },
       worktreeCwd: { type: "path", description: "Absolute worktree path used by focus, merge-agent and focus-merge" },
       blockerDir: { description: "Absolute blocker mirror path under the worktree" },
-      gateCommand: { description: "Full gate command, in the worktree for focus and on master after merge" },
+      gateCommand: { description: "Full gate command, run in-round inside focus; the leaf pipeline carries no post-merge gate (owner 2026-12-16)" },
       openspecSlug: { type: "string", default: "", description: "OpenSpec change slug bound to the nested flow" },
       taskText: { type: "string", required: true, description: "Caller-supplied requirement text bound to the nested flow" },
       flowSource: { type: "string", required: true, description: "Absolute path to the source agile-focus.json" },
@@ -112,18 +112,10 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         output: "json",
         dependsOn: ["worktree-prepare"],
       },
-      // worktree-gate-before-merge: the launch-bound full gate command runs HERE, inside the leaf
-      // worktree, before any merge activity — a red suite is discovered before the merge decision
-      // instead of by the post-merge gate on master. Deliberately NOT marked optional (taskflow-core
-      // schema default false): the failure aborts the run, so focus-merge never lands unverified
-      // work, and the onFail hook keeps the worktree plus the gate log. It takes no merge lock:
-      // it verifies the leaf tree, not the repository.
-      script("worktree-gate", "worktree-gate", "{args.worktreeCwd}", [
-        `TF_MVP_TASK_ID={args.issue}`,
-        `TF_MVP_REPO={args.repoCwd}`,
-        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
-        `TF_MVP_GATE_COMMAND={args.gateCommand}`,
-      ], 1_800_000),
+      // owner 2026-12-16: worktree-gate REMOVED. The full suite already runs in-round inside
+      // focus (work-review owns the single full run) on the same tree minutes earlier; the
+      // duplicate pre-merge gate cost 13-18 min per leaf under load and caught nothing the
+      // round gate missed. The phase-runner worktree-gate mode stays for manual runs.
       {
         id: "merge-agent",
         type: "agent",
@@ -149,7 +141,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         onBlock: "retry",
         retry: { max: 3 },
         dependsOn: ["focus"],
-        task: "You decide every textual and semantic conflict for issue {args.issue} inside {args.worktreeCwd}. Inspect the focus result at {steps.focus.output}. BEFORE composing your verdict, sync your branch with the merge target: find the target branch (the epic branch tf-epic/<id> when args.epicBranch is set, else master), run `git -C {args.worktreeCwd} rebase <target>`; on conflict resolve it yourself inside the worktree, commit the resolution and record EVERY resolved file in decisions[] with its evidence — that record IS your hand-off to the runtime. If a conflict cannot be safely resolved, return verdict \"blocked\" naming the files in decisions: focus-merge REFUSES the merge on a blocked verdict and fails the phase with your evidence — never land unreviewed work. First compose your JSON verdict object with top-level keys verdict (non-empty string), decisions (array), commit, conflicts, gates, pushed. EVERY decisions element MUST be an object with `file` (a non-empty string: the worktree-relative path of the file the resolution applies to) and `evidence` (a non-empty string: why the resolution is correct); never substitute your own key names. The runtime consumes your returned verdict JSON directly; ALSO write that same object to .taskflow-mvp/focus-merge-decisions.json as evidence export only — an unparsed mismatch there never fails the phase. focus-merge enforces only a non-empty string verdict and a decisions array whose elements carry non-empty `file` and `evidence`; key order does not matter and extra keys are ignored. Minimal valid shape: {\"verdict\":\"resolved\",\"decisions\":[{\"file\":\"docs/example.md\",\"evidence\":\"reason\"}],\"commit\":\"\",\"conflicts\":0,\"gates\":\"pending\",\"pushed\":false}. Never mutate master, never call br directly, and never push. You may consult the launching session with intercom, but you must not wait for an answer or delegate the verdict; this session has no escalation channel — record unresolved questions as decisions with evidence: record your own decision with evidence even if no answer arrives. The gate command {args.gateCommand} already ran in this worktree before you: its result is {steps.worktree-gate.output} with the status, exit code and pass/fail counts — a red gate aborts the run before this phase, so read it as evidence and never re-run it. The same command runs once more after the merge on the verified master commit through the post-merge-gate phase; neither run is executed by you. Tool choice at every stage: read file contents with ctx_read instead of read/cat/head/tail; search content and paths with grep/find via bash; run commands with bash; edit existing files with edit.",
+        task: "You decide every textual and semantic conflict for issue {args.issue} inside {args.worktreeCwd}. Inspect the focus result at {steps.focus.output}. BEFORE composing your verdict, sync your branch with the merge target: find the target branch (the epic branch tf-epic/<id> when args.epicBranch is set, else master), run `git -C {args.worktreeCwd} rebase <target>`; on conflict resolve it yourself inside the worktree, commit the resolution and record EVERY resolved file in decisions[] with its evidence — that record IS your hand-off to the runtime. If a conflict cannot be safely resolved, return verdict \"blocked\" naming the files in decisions: focus-merge REFUSES the merge on a blocked verdict and fails the phase with your evidence — never land unreviewed work. First compose your JSON verdict object with top-level keys verdict (non-empty string), decisions (array), commit, conflicts, gates, pushed. EVERY decisions element MUST be an object with `file` (a non-empty string: the worktree-relative path of the file the resolution applies to) and `evidence` (a non-empty string: why the resolution is correct); never substitute your own key names. The runtime consumes your returned verdict JSON directly; ALSO write that same object to .taskflow-mvp/focus-merge-decisions.json as evidence export only — an unparsed mismatch there never fails the phase. focus-merge enforces only a non-empty string verdict and a decisions array whose elements carry non-empty `file` and `evidence`; key order does not matter and extra keys are ignored. Minimal valid shape: {\"verdict\":\"resolved\",\"decisions\":[{\"file\":\"docs/example.md\",\"evidence\":\"reason\"}],\"commit\":\"\",\"conflicts\":0,\"gates\":\"pending\",\"pushed\":false}. Never mutate master, never call br directly, and never push. You may consult the launching session with intercom, but you must not wait for an answer or delegate the verdict; this session has no escalation channel — record unresolved questions as decisions with evidence: record your own decision with evidence even if no answer arrives. The full gate already ran in-round inside the focus flow (work-review owns the single full run); its verdict artifact is {args.worktreeCwd}/.taskflow-mvp/gate-verdict.json — read it with the read tool as evidence and never re-run the gate. After the merge no gate runs (owner decision 2026-12-16: post-merge-gate disabled); a broken merge surfaces at the next leaf's in-round gate. Tool choice at every stage: read file contents with read (the child ctx_read only resolves blackboard keys, it cannot open files); search content and paths with grep/find via bash; run commands with bash; edit existing files with edit.",
       },
       script("focus-merge", "focus-merge", "{args.worktreeCwd}", [
         `TF_MVP_TASK_ID={args.issue}`,
@@ -162,26 +154,15 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
         // model writing its own shape to the file instead of the pinned verdict object.
         `TF_MVP_DECISIONS_JSON={steps.merge-agent.json}`,
       ].filter((entry) => entry !== ''), 1_800_000),
-      script("post-merge-gate", "post-merge-gate", "{args.repoCwd}", [
-        `TF_MVP_TASK_ID={args.issue}`,
-        `TF_MVP_REPO={args.repoCwd}`,
-        `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
-        // Epic campaigns merge into the epic branch in the epic worktree, not base master: the
-        // post-merge gate must verify the handoff SHA there (same pointer focus-merge merges to).
-        input.epicBranch ? `TF_MVP_MERGE_REPO={args.epicWorktree}` : '',
-        // audit r10 A-F2: the epic gate READS the epic worktree while sibling leaf merges WRITE
-        // into it, so it holds the same per-epic merge lock focus-merge binds — the master lock
-        // does not serialize that read. epicPath resolves from TF_MVP_MERGE_REPO, so the gate
-        // reads no base-repo worktree metadata the master lock would protect.
-        input.epicBranch ? `TF_MVP_MERGE_LOCK={args.epicLock}` : `TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock`,
-        `TF_MVP_GATE_COMMAND={args.gateCommand}`,
-      ].filter((entry) => entry !== ''), 1_800_000),
+      // owner 2026-12-16: post-merge-gate DISABLED - after the merge the tree is assumed good;
+      // a broken merge surfaces at the next leaf's in-round gate. The phase-runner post-merge-gate
+      // mode and the epic-land evidence export stay for manual runs and historical artifacts.
       script("br-owner", "br-owner", "{args.repoCwd}", [
         `TF_MVP_TASK_ID={args.issue}`,
         `TF_MVP_REPO={args.repoCwd}`,
         `TF_MVP_WORKTREE_CWD={args.worktreeCwd}`,
         // Epic campaigns merge into the epic branch in the epic worktree: br-owner must validate the
-        // handoff SHA there, not against base HEAD (same pointer focus-merge/post-merge-gate use).
+        // handoff SHA there, not against base HEAD (same pointer focus-merge uses).
         input.epicBranch ? `TF_MVP_MERGE_REPO={args.epicWorktree}` : '',
         `TF_MVP_ALLOW_NO_WORK=${input.allowNoWork === true ? 1 : 0}`,
         `TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock`,
@@ -239,7 +220,7 @@ export function buildAgileFocusWorktreeDef(input: AgileFocusWorktreeDefInput) {
 
 /**
  * Additive focus-only def for a detached `taskflow action=run` launch today.
- * Portable like the ten-phase def: cwd/branch are `{args.X}` references.
+ * Portable like the eight-phase def: cwd/branch are `{args.X}` references.
  */
 export function buildWorktreeFocusDef(input: WorktreeFocusDefInput) {
   const script = (id: string, phaseName: string, cwd: string, env: string[], timeout?: number) => ({
@@ -310,7 +291,7 @@ export function buildWorktreeFocusDef(input: WorktreeFocusDefInput) {
     ].map((phase, index, phases) => index === 0
       ? { ...phase, dependsOn: [] }
       : { ...phase, dependsOn: [phases[index - 1].id] }),
-    // Same retention contract as the ten-phase def. No run id is bound here: detached runs take
+    // Same retention contract as the eight-phase def. No run id is bound here: detached runs take
     // TF_MVP_RUN_ID from the phase-runner derivation of TASKFLOW_DETACHED_CONTROL_RUN_ID (an
     // explicit binding always wins); non-detached calls keep the scripts' documented legacy
     // fallback (cleanup.mjs legacyBlocks).

@@ -39,7 +39,7 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    must pre-seed it from the shipped `docs/plans/taskflow-pilot/agile-focus.json` (or run one focus flow
    first). There is no auto-ensure at install/launch — satisfy this precondition before launching a
    campaign (br pi-agile-worktree-impl-k2eg.16, documented-precondition option).
-6. **The saved `agile-focus-worktree` def is portable — no per-launch regeneration.** The ten-phase
+6. **The saved `agile-focus-worktree` def is portable — no per-launch regeneration.** The eight-phase
    def declares `repoCwd`/`worktreeCwd` as `type: path` args and uses `{args.repoCwd}`/`{args.worktreeCwd}`
    as phase cwds, so one saved copy runs for any issue and repo; launch values are passed as args, not
    baked into the def. The campaign path (`agile_run action=start`) embeds the def inline (baking the
@@ -58,9 +58,11 @@ br boundary gate, and any other value fails the phase naming `TF_MVP_PUSH`.
 
 The worktree path is the saved `agile-focus-worktree` flow, built by `buildAgileFocusWorktreeDef`
 in `docs/plans/taskflow-pilot/agile-focus-worktree.ts`. Its locked phase order is
-`worktree-prepare → focus → worktree-gate → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`,
-with `focus`, `worktree-gate`, `merge-agent` and `focus-merge` running in `worktreeCwd` and the other six phases
-(`worktree-prepare` included) running in `repoCwd`. Its fifteen arguments are:
+`worktree-prepare → focus → merge-agent → focus-merge → br-owner → br-export → report → cleanup`,
+with `focus`, `merge-agent` and `focus-merge` running in `worktreeCwd` and the other five phases
+(`worktree-prepare` included) running in `repoCwd`. Owner decision 2026-12-16: `worktree-gate`
+and `post-merge-gate` are removed from the pipeline (the in-round work-review gate is the single
+full run; after the merge the tree is assumed good); their phase-runner modes remain for manual runs. Its fifteen arguments are:
 
 ```text
 issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,

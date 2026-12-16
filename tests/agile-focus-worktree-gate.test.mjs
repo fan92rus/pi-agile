@@ -181,33 +181,28 @@ const def = buildAgileFocusWorktreeDef(defInput);
 const ids = def.phases.map((entry) => entry.id);
 const phase = (id) => def.phases.find((entry) => entry.id === id);
 
-test('the worktree gate sits between focus and the merge decision as a non-optional script phase', () => {
-  const gateIndex = ids.indexOf('worktree-gate');
-  assert.ok(gateIndex > 0, 'the def carries a worktree-gate phase');
-  assert.equal(ids[gateIndex - 1], 'focus', 'the gate follows the focus stage');
-  assert.equal(ids[gateIndex + 1], 'merge-agent', 'the gate precedes the merge decision');
-  const gate = phase('worktree-gate');
-  assert.equal(gate.type, 'script');
-  assert.deepEqual(gate.dependsOn, ['focus'], 'the gate depends on focus through the linear chain');
-  assert.equal(gate.cwd, '{args.worktreeCwd}', 'the gate runs in the leaf worktree');
-  assert.equal(typeof gate.timeout, 'number', 'the phase declares an explicit timeout');
-  assert.ok(gate.timeout >= 60000, 'the timeout is above the engine default 600 s, like the other gate');
-  assert.deepEqual(gate.run.slice(0, 3), ['node', slash(phaseRunner), 'worktree-gate'], 'the gate runs through the phase-runner adapter');
-  assert.ok(gate.run.includes('TF_MVP_GATE_COMMAND={args.gateCommand}'), 'the gate command is the launch-bound arg');
-  assert.ok(gate.run.includes(`TF_MVP_WORKTREE_CWD={args.worktreeCwd}`), 'the gate is told which worktree to verify');
-  assert.ok(!gate.run.some((part) => part.startsWith('TF_MVP_MERGE_LOCK=')), 'the gate takes no merge lock: it runs inside the leaf');
-  // The blocking contract: no `optional` flag means a failure aborts the run (schema default false),
-  // so a red gate stops the chain before merge-agent and focus-merge.
-  assert.ok(!('optional' in gate), 'the gate phase is not marked optional');
-  assert.notEqual(gate.id, 'work-gates', 'the id must not collide with the nested base flow phase');
+test('the worktree-gate phase is absent from the def (owner 2026-12-16); the phase-runner mode survives for manual runs', () => {
+  assert.ok(!ids.includes('worktree-gate'), 'the def carries no worktree-gate phase');
+  const mergeIndex = ids.indexOf('merge-agent');
+  assert.equal(ids[mergeIndex - 1], 'focus', 'the merge decision follows the focus stage directly');
+  const mergeAgent = phase('merge-agent');
+  assert.deepEqual(mergeAgent.dependsOn, ['focus'], 'the merge decision depends on focus through the linear chain');
+  // The phase-runner mode is kept for manual runs: the mode script still exists and the runner
+  // resolves modes by filename (worktree-gate.mjs), so `node phase-runner.mjs worktree-gate ...`
+  // keeps working for operators.
+  assert.ok(existsSync(path.join(slash(scripts), 'worktree-gate.mjs')), 'phase-runner keeps the worktree-gate mode script for manual runs');
+  const runner = readFileSync(slash(phaseRunner), 'utf8');
+  assert.ok(runner.includes('scriptPath'), 'phase-runner resolves modes by filename (generic dispatch)');
 });
 
-test('the merge decision is made with the gate numbers in view', () => {
+test('the merge decision reads the in-round verdict artifact, no pre-merge gate binding', () => {
   const mergeAgent = phase('merge-agent');
-  assert.ok(mergeAgent.dependsOn.includes('worktree-gate'), 'the merge decision waits for the gate');
-  assert.match(mergeAgent.task, /\{steps\.worktree-gate\.output\}/, 'the merge-agent prompt binds the gate output');
-  assert.doesNotMatch(mergeAgent.task, /runs later on the verified master commit, not by you\./, 'the stale "the gate runs later" sentence is gone');
-  assert.match(mergeAgent.task, /post-merge-gate/, 'the post-merge gate is still named as the later check on the merged commit');
+  assert.ok(mergeAgent.dependsOn.includes('focus'), 'the merge decision follows the focus stage');
+  assert.doesNotMatch(mergeAgent.task, /\{steps\.worktree-gate\.output\}/, 'no inert pre-merge gate binding');
+  assert.match(mergeAgent.task, /gate-verdict\.json/, 'the merge-agent prompt binds the in-round verdict artifact');
+  assert.doesNotMatch(mergeAgent.task, /ctx_read instead of read/, 'no instruction to read files with the blackboard-only ctx_read');
+  assert.match(mergeAgent.task, /read it with the read tool as evidence/, 'the verdict artifact is read with the native read tool');
+  assert.match(mergeAgent.task, /post-merge-gate disabled/, 'the disabled post-merge gate is stated as the owner decision');
 });
 
 // Requirement 3, scenario "Artifact readable for reporting": the gate artifact lives in the same
@@ -231,6 +226,6 @@ test('the gate artifact stays readable for the reporting phase', (t) => {
   assert.match(reportSource, /const root = process\.env\.TF_MVP_WORKTREE_CWD \|\| process\.cwd\(\);/, 'report.mjs roots at TF_MVP_WORKTREE_CWD');
   assert.match(reportSource, /const dir = join\(root, '\.taskflow-mvp'\);/, 'report.mjs reads the .taskflow-mvp artifact directory');
   assert.ok(phase('report').run.includes('TF_MVP_WORKTREE_CWD={args.worktreeCwd}'), 'the def tells the report phase which worktree holds the artifact');
-  assert.ok(ids.indexOf('report') > ids.indexOf('worktree-gate'), 'the report phase runs after the gate');
+  assert.ok(ids.indexOf('report') > ids.indexOf('focus-merge'), 'the report phase runs after the merge');
   assert.ok(ids.indexOf('cleanup') > ids.indexOf('report'), 'cleanup runs after the report, so the artifact is still on disk when it is read');
 });

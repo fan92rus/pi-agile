@@ -170,40 +170,40 @@ The system MUST derive `TF_MVP_RUN_ID` from `TASKFLOW_DETACHED_CONTROL_RUN_ID` i
 - **WHEN** neither a detached control run id nor an explicit `TF_MVP_RUN_ID` is present
 - **THEN** the phase keeps the existing unknown-run/legacy fallback and no new error is introduced
 
-### Requirement: Post-merge gate is SHA-bound
+### Requirement: Post-merge gate is a manual mode, not a leaf pipeline phase
 
-The system MUST run the full gate on the exact merged master SHA exactly once per moved-main run, before br close. When the merge did not move main (handoff SHA equals the prepare-time base SHA), the gate MUST skip the full gate, record `status: "skipped"` with reason `main-not-moved`, and succeed without running the gate command. When main moved, the gate MUST run under a gate lock separate from the merge lock, retrying within a bounded attempt cap.
+The leaf pipeline MUST NOT carry a post-merge gate phase (owner decision 2026-12-16): after the merge the tree is assumed good and a broken merge surfaces at the next leaf's in-round gate; the single full gate run lives in-round inside focus. The phase-runner post-merge-gate mode remains for manual runs and keeps its SHA-bound behavior (gate lock, main-not-moved skip, bounded retries).
 
-#### Scenario: Gate passes
+#### Scenario: Manual gate passes
 
-- **WHEN** the full gate passes on the verified merge commit of a moved-main run
-- **THEN** the boundary may close the issue and the leaf result records that SHA
+- **WHEN** the manual post-merge-gate mode is run and the full gate passes on the verified merge commit of a moved-main run
+- **THEN** the leaf result may record that SHA
 - **AND** the gate command ran exactly once against that merged SHA
 
-#### Scenario: Gate runs concurrently
+#### Scenario: Manual gate runs concurrently
 
-- **WHEN** another leaf attempts to merge while the post-merge gate is running
-- **THEN** it waits on the same merge lock and cannot change the SHA under the running gate
+- **WHEN** another merge attempt happens while a manual post-merge gate is running
+- **THEN** the merge waits on the same merge lock and cannot change the SHA under the running gate
 - **AND** concurrent gate runs against one repository serialize on the gate lock separate from the merge lock
 
-#### Scenario: Gate is skipped when the merge did not move main
+#### Scenario: Manual gate is skipped when the merge did not move main
 
 - **WHEN** the merge handoff SHA equals the prepare-time base SHA stamped at worktree preparation
-- **THEN** the gate command runs zero times, the phase succeeds, and the gate artifact records `status: "skipped"` with reason `main-not-moved`
+- **THEN** the manual gate command runs zero times, the mode succeeds, and the gate artifact records `status: "skipped"` with reason `main-not-moved`
 
 #### Scenario: Missing base evidence fails safe
 
-- **WHEN** the prepare-time base SHA file is missing or empty when the gate phase runs
-- **THEN** the gate phase runs the full gate on the merged SHA instead of skipping
+- **WHEN** the prepare-time base SHA file is missing or empty when the manual gate mode runs
+- **THEN** the manual mode runs the full gate on the merged SHA instead of skipping
 
 #### Scenario: Bounded retries on a red gate
 
-- **WHEN** the gate command exits non-zero on a moved-main run
-- **THEN** the phase retries within a bounded attempt cap of 3 attempts total and then fails naming the gate exit status, keeps the gate log, and writes no success artifact
+- **WHEN** the gate command exits non-zero on a moved-main manual run
+- **THEN** the mode retries within a bounded attempt cap of 3 attempts total and then fails naming the gate exit status, keeps the gate log, and writes no success artifact
 
 ### Requirement: Issue close stays behind the boundary
 
-The system MUST close the br issue in a dedicated boundary phase only after the merge commit exists, is a real merge commit, is an ancestor of master and the post-merge gate phase succeeded — either gated green on the merged SHA or explicitly skipped because the merge did not move main.
+The system MUST close the br issue in a dedicated boundary phase only after the merge commit exists, is a real merge commit and is an ancestor of master. The post-merge gate is not a boundary condition (owner decision 2026-12-16); when the manual mode was run for the leaf, its success remains supporting evidence only.
 
 #### Scenario: Valid merge commit
 
@@ -217,7 +217,7 @@ The system MUST close the br issue in a dedicated boundary phase only after the 
 
 #### Scenario: Skipped gate still requires a real merge commit
 
-- **WHEN** the gate was skipped because the merge did not move main and the handoff is not a two-parent merge commit
+- **WHEN** the manual gate was skipped because the merge did not move main and the handoff is not a two-parent merge commit
 - **THEN** the boundary refuses to close exactly as before, without acquiring the repository merge lock
 
 ### Requirement: Leaf result and decision artifacts survive cleanup

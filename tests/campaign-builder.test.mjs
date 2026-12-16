@@ -61,7 +61,7 @@ const phaseIds = (leaf) => leaf.def.phases.map((phase) => phase.id);
 const phaseById = (leaf, id) => leaf.def.phases.find((phase) => phase.id === id);
 
 test('the worktree path binds the campaign run id to leaf artifact phases and skips legacy resume', async () => {
-  const worktreePhases = ['worktree-prepare', 'focus', 'worktree-gate', 'merge-agent', 'focus-merge', 'post-merge-gate', 'br-owner', 'br-export', 'report', 'cleanup'];
+  const worktreePhases = ['worktree-prepare', 'focus', 'merge-agent', 'focus-merge', 'br-owner', 'br-export', 'report', 'cleanup'];
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'campaign-runid-'));
   try {
     // A stamped checkpoint must NOT truncate the new path: resume is a legacy inline-leaf feature.
@@ -435,11 +435,11 @@ test('writeCampaignReport reads the exported leaf artifact with its four fields 
 // invariants the migration must preserve: leaf-* phase ids, notes, dependency order, result fields.
 
 const WORKTREE_PHASE_IDS = [
-  'worktree-prepare', 'focus', 'worktree-gate', 'merge-agent', 'focus-merge',
-  'post-merge-gate', 'br-owner', 'br-export', 'report', 'cleanup',
+  'worktree-prepare', 'focus', 'merge-agent', 'focus-merge',
+  'br-owner', 'br-export', 'report', 'cleanup',
 ];
 
-test('each campaign leaf is an agile-focus-worktree outer def with the ten worktree phases', async () => {
+test('each campaign leaf is an agile-focus-worktree outer def with the eight worktree phases', async () => {
   const fx = fixture([row('T-a', { description: 'Files: a.ts\nAcceptance: implement T-a' })]);
   const { def } = await fx.build({ tasks: ['T-a'] }, { mergeModel: 'merge/a' });
   const leaf = leaves(def)[0];

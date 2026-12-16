@@ -16,7 +16,7 @@ if (missing.length) {
   process.exit(1);
 }
 
-// Derived from the base repo, never from the def: both focus-only and ten-phase wrappers
+// Derived from the base repo, never from the def: both focus-only and eight-phase wrappers
 // share this lock without adding a token to the pinned worktree-prepare env contract.
 const prepareLock = path.join(env.TF_MVP_REPO, '.git', 'tf-workspace-prepare.lock');
 // The base a leaf worktree is cut from: for an epic campaign that is the epic branch (TF_MVP_BASE_REF);

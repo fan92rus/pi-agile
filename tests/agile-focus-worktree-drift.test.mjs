@@ -72,7 +72,7 @@ const directiveHits = (label, task) => {
 test("saved user-scope worktree flow does not drift from the builder (phase set/order, agent tools, prompt wording)", () => {
   const saved = JSON.parse(readFileSync(savedWorktreeFlowPath(), "utf8"));
   const def = buildAgileFocusWorktreeDef(buildInput);
-  // Phase set and order: the stale copy missed worktree-gate (nine phases vs ten).
+  // Phase set and order: the stale copy missed worktree-gate (nine phases vs eight).
   assert.deepEqual(saved.phases.map((entry) => entry.id), def.phases.map((entry) => entry.id),
     "phase set/order drift: saved worktree copy vs builder");
   // Agent tool lists and prompt wording (the tool-choice guidance is part of the task string).

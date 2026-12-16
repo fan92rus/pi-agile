@@ -26,6 +26,13 @@ for `pi --model` (extensions/pi-agile/model-check.ts).
 (workers + reviewers together). This overrides the global 2-per-model cap for this model only —
 a full fan-out of a campaign (workers and their reviewers) may run concurrently.
 
+**gpt-* models are banned in every delegation (owner 2026-12-16, re-confirmed after an incident):**
+a taskflow `reviewer` role resolved to `gpt-6.2-sol` by default and ran a review before the ban was
+caught. Any delegation — taskflow agent/role defaults, modelRoles, campaign work/review models —
+that resolves to a `gpt-*` model must be stopped (kill the run tree) and relaunched with an
+explicit `model: vllm-router/qwen4-35b-a3b`. Never rely on agent defaults or role resolution for
+model choice; check what the child actually ran on and stop it when it is gpt.
+
 **Simple taskflow launches:** a simple one-off flow runs with an inline `define` — no flow-file
 save (`action=save`) and no separate `verify` pass; those extra round-trips are for reusable or
 multi-phase flows only. Do not pay validation requests for single-shot launches.

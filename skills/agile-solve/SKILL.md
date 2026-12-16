@@ -176,13 +176,15 @@ warning'и analyze (0 error), которые шумят на каждом leaf-m
 ослабило бы гейт во всех репо сразу.
 
 Worktree-вариант — дефы из `docs/plans/taskflow-pilot/agile-focus-worktree.ts`: полный
-`agile-focus-worktree` (десять фаз) и `agile-focus-worktree-focus-only` (три фазы
+`agile-focus-worktree` (восемь фаз) и `agile-focus-worktree-focus-only` (три фазы
 `worktree-prepare → focus → cleanup`, success-cleanup сохраняет worktree с причиной
 `focus-success-pending-integration`). Базовый `agile-focus` подключается через `flow { use }` и
 остаётся шестифазным и без worktree. Порядок фаз полного дефа:
-`worktree-prepare → focus → worktree-gate → merge-agent → focus-merge → post-merge-gate → br-owner → br-export → report → cleanup`;
-`focus`, `worktree-gate`, `merge-agent` и `focus-merge` работают в `worktreeCwd`, остальные шесть фаз (включая
-`worktree-prepare`) — в `repoCwd`. Контракт аргументов полного дефа (15):
+`worktree-prepare → focus → merge-agent → focus-merge → br-owner → br-export → report → cleanup`;
+`focus`, `merge-agent` и `focus-merge` работают в `worktreeCwd`, остальные пять фаз (включая
+`worktree-prepare`) — в `repoCwd`. Решение владельца 2026-12-16: фазы `worktree-gate` и
+`post-merge-gate` из пайплайна убраны (единственный полный прогон набора — in-round у work-review;
+после мерджа дерево считается годным); режимы phase-runner для них сохранены для ручных прогонов. Контракт аргументов полного дефа (15):
 
 ```text
 issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,

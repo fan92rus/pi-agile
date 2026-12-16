@@ -43,8 +43,8 @@ test("the merge-agent verdict wording matches the parser contract", () => {
 });
 
 const EXPECTED_IDS = [
-  "worktree-prepare", "focus", "worktree-gate", "merge-agent", "focus-merge",
-  "post-merge-gate", "br-owner", "br-export", "report", "cleanup",
+  "worktree-prepare", "focus", "merge-agent", "focus-merge",
+  "br-owner", "br-export", "report", "cleanup",
 ];
 const BASE_IDS = ["plan-author", "plan-review", "work-author", "work-gates", "work-review", "persist-verdict", "final"];
 const EXPECTED_ARGS = [
@@ -61,10 +61,10 @@ const EXPECTED_WITH = {
   openspecSlug: "{args.openspecSlug}",
   flowSource: "{args.flowSource}",
 };
-const WORKTREE_CWD_IDS = ["focus", "worktree-gate", "merge-agent", "focus-merge"];
-const REPO_CWD_IDS = ["worktree-prepare", "post-merge-gate", "br-owner", "br-export", "report", "cleanup"];
+const WORKTREE_CWD_IDS = ["focus", "merge-agent", "focus-merge"];
+const REPO_CWD_IDS = ["worktree-prepare", "br-owner", "br-export", "report", "cleanup"];
 
-test("agile-focus-worktree has ten locked phases and composes one saved base flow", () => {
+test("agile-focus-worktree has eight locked phases and composes one saved base flow", () => {
   assert.equal(def.name, "agile-focus-worktree");
   assert.deepEqual(def.phases.map((entry) => entry.id), EXPECTED_IDS);
   for (const [index, id] of EXPECTED_IDS.entries()) {
@@ -102,18 +102,18 @@ test("nested with binds every current base-flow arg with worktreeCwd as issueCwd
 test("script phases use the existing phase-runner and carry the merge lock where required", () => {
   const scripts = def.phases.filter((entry) => entry.type === "script");
   assert.deepEqual(scripts.map((entry) => entry.id), [
-    "worktree-prepare", "worktree-gate", "focus-merge", "post-merge-gate", "br-owner", "br-export", "report", "cleanup",
+    "worktree-prepare", "focus-merge", "br-owner", "br-export", "report", "cleanup",
   ]);
   const planned = {
-    "worktree-prepare": "workspace-prepare", "worktree-gate": "worktree-gate", "focus-merge": "focus-merge",
-    "post-merge-gate": "post-merge-gate", "br-owner": "br-owner", "br-export": "br-export", "report": "report", "cleanup": "cleanup",
+    "worktree-prepare": "workspace-prepare", "focus-merge": "focus-merge",
+    "br-owner": "br-owner", "br-export": "br-export", "report": "report", "cleanup": "cleanup",
   };
   for (const entry of scripts) {
     assert.equal(entry.run[0], "node", `${entry.id}: direct node invocation`);
     assert.equal(entry.run[1], phaseRunner, `${entry.id}: existing phase-runner adapter`);
     assert.equal(entry.run[2], planned[entry.id], `${entry.id}: planned phase name`);
   }
-  for (const id of ["focus-merge", "post-merge-gate"]) {
+  for (const id of ["focus-merge"]) {
     assert.ok(phase(id).run.some((part) => part.startsWith("TF_MVP_MERGE_LOCK=")), `${id}: merge lock bound`);
   }
   // Deterministic decisions source (smoke campaigns mxht3b70/mxhynj68 died on the model writing
@@ -129,11 +129,11 @@ test("script phases use the existing phase-runner and carry the merge lock where
   for (const dead of ["TF_MVP_REVIEW_GATE_JSON", "TF_MVP_GATES_OUTPUT"]) {
     assert.ok(!phase("report").run.some((part) => part.startsWith(dead)), `report carries no inert ${dead} binding`);
   }
-  // Focus success retention (11.2): the ten-phase def keeps releasing on success - its merge
+  // Focus success retention (11.2): the eight-phase def keeps releasing on success - its merge
   // phases commit the leaf work to master before cleanup - so its cleanup binds neither
   // retention variable.
-  assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_WORKTREE=")), "ten-phase cleanup binds no retention variable");
-  assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_REASON=")), "ten-phase cleanup binds no retention reason");
+  assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_WORKTREE=")), "eight-phase cleanup binds no retention variable");
+  assert.ok(!phase("cleanup").run.some((part) => part.startsWith("TF_MVP_KEEP_REASON=")), "eight-phase cleanup binds no retention reason");
   assert.equal(phase("merge-agent").model, sampleInput.mergeModel, "merge agent uses mergeModel");
   // Owner decision 2026-12-13 (audit r2 minor): the task states there is no escalation channel,
   // so the tool list must not offer contact_supervisor — trusting it hangs until the phase timeout.
@@ -306,7 +306,7 @@ test("focus-only strict validation and verify are clean except for the saved-flo
 });
 
 test("focus-only failure hook keeps the 60 s retention contract and binds no hardcoded run id", () => {
-  assert.deepEqual(focusDef.hooks, def.hooks, "failure hook copied verbatim from the ten-phase def");
+  assert.deepEqual(focusDef.hooks, def.hooks, "failure hook copied verbatim from the eight-phase def");
   for (const candidate of [focusDef.hooks.onFail[0], def.hooks.onFail[0]]) {
     assert.equal(candidate.type, "command");
     assert.equal(candidate.timeoutMs, 60000, "the retention hook keeps the 60 s cap");
@@ -469,7 +469,7 @@ test("AgileFocusWorktreeDefInput declares all five fields its builder reads and 
 // that read; the gate resolves epicPath from TF_MVP_MERGE_REPO, not base-repo worktree
 // metadata, so the epic gate needs no master-lock binding. Task mode is unchanged: both
 // phases keep the base-repo master lock.
-test("epic-mode post-merge gate binds the epic merge lock like focus-merge; task mode keeps the master lock", () => {
+test("epic-mode focus-merge binds the epic merge lock; post-merge gate is absent from the def (owner 2026-12-16)", () => {
   const epicDef = buildAgileFocusWorktreeDef({
     ...sampleInput,
     epicBranch: "tf-epic/EPIC-1",
@@ -477,14 +477,16 @@ test("epic-mode post-merge gate binds the epic merge lock like focus-merge; task
     epicLock: "/repo/.git/tf-epic-EPIC-1.lock",
   });
   const runOf = (id) => epicDef.phases.find((entry) => entry.id === id).run;
-  const epicGateRun = runOf("post-merge-gate");
-  assert.ok(epicGateRun.includes("TF_MVP_MERGE_LOCK={args.epicLock}"), "the epic gate binds the epic merge lock");
-  assert.equal(epicGateRun.filter((part) => part.startsWith("TF_MVP_MERGE_LOCK=")).length, 1, "the epic gate binds exactly one merge lock");
-  assert.ok(epicGateRun.includes("TF_MVP_MERGE_REPO={args.epicWorktree}"), "the epic gate keeps the epic merge-repo pointer");
-  assert.ok(runOf("focus-merge").includes("TF_MVP_MERGE_LOCK={args.epicLock}"), "focus-merge binds the same epic lock");
-  // Task mode is unchanged: both phases bind the base-repo master lock.
+  // owner 2026-12-16: the post-merge gate phase is disabled in the def; the phase-runner mode
+  // and epic-land evidence export survive for manual runs, the leaf pipeline skips it.
+  assert.ok(!epicDef.phases.some((entry) => entry.id === "post-merge-gate"), "no post-merge-gate phase in the epic def");
+  assert.ok(!epicDef.phases.some((entry) => entry.id === "worktree-gate"), "no worktree-gate phase in the epic def");
+  const epicMergeRun = runOf("focus-merge");
+  assert.ok(epicMergeRun.includes("TF_MVP_MERGE_LOCK={args.epicLock}"), "the epic merge binds the epic merge lock");
+  assert.equal(epicMergeRun.filter((part) => part.startsWith("TF_MVP_MERGE_LOCK=")).length, 1, "the epic merge binds exactly one merge lock");
+  assert.ok(epicMergeRun.includes("TF_MVP_MERGE_REPO={args.epicWorktree}"), "the epic merge keeps the epic merge-repo pointer");
+  // Task mode is unchanged: the merge keeps the base-repo master lock.
   const masterLock = "TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock";
-  assert.ok(phase("post-merge-gate").run.includes(masterLock), "the task-mode gate keeps the master lock");
   assert.ok(phase("focus-merge").run.includes(masterLock), "the task-mode focus-merge keeps the master lock");
 });
 
