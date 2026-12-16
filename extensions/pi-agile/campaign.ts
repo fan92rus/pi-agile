@@ -50,18 +50,37 @@ export function assertRelativeGateCommand(testCommand: string, repo: string): vo
 }
 const phaseRunnerScript = slash(path.join(pilotDir, "mvp", "scripts", "phase-runner.mjs"));
 
+// D1 (external-repo campaigns): the flow-owning repo root the nested flow's script phases
+// resolve through — the pi-agile install path, known at campaign-build time. Baked as the
+// scriptCwd arg default of every leaf def: persist-verdict/final resolve phase-runner.mjs
+// from the install root, never from the target worktree (a fresh external checkout has no
+// docs/plans/taskflow-pilot, so worktree resolution died with "Cannot find module").
+const scriptCwdRoot = slash(path.resolve(pilotDir, "..", "..", ".."));
+
 // Owner decision (agile-focus-worktree design, 2026-12-09): the merge agent runs on
 // vllm-router/qwen4-35b-a3b. A campaign that does not pass an explicit mergeModel uses it.
 const DEFAULT_MERGE_MODEL = "vllm-router/qwen4-35b-a3b";
 
-/** audit r10 A-F3: the campaign merge-lock wait budget, bound per call into every campaign
- * phase that carries TF_MVP_MERGE_LOCK. A post-merge-gate hold reaches the 30-minute phase
- * cap (GATE_TIMEOUT_MS 25 min x up to GATE_MAX_ATTEMPTS spawns), so a sibling queueing behind
- * one needs at least that budget — the 5-minute shared default in merge-lock.mjs (unchanged
- * for other callers) timed leaf .5 out in run mxpar9ze while leaf .2 held the lock for its
- * gate. The 20-minute acceptance floor (1,200,000 ms) does NOT cover the 30-minute cap; this
- * value does. */
-export const CAMPAIGN_LOCK_WAIT_MS = 1_800_000;
+/** audit r10 A-F3 / D2 (external-repo campaigns): the campaign merge-lock wait budget is
+ *  hold-relative — the longest lock hold plus a margin — bound per call into every campaign
+ *  phase that carries TF_MVP_MERGE_LOCK. The relation's holder side binds the OPERATIONAL
+ *  hold bound of the lock-holding class, not a hang-guard phase cap: the gate-holding class
+ *  (post-merge-gate, removed from the leaf pipeline owner 2026-12-16) runs its gate command
+ *  with GATE_TIMEOUT_MS = 1_500_000 (25 min per spawn); focus-merge/epic-land hold the lock
+ *  only for git merges (seconds). A same-class holder+waiter cannot satisfy
+ *  timeout >= budget >= timeout + margin for ANY numbers (0 >= 300_000), and the engine
+ *  script-timeout ceiling (taskflow-core MAX_SCRIPT_TIMEOUT_MS = 1_800_000, validateTaskflow;
+ *  applied to inline leaf defs at launch — defTrusted relaxes capability bans, not this cap)
+ *  rules out raising the caps inside this repo; raising it is a fork change (separate repo,
+ *  release protocol). Resolution (recorded, with numbers): holder cap 1_500_000 + margin
+ *  300_000 = budget 1_800_000; waiter caps (focus-merge/epic-land) stay at the engine max
+ *  1_800_000 >= budget. Residual risk: a hung focus-merge (pathological, up to its 1_800_000
+ *  hang-guard cap) can still starve a sibling waiter at budget==cap equality; the engine cap
+ *  makes strict margin for same-class hangs impossible without a fork change. The 5-minute
+ *  shared default in merge-lock.mjs (unchanged) still timed leaf .5 out in run mxpar9ze. */
+export const CAMPAIGN_LOCK_HOLD_CAP_MS = 1_500_000;
+export const CAMPAIGN_LOCK_MARGIN_MS = 300_000;
+export const CAMPAIGN_LOCK_WAIT_MS = CAMPAIGN_LOCK_HOLD_CAP_MS + CAMPAIGN_LOCK_MARGIN_MS;
 
 type Leaf = Pick<BrIssue, "id" | "title"> & ReturnType<typeof codeFields>;
 
@@ -294,7 +313,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
     // used — letting resolveArgs fall back to them for every {args.*} token in the nested phases.
     const baked: Record<string, unknown> = {
       issue: leaf.id, repoCwd: repo, worktreeCwd, blockerDir,
-      gateCommand: input.testCommand.trim(), taskText, flowSource, mergeModel,
+      gateCommand: input.testCommand.trim(), taskText, flowSource, scriptCwd: scriptCwdRoot, mergeModel,
     };
     for (const [key, value] of Object.entries(baked)) {
       const spec = (def.args as Record<string, { default?: unknown }> | undefined)?.[key];

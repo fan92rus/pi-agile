@@ -67,6 +67,30 @@ test('another leaf cannot merge while the post-merge gate holds the lock', async
   assert.ok(fs.existsSync(path.join(second, '.taskflow-mvp', 'merge-commit.txt')), 'the blocked leaf merges after the gate releases');
 });
 
+// D2 (external-repo campaigns): the success side of the hold-relative budget relation — a
+// sibling leaf behind a live holder does NOT time out when the baked budget covers the
+// holder's expected hold plus margin (campaign.ts: budget = hold cap + margin >= 300_000;
+// relation pinned from the builder constants in tests/campaign-builder.test.mjs). The refusal
+// side (budget below the hold) is pinned by the epic-land test below. Test scale: hold 2 s +
+// margin 1 s = budget 3 s, the same relation the campaign bake carries at full scale.
+test('a sibling waiter with a hold-relative budget does not time out behind a live holder', async (t) => {
+  const fx = clean(t);
+  const lock = path.join(fx.dir, 'lock');
+  const holdMs = 2000;
+  const budgetMs = holdMs + 1000;
+  const holder = startLockHolder(lock, holdMs);
+  await sleep(300); // the holder owns the lock now
+  const child = spawn(process.execPath, [phaseRunner, 'focus-merge',
+    `TF_MVP_TASK_ID=${fx.taskId}`, `TF_MVP_REPO=${fx.repo}`, `TF_MVP_WORKTREE_CWD=${fx.worktree}`,
+    `TF_MVP_MERGE_LOCK=${lock}`, `TF_MVP_TEST_LOCK_WAIT_MS=${budgetMs}`],
+    { cwd: fx.repo, windowsHide: true });
+  const output = collect(child);
+  const code = await exitOf(child);
+  assert.equal(code, 0, output());
+  assert.equal(output().includes('timed out waiting for merge lock'), false, 'the budget covers the hold: no timeout');
+  assert.ok(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt')), 'the waiter merges after the holder releases');
+});
+
 // audit r10 A-F3 (work-review blocker fix): epic-land is a campaign-launched phase that acquires
 // the master merge lock, so its wait budget is the campaign-bound per-call value. A budget below
 // the hold refuses loudly (non-zero, lock named, master unmoved) instead of waiting on the

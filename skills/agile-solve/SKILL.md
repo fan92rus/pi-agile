@@ -184,11 +184,11 @@ Worktree-вариант — дефы из `docs/plans/taskflow-pilot/agile-focus
 `focus`, `merge-agent` и `focus-merge` работают в `worktreeCwd`, остальные пять фаз (включая
 `worktree-prepare`) — в `repoCwd`. Решение владельца 2026-12-16: фазы `worktree-gate` и
 `post-merge-gate` из пайплайна убраны (единственный полный прогон набора — in-round у work-review;
-после мерджа дерево считается годным); режимы phase-runner для них сохранены для ручных прогонов. Контракт аргументов полного дефа (15):
+после мерджа дерево считается годным); режимы phase-runner для них сохранены для ручных прогонов. Контракт аргументов полного дефа (16):
 
 ```text
 issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
-flowSource, planSeed, mergeModel, push, allowNoWork, epicBranch, epicWorktree, epicLock
+flowSource, scriptCwd, planSeed, mergeModel, push, allowNoWork, epicBranch, epicWorktree, epicLock
 ```
 
 `taskText` — единственный источник требований и передаётся во вложенный флоу; `issue` нужен

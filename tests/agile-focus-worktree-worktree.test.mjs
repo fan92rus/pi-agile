@@ -2,7 +2,7 @@
 // A1: prepareWorkspace (junction, base SHA, idempotent acquisition) via a fresh linked worktree.
 // A2: marker-bounded info/exclude entries, clean status, operator/sibling preservation, removal.
 // A3: cleanup retention pointer on failure and unlink-before-release on success; both failure hooks.
-// A4: the seven nested bindings, cwd split, verbatim gate commands and no in-flow commit/push/br.
+// A4: the eight nested bindings, cwd split, verbatim gate commands and no in-flow commit/push/br.
 // Group 10: run-scoped prepare exclusions — two retained runs clean independently; legacyBlocks
 // is an explicit named option with per-block evidence, never the default.
 // Group 11: focus success retention — the success keep cleanup retains the worktree with a
@@ -334,7 +334,7 @@ test('success keep cleanup retains the worktree with its pending diff rescued on
 });
 
 // A3/A4: both failure paths carry the retention env with the validated cap, and the def wires
-// the seven base-flow args, the cwd split and both gate commands without adding product commands.
+// the eight base-flow args, the cwd split and both gate commands without adding product commands.
 test('failure hooks retain the worktree and the flow wiring stays text-only', async () => {
   const sample = {
     issue: 'leaf-4', repoCwd: path.join(os.tmpdir(), 'afw-repo'),
@@ -342,6 +342,7 @@ test('failure hooks retain the worktree and the flow wiring stays text-only', as
     blockerDir: path.join(os.tmpdir(), 'afw-repo', '.pi', 'agile-focus-blockers', 'leaf-4'),
     gateCommand: 'npm run test:unit', planSeed: 'group 2 only', openspecSlug: 'agile-focus-worktree',
     taskText: 'Implement group 2 only', flowSource: path.join(os.tmpdir(), 'afw-repo', 'docs', 'plans', 'taskflow-pilot', 'agile-focus.json'),
+    scriptCwd: repoRoot,
     mergeModel: 'zcode/glm-5.4', push: false,
   };
   const def = buildAgileFocusWorktreeDef(sample);
@@ -349,9 +350,9 @@ test('failure hooks retain the worktree and the flow wiring stays text-only', as
   const expectedWith = {
     taskText: '{args.taskText}', issueCwd: '{args.worktreeCwd}', blockerDir: '{args.blockerDir}',
     gateCommand: '{args.gateCommand}', planSeed: '{args.planSeed}', openspecSlug: '{args.openspecSlug}',
-    flowSource: '{args.flowSource}',
+    flowSource: '{args.flowSource}', scriptCwd: '{args.scriptCwd}',
   };
-  assert.deepEqual(phase('focus').with, expectedWith, 'exactly seven nested bindings');
+  assert.deepEqual(phase('focus').with, expectedWith, 'exactly eight nested bindings');
   assert.deepEqual(Object.keys(phase('focus').with).sort(), Object.keys(baseFlow.args).sort());
   assert.equal(phase('focus').cwd, '{args.worktreeCwd}');
   assert.ok(!phase('post-merge-gate'), 'owner 2026-12-16: the post-merge-gate phase is disabled in the def');

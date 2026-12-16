@@ -93,13 +93,19 @@ test("agent phases carry the explicit idle watchdog and no other phase gains it"
 
 test("taskText is required and no phase reads an issue tracker", () => {
   assert.deepEqual(Object.keys(sourceFlow.args).sort(), [
-    "blockerDir", "flowSource", "gateCommand", "issueCwd", "openspecSlug", "planSeed", "taskText",
+    "blockerDir", "flowSource", "gateCommand", "issueCwd", "openspecSlug", "planSeed", "scriptCwd", "taskText",
   ]);
   assert.equal(sourceFlow.args.taskText.type, "string");
   assert.equal(sourceFlow.args.taskText.required, true);
   assert.equal(Object.hasOwn(sourceFlow.args.taskText, "default"), false);
   assert.equal(sourceFlow.args.issueCwd.required, true);
   assert.equal(Object.hasOwn(sourceFlow.args.issueCwd, "default"), false);
+  // D1 (external-repo campaigns): scriptCwd is the flow-owning repo root the script phases
+  // resolve through; required + path type with NO default, so an omission fails at argument
+  // validation instead of baking a machine-specific install path into the portable flow.
+  assert.equal(sourceFlow.args.scriptCwd.type, "path");
+  assert.equal(sourceFlow.args.scriptCwd.required, true);
+  assert.equal(Object.hasOwn(sourceFlow.args.scriptCwd, "default"), false);
   assert.equal(Object.hasOwn(sourceFlow.args, "issue"), false);
   for (const candidate of sourceFlow.phases) {
     if (typeof candidate.task !== "string") continue;

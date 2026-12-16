@@ -62,11 +62,11 @@ in `docs/plans/taskflow-pilot/agile-focus-worktree.ts`. Its locked phase order i
 with `focus`, `merge-agent` and `focus-merge` running in `worktreeCwd` and the other five phases
 (`worktree-prepare` included) running in `repoCwd`. Owner decision 2026-12-16: `worktree-gate`
 and `post-merge-gate` are removed from the pipeline (the in-round work-review gate is the single
-full run; after the merge the tree is assumed good); their phase-runner modes remain for manual runs. Its fifteen arguments are:
+full run; after the merge the tree is assumed good); their phase-runner modes remain for manual runs. Its sixteen arguments are:
 
 ```text
 issue, repoCwd, worktreeCwd, blockerDir, gateCommand, openspecSlug, taskText,
-flowSource, planSeed, mergeModel, push, allowNoWork, epicBranch, epicWorktree, epicLock
+flowSource, scriptCwd, planSeed, mergeModel, push, allowNoWork, epicBranch, epicWorktree, epicLock
 ```
 
 `push` defaults to `false`, baking `TF_MVP_PUSH=0`; only `push: true` bakes `TF_MVP_PUSH=1`. A run

@@ -7,7 +7,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { assertHotPathExports, assertRelativeGateCommand, buildCampaignDef, CAMPAIGN_LOCK_WAIT_MS } from '../extensions/pi-agile/campaign.ts';
+import { assertHotPathExports, assertRelativeGateCommand, buildCampaignDef, CAMPAIGN_LOCK_HOLD_CAP_MS, CAMPAIGN_LOCK_MARGIN_MS, CAMPAIGN_LOCK_WAIT_MS } from '../extensions/pi-agile/campaign.ts';
+import { MAX_SCRIPT_TIMEOUT_MS } from 'taskflow-core/schema';
 import * as inlineLeaf from '../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs';
 import { writeCampaignReport } from '../docs/plans/taskflow-pilot/campaign/report.mjs';
 import { clean } from './fixtures/agile-focus-worktree/index.mjs';
@@ -484,15 +485,30 @@ test('the worktree path keeps epic snapshot, notes, dependency order and the cam
   assert.ok(notes.every((note) => typeof note === 'string'));
 });
 
-// audit r10 A-F3: every campaign phase that carries a merge-lock binding also carries the
-// raised per-call wait budget (CAMPAIGN_LOCK_WAIT_MS, bound by campaign.ts): a sibling
-// queueing behind a 30-minute post-merge-gate hold must not die on the 5-minute shared
-// default (run mxpar9ze leaf .5). The raise is per call; merge-lock.mjs defaults stay
-// unchanged for other callers. Scope: ALL campaign merge-lock phases — the top-level
-// campaign phases (epic-land in epic mode) AND every phase inside each leaf def (work-review
-// blocker: epic-land acquires the master merge lock too, so "each launched phase" covers it).
-test('every campaign merge-lock phase carries the raised wait budget (task and epic mode)', async () => {
-  assert.ok(CAMPAIGN_LOCK_WAIT_MS >= 1_200_000, `campaign lock budget ${CAMPAIGN_LOCK_WAIT_MS} must cover the 1,200,000 ms floor`);
+// audit r10 A-F3 / D2 (external-repo campaigns): every campaign phase that carries a
+// merge-lock binding also carries the hold-relative wait budget (campaign.ts): budget >= the
+// longest lock hold + margin, and every lock-waiting phase cap fits the budget within the
+// engine script-timeout ceiling. Enforcement point of the ceiling (verified 2026-12-17):
+// taskflow-core MAX_SCRIPT_TIMEOUT_MS = 1_800_000 (fork packages/taskflow-core/src/
+// schema.ts:83, enforced by validateTaskflow schema.ts:1658; applied to inline campaign
+// leaf defs at launch via runtime.ts validateTaskflow — defTrusted relaxes capability
+// bans, NOT this cap). The same-class holder+waiter cap math (timeout >= budget >=
+// timeout + margin) is unsatisfiable for ANY numbers, so the relation binds the holder's
+// OPERATIONAL hold bound — the gate-holding class's GATE_TIMEOUT_MS (post-merge-gate.mjs
+// default 1_500_000; that mode is removed from the leaf pipeline, owner 2026-12-16) —
+// not a hang-guard phase cap; merge holds (focus-merge/epic-land) are git ops, seconds.
+// Resolution recorded in work.resolution.engine-cap: holder cap 1_500_000 + margin
+// 300_000 = budget 1_800_000; waiter caps stay at the engine max. The raise-the-ceiling
+// exit needs a fork change (separate repo, release protocol) and is out of this leaf.
+// merge-lock.mjs defaults stay unchanged for other callers.
+test('every campaign merge-lock phase carries the hold-relative wait budget (task and epic mode)', async () => {
+  // Budget relation, derived from the builder's own constants: budget = hold cap + margin,
+  // margin >= 300_000, hold cap covers the gate-holding class (GATE_TIMEOUT_MS 1_500_000).
+  assert.equal(CAMPAIGN_LOCK_WAIT_MS, CAMPAIGN_LOCK_HOLD_CAP_MS + CAMPAIGN_LOCK_MARGIN_MS,
+    'the budget is hold-relative: longest hold cap plus margin');
+  assert.ok(CAMPAIGN_LOCK_MARGIN_MS >= 300_000, `margin ${CAMPAIGN_LOCK_MARGIN_MS} must be at least 300_000 ms`);
+  assert.ok(CAMPAIGN_LOCK_HOLD_CAP_MS >= 1_500_000,
+    `hold cap ${CAMPAIGN_LOCK_HOLD_CAP_MS} must cover the gate-holding class (GATE_TIMEOUT_MS 1_500_000)`);
   const taskFx = fixture([row('T-a')]);
   const epicFx = fixture([row('E'), row('T-a')], { E: ['T-a'] });
   const builds = [['task', await taskFx.build({ tasks: ['T-a'] })], ['epic', await epicFx.build({ epic: 'E' })]];
@@ -508,13 +524,11 @@ test('every campaign merge-lock phase carries the raised wait budget (task and e
       const budget = run.find((entry) => entry.startsWith('TF_MVP_TEST_LOCK_WAIT_MS='));
       assert.ok(budget, `${mode} ${owner}/${phase.id}: a merge-lock phase carries the wait budget`);
       assert.equal(budget, `TF_MVP_TEST_LOCK_WAIT_MS=${CAMPAIGN_LOCK_WAIT_MS}`, `${mode} ${owner}/${phase.id}: the budget is the campaign constant`);
-      assert.ok(Number(budget.slice('TF_MVP_TEST_LOCK_WAIT_MS='.length)) >= 1_200_000,
-        `${mode} ${owner}/${phase.id}: the budget covers the 20-minute floor`);
       // The phase cap must fit the wait budget, or the budget is unobservable — the engine
-      // kills the phase before the wait can elapse. Engine script cap: 1_800_000.
+      // kills the phase before the wait can elapse — and stays within the engine ceiling.
       if (phase.timeout !== undefined) {
-        assert.ok(phase.timeout >= CAMPAIGN_LOCK_WAIT_MS && phase.timeout <= 1_800_000,
-          `${mode} ${owner}/${phase.id}: phase cap ${phase.timeout} must fit the wait budget within the engine cap`);
+        assert.ok(phase.timeout >= CAMPAIGN_LOCK_WAIT_MS && phase.timeout <= MAX_SCRIPT_TIMEOUT_MS,
+          `${mode} ${owner}/${phase.id}: phase cap ${phase.timeout} must fit the wait budget ${CAMPAIGN_LOCK_WAIT_MS} within the engine cap ${MAX_SCRIPT_TIMEOUT_MS}`);
       }
     }
   }
