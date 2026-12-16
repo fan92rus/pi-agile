@@ -4,11 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { clean } from './fixtures/agile-focus-worktree/index.mjs';
+import { runPhase } from './fixtures/agile-focus-worktree/builder.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mvp = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp');
 const gatesScript = path.join(mvp, 'scripts', 'gates.mjs');
+const phaseRunner = path.join(mvp, 'scripts', 'phase-runner.mjs');
 
 // 1500s: the full suite took 266s with two leaves running at once (345 tests),
 // so any watchdog near that number kills a healthy worker mid-command.
@@ -299,4 +302,72 @@ test('every child spawn in merge-gate and gates helpers carries an explicit boun
     }
   }
   assert.deepEqual(offenders, []);
+});
+
+// audit r10 A-F3: the campaign raises the merge-lock wait budget per call — campaign.ts binds
+// CAMPAIGN_LOCK_WAIT_MS into every leaf phase carrying TF_MVP_MERGE_LOCK, and post-merge-gate.mjs
+// takes the same floor for its own gate-lock acquisition. The budget must cover the worst hold:
+// a post-merge-gate hold reaches the 30-minute phase cap (GATE_TIMEOUT_MS 25 min x up to 3
+// attempts), so a waiter behind a long hold must not die on the 5-minute shared default
+// (run mxpar9ze: leaf .5 timed out waiting while leaf .2 held the lock for its gate). Simulated
+// at test scale with the same mechanism: budget >= hold acquires without a timeout; budget < hold
+// is refused loudly.
+test('a simulated long gate hold: a waiter with the raised budget acquires; a waiter below the budget is refused loudly', async (t) => {
+  const mergeLockModule = path.join(mvp, 'scripts', 'merge-lock.mjs');
+  const holderOf = (lockPath, holdMs) => spawn(process.execPath, ['--input-type=module', '-e',
+    `import { withLock } from ${JSON.stringify(pathToFileURL(mergeLockModule).href)}; await withLock(${JSON.stringify(lockPath)}, () => new Promise((resolve) => setTimeout(resolve, ${holdMs})));`],
+    { windowsHide: true });
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const greenProbe = path.join(tempDir(), 'green-probe.mjs');
+  fs.writeFileSync(greenProbe, 'process.exit(0);\n');
+  const gateRun = (fx, lock, waitMs) => spawnSync(process.execPath, [phaseRunner, 'post-merge-gate',
+    `TF_MVP_TASK_ID=${fx.taskId}`, `TF_MVP_REPO=${fx.repo}`, `TF_MVP_WORKTREE_CWD=${fx.worktree}`,
+    `TF_MVP_MERGE_LOCK=${lock}`, `TF_MVP_GATE_COMMAND=node ${greenProbe}`, `TF_MVP_TEST_LOCK_WAIT_MS=${waitMs}`],
+    { cwd: fx.repo, encoding: 'utf8', windowsHide: true });
+
+  // (a) Outer phase lock — the mxpar9ze shape: a holder owns the merge lock while a gate waiter
+  // carrying a budget larger than the hold proceeds instead of timing out.
+  const fx = clean(t);
+  const lock = path.join(fx.dir, 'lock');
+  const merged = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${lock}`]);
+  assert.equal(merged.status, 0, merged.stderr || merged.stdout);
+  const holder = holderOf(lock, 4000);
+  await sleep(300);
+  const waiter = gateRun(fx, lock, 6000);
+  holder.kill();
+  assert.equal(waiter.status, 0, waiter.stderr || waiter.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(fx.worktree, '.taskflow-mvp', 'post-merge-gate.json'), 'utf8')).status, 'ok',
+    'a budget larger than the hold acquires without a timeout');
+
+  // (b) The gate's own gate-lock acquisition: a budget below the hold is refused loudly, naming
+  // the gate lock. Before the raise this env was ignored for the internal lock (5-minute
+  // default), so the waiter proceeded — the red shape of the fix.
+  const fx2 = clean(t);
+  const lock2 = path.join(fx2.dir, 'lock');
+  const merged2 = runPhase('focus-merge', fx2, [`TF_MVP_MERGE_LOCK=${lock2}`]);
+  assert.equal(merged2.status, 0, merged2.stderr || merged2.stdout);
+  const gateLock = path.join(fx2.repo, '.git', 'tf-agile-focus-worktree-gate.lock');
+  const holder2 = holderOf(gateLock, 3000);
+  await sleep(300);
+  const refused = gateRun(fx2, lock2, 1500);
+  holder2.kill();
+  assert.notEqual(refused.status, 0, 'a gate-lock budget below the hold must fail the phase');
+  const text = `${refused.stderr}\n${refused.stdout}`;
+  assert.match(text, /timed out waiting for merge lock/);
+  assert.ok(text.includes(gateLock), 'the refusal names the gate lock directory');
+  assert.equal(fs.existsSync(path.join(fx2.worktree, '.taskflow-mvp', 'post-merge-gate.json')), false, 'no green artifact on a gate-lock timeout');
+
+  // (c) The same acquisition with a budget larger than the hold proceeds: the gate runs and
+  // publishes its artifact (the raised value the campaign binds; regression guard).
+  const fx3 = clean(t);
+  const lock3 = path.join(fx3.dir, 'lock');
+  const merged3 = runPhase('focus-merge', fx3, [`TF_MVP_MERGE_LOCK=${lock3}`]);
+  assert.equal(merged3.status, 0, merged3.stderr || merged3.stdout);
+  const gateLock3 = path.join(fx3.repo, '.git', 'tf-agile-focus-worktree-gate.lock');
+  const holder3 = holderOf(gateLock3, 2500);
+  await sleep(300);
+  const proceeds = gateRun(fx3, lock3, 6000);
+  holder3.kill();
+  assert.equal(proceeds.status, 0, proceeds.stderr || proceeds.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(fx3.worktree, '.taskflow-mvp', 'post-merge-gate.json'), 'utf8')).status, 'ok');
 });

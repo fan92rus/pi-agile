@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { parseCommand } from './lib/test-command.mjs';
 import { suiteEnv } from './lib/suite-env.mjs';
-import { withLock } from './merge-lock.mjs';
+import { withLock, parseLockWaitMs } from './merge-lock.mjs';
 
 // merge-queue-gates (design Decision 4): a named cap, no env override — 1 initial attempt + 2
 // retries of the gate-command spawn; precondition failures above fail without retry.
@@ -27,6 +27,12 @@ function runAllow(args, cwd) {
   return r;
 }
 const GATE_TIMEOUT_MS = Number(process.env.TF_MVP_GATE_TIMEOUT_MS) > 0 ? Number(process.env.TF_MVP_GATE_TIMEOUT_MS) : 1_500_000;
+// audit r10 A-F3: the gate lock serializes sibling post-merge gates; one moving-main gate holds
+// it for up to the 30-minute phase cap (GATE_TIMEOUT_MS 25 min x up to GATE_MAX_ATTEMPTS spawns,
+// engine-killed at the cap), so a waiter needs at least that budget. The 5-minute shared default
+// times a healthy sibling out (run mxpar9ze). The campaign binds the same raised budget per call
+// through TF_MVP_TEST_LOCK_WAIT_MS; unset keeps this gate-specific floor (integration.mjs pattern).
+const GATE_LOCK_WAIT_MS = 1_800_000;
 function run(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: GIT_TIMEOUT_MS });
   if (r.error) throw r.error;
@@ -112,6 +118,7 @@ try {
     // Moved main: serialize on a gate lock separate from the repository merge lock, derived from
     // TF_MVP_REPO so no new def binding is needed (design Decision 3). Only the gate-command spawn
     // is retried; the precondition failures above already failed without retry.
+    const gateLockWaitMs = parseLockWaitMs(process.env.TF_MVP_TEST_LOCK_WAIT_MS, GATE_LOCK_WAIT_MS);
     await withLock(join(resolve(repo), '.git', 'tf-agile-focus-worktree-gate.lock'), async () => {
       // Same environment rule as the legacy merge test() and gates (lib/suite-env.mjs): the suite sees
       // an operator's environment, never the leaf's TF_MVP_*/TASKFLOW_* identity.
@@ -169,6 +176,6 @@ try {
       mkdirSync(artifactDir, { recursive: true });
       writeFileSync(join(artifactDir, 'post-merge-gate.json'), `${JSON.stringify({ ...stamp, status: 'ok', sha, command: gateCommand.trim(), cwd: gateCwd, knownFailures: failingNames }, null, 2)}\n`, 'utf8');
       console.log(`POST-MERGE GATE OK ${sha}`);
-    });
+    }, { waitMs: gateLockWaitMs });
   }
 } catch (e) { console.error(`POST-MERGE GATE FAIL: ${e.message}`); process.exit(1); }

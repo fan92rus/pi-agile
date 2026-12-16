@@ -460,6 +460,31 @@ test("AgileFocusWorktreeDefInput declares all five fields its builder reads and 
   assert.equal(full.phases.find((entry) => entry.id === "merge-agent").thinking, "high", "thinking is forwarded to the agent phase");
 });
 
+// audit r10 A-F2: the epic-mode post-merge gate READS the epic worktree while sibling leaf
+// merges WRITE into it, so the gate must hold the SAME per-epic merge lock the epic
+// focus-merge binds (focus-merge is the binding pattern). The master lock does not serialize
+// that read; the gate resolves epicPath from TF_MVP_MERGE_REPO, not base-repo worktree
+// metadata, so the epic gate needs no master-lock binding. Task mode is unchanged: both
+// phases keep the base-repo master lock.
+test("epic-mode post-merge gate binds the epic merge lock like focus-merge; task mode keeps the master lock", () => {
+  const epicDef = buildAgileFocusWorktreeDef({
+    ...sampleInput,
+    epicBranch: "tf-epic/EPIC-1",
+    epicWorktree: "/w/epic-EPIC-1",
+    epicLock: "/repo/.git/tf-epic-EPIC-1.lock",
+  });
+  const runOf = (id) => epicDef.phases.find((entry) => entry.id === id).run;
+  const epicGateRun = runOf("post-merge-gate");
+  assert.ok(epicGateRun.includes("TF_MVP_MERGE_LOCK={args.epicLock}"), "the epic gate binds the epic merge lock");
+  assert.equal(epicGateRun.filter((part) => part.startsWith("TF_MVP_MERGE_LOCK=")).length, 1, "the epic gate binds exactly one merge lock");
+  assert.ok(epicGateRun.includes("TF_MVP_MERGE_REPO={args.epicWorktree}"), "the epic gate keeps the epic merge-repo pointer");
+  assert.ok(runOf("focus-merge").includes("TF_MVP_MERGE_LOCK={args.epicLock}"), "focus-merge binds the same epic lock");
+  // Task mode is unchanged: both phases bind the base-repo master lock.
+  const masterLock = "TF_MVP_MERGE_LOCK={args.repoCwd}/.git/tf-agile-focus-worktree.lock";
+  assert.ok(phase("post-merge-gate").run.includes(masterLock), "the task-mode gate keeps the master lock");
+  assert.ok(phase("focus-merge").run.includes(masterLock), "the task-mode focus-merge keeps the master lock");
+});
+
 // r8-F4 / r9-C1: operator docs state the actual argument count — the stale "eleven"/"(11)"
 // strings are gone and the documented name lists equal the pinned 15-name table.
 test("operator docs state the actual argument count and match the pinned arg table", () => {

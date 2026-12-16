@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -161,6 +162,39 @@ test('post-merge-gate verifies HEAD in TF_MVP_MERGE_REPO for an epic campaign, n
   const direct = runPhase('post-merge-gate', fx, epicPairs.filter((p) => !p.startsWith('TF_MVP_MERGE_REPO=')), fx.repo);
   assert.notEqual(direct.status, 0, 'without TF_MVP_MERGE_REPO the gate checks the base repo and must refuse');
   assert.match(direct.stderr, /is not an ancestor of merge-target HEAD/);
+});
+
+// audit r10 A-F2/A-F3: a gate run that cannot acquire its merge lock within the wait budget is
+// refused loudly — non-zero exit, an error naming the lock directory, and no gate artifact with
+// a green status (the "skipped" artifact belongs only to the main-not-moved path). The budget is
+// per call (TF_MVP_TEST_LOCK_WAIT_MS), so the refusal is exercised with a small budget instead
+// of the campaign's 30-minute value; the holder keeps the lock past that budget (the mxpar9ze
+// leaf .5 failure shape).
+test('a post-merge gate that cannot acquire its merge lock is refused loudly, never silently green', async (t) => {
+  const fx = clean(t);
+  const lock = path.join(fx.dir, 'lock');
+  const merged = runPhase('focus-merge', fx, [`TF_MVP_MERGE_LOCK=${lock}`]);
+  assert.equal(merged.status, 0, merged.stderr || merged.stdout);
+  const artifact = path.join(fx.worktree, '.taskflow-mvp', 'post-merge-gate.json');
+  // A live holder owns the lock well past the gate's wait budget.
+  const holder = startLockHolder(lock, 10000);
+  await sleep(300);
+  try {
+    const gate = spawn(process.execPath, [phaseRunner, 'post-merge-gate',
+      `TF_MVP_TASK_ID=${fx.taskId}`, `TF_MVP_REPO=${fx.repo}`, `TF_MVP_WORKTREE_CWD=${fx.worktree}`,
+      `TF_MVP_MERGE_LOCK=${lock}`, 'TF_MVP_GATE_COMMAND=node -e "process.exit(0)"', 'TF_MVP_TEST_LOCK_WAIT_MS=1500'],
+      { cwd: fx.repo, windowsHide: true });
+    const out = collect(gate);
+    const code = await exitOf(gate);
+    assert.notEqual(code, 0, 'a gate that cannot acquire its merge lock must fail the phase');
+    assert.match(out(), /timed out waiting for merge lock/);
+    assert.ok(out().includes(lock), 'the refusal names the lock directory');
+    assert.equal(fs.existsSync(artifact), false, 'a lock-acquisition failure writes no gate artifact at all');
+    // Stronger form of the spec clause: no artifact anywhere carries a green status.
+    if (fs.existsSync(artifact)) assert.notEqual(JSON.parse(fs.readFileSync(artifact, 'utf8')).status, 'ok');
+  } finally {
+    holder.kill();
+  }
 });
 
 test('a red gate fails the phase before any br close and keeps the log', (t) => {
@@ -573,6 +607,50 @@ test('epic-land refuses a red leaf gate evidence of the same run and lands on gr
     out = spawnSync(process.execPath, [path.join(scripts, 'epic-land.mjs'), repo, 'tf-epic/demo'], { encoding: 'utf8', env, windowsHide: true });
     assert.equal(out.status, 0, out.stderr || out.stdout);
     assert.match(out.stdout, /EPIC LAND OK/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// audit r10 A-F3 (work-review blocker fix): epic-land is a campaign-launched phase that acquires
+// the master merge lock, so its wait budget is the campaign-bound per-call value. A budget below
+// the hold refuses loudly (non-zero, lock named, master unmoved) instead of waiting on the
+// 5-minute shared default and landing behind the holder. Minimal repo (no leaf fixture): the
+// timeout path never touches the tree beyond the pre-hold master SHA check.
+test('epic-land refuses a master-lock hold longer than its wait budget, loudly and unmoved', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epic-land-budget-'));
+  try {
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(repo, { recursive: true });
+    git(repo, ['init', '-q']);
+    git(repo, ['config', 'user.email', 'l@l.com']);
+    git(repo, ['config', 'user.name', 'L']);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+    git(repo, ['add', '.']);
+    git(repo, ['commit', '-qm', 'base']);
+    git(repo, ['checkout', '-qb', 'tf-epic/demo']);
+    fs.writeFileSync(path.join(repo, 'e.txt'), 'e\n');
+    git(repo, ['add', '.']);
+    git(repo, ['commit', '-qm', 'epic work']);
+    git(repo, ['checkout', '-']);
+    const baseSha = git(repo, ['rev-parse', 'HEAD']);
+    const lock = path.join(dir, 'merge.lock');
+    // A live holder owns the lock well past the landing's wait budget.
+    const holder = startLockHolder(lock, 6000);
+    await sleep(300);
+    try {
+      const out = spawnSync(process.execPath, [path.join(scripts, 'epic-land.mjs'), repo, 'tf-epic/demo'], {
+        encoding: 'utf8', windowsHide: true,
+        env: { ...process.env, TF_MVP_MERGE_LOCK: lock, TF_MVP_TEST_LOCK_WAIT_MS: '1500', TF_MVP_RUN_ID: 'runB', TF_MVP_TASK_ID: 'camp' },
+      });
+      assert.notEqual(out.status, 0, 'a budget below the hold must fail the landing');
+      const text = `${out.stderr}\n${out.stdout}`;
+      assert.match(text, /timed out waiting for merge lock/);
+      assert.ok(text.includes(lock), 'the refusal names the lock directory');
+      assert.equal(git(repo, ['rev-parse', 'HEAD']), baseSha, 'master did not move');
+    } finally {
+      holder.kill();
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

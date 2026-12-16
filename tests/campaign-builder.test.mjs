@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { assertHotPathExports, assertRelativeGateCommand, buildCampaignDef } from '../extensions/pi-agile/campaign.ts';
+import { assertHotPathExports, assertRelativeGateCommand, buildCampaignDef, CAMPAIGN_LOCK_WAIT_MS } from '../extensions/pi-agile/campaign.ts';
 import * as inlineLeaf from '../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs';
 import { writeCampaignReport } from '../docs/plans/taskflow-pilot/campaign/report.mjs';
 import { clean } from './fixtures/agile-focus-worktree/index.mjs';
@@ -482,6 +482,42 @@ test('the worktree path keeps epic snapshot, notes, dependency order and the cam
   const report = def.phases.find((phase) => phase.id === 'campaign-report');
   assert.equal(report.final, true);
   assert.ok(notes.every((note) => typeof note === 'string'));
+});
+
+// audit r10 A-F3: every campaign phase that carries a merge-lock binding also carries the
+// raised per-call wait budget (CAMPAIGN_LOCK_WAIT_MS, bound by campaign.ts): a sibling
+// queueing behind a 30-minute post-merge-gate hold must not die on the 5-minute shared
+// default (run mxpar9ze leaf .5). The raise is per call; merge-lock.mjs defaults stay
+// unchanged for other callers. Scope: ALL campaign merge-lock phases — the top-level
+// campaign phases (epic-land in epic mode) AND every phase inside each leaf def (work-review
+// blocker: epic-land acquires the master merge lock too, so "each launched phase" covers it).
+test('every campaign merge-lock phase carries the raised wait budget (task and epic mode)', async () => {
+  assert.ok(CAMPAIGN_LOCK_WAIT_MS >= 1_200_000, `campaign lock budget ${CAMPAIGN_LOCK_WAIT_MS} must cover the 1,200,000 ms floor`);
+  const taskFx = fixture([row('T-a')]);
+  const epicFx = fixture([row('E'), row('T-a')], { E: ['T-a'] });
+  const builds = [['task', await taskFx.build({ tasks: ['T-a'] })], ['epic', await epicFx.build({ epic: 'E' })]];
+  for (const [mode, built] of builds) {
+    // Top-level campaign phases plus every phase inside each leaf def.
+    const candidates = [
+      ...built.def.phases.map((phase) => ({ owner: 'campaign', phase })),
+      ...leaves(built.def).flatMap((leaf) => leaf.def.phases.map((phase) => ({ owner: leaf.id, phase }))),
+    ];
+    for (const { owner, phase } of candidates) {
+      const run = phase.run ?? [];
+      if (!run.some((entry) => entry.startsWith('TF_MVP_MERGE_LOCK='))) continue;
+      const budget = run.find((entry) => entry.startsWith('TF_MVP_TEST_LOCK_WAIT_MS='));
+      assert.ok(budget, `${mode} ${owner}/${phase.id}: a merge-lock phase carries the wait budget`);
+      assert.equal(budget, `TF_MVP_TEST_LOCK_WAIT_MS=${CAMPAIGN_LOCK_WAIT_MS}`, `${mode} ${owner}/${phase.id}: the budget is the campaign constant`);
+      assert.ok(Number(budget.slice('TF_MVP_TEST_LOCK_WAIT_MS='.length)) >= 1_200_000,
+        `${mode} ${owner}/${phase.id}: the budget covers the 20-minute floor`);
+      // The phase cap must fit the wait budget, or the budget is unobservable — the engine
+      // kills the phase before the wait can elapse. Engine script cap: 1_800_000.
+      if (phase.timeout !== undefined) {
+        assert.ok(phase.timeout >= CAMPAIGN_LOCK_WAIT_MS && phase.timeout <= 1_800_000,
+          `${mode} ${owner}/${phase.id}: phase cap ${phase.timeout} must fit the wait budget within the engine cap`);
+      }
+    }
+  }
 });
 
 test('assertRelativeGateCommand rejects an absolute repo-root path and allows a relative one', () => {
