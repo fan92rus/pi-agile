@@ -17,6 +17,7 @@ import {
   filesOf,
   gateFiles,
   isIntegration,
+  isOutOfGate,
   testFiles,
 } from './blocks.mjs';
 
@@ -60,14 +61,14 @@ test('disjointness: filesOf() blocks are pairwise disjoint and cover every test 
   assert.equal(seen.size, all.size, 'filesOf() does not cover every test file');
 });
 
-test('integration block is exactly the gate exclusion (pi-rpc-* and preflight-worktree-bulk)', () => {
+test('integration block is exactly the isIntegration set (pi-rpc-* and preflight-worktree-bulk)', () => {
   const integration = new Set(filesOf('integration').map(stem));
   const expected = testFiles().filter(isIntegration);
   assert.deepEqual([...integration].sort(), [...expected].sort());
   assert.ok(integration.size > 0, 'integration block is empty — the exclusion matches nothing');
 });
 
-test('gate preservation: package.json test:unit excludes exactly the integration block', () => {
+test('gate preservation: package.json test:unit excludes exactly the gate-excluded set', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
   const script = pkg.scripts?.['test:unit'];
   assert.ok(script, 'test:unit script is missing from package.json');
@@ -81,17 +82,17 @@ test('gate preservation: package.json test:unit excludes exactly the integration
 
   const preds = patterns.map(globPred);
   const excludedByScript = testFiles().filter((base) => preds.some((pred) => pred(base)));
-  const excludedByBlock = testFiles().filter(isIntegration);
+  const excludedByRule = testFiles().filter(isOutOfGate);
   assert.deepEqual(
     [...excludedByScript].sort(),
-    [...excludedByBlock].sort(),
-    'test:unit exclusion drifted from the integration block — the leaf gate would run a different set',
+    [...excludedByRule].sort(),
+    'test:unit exclusion drifted from isOutOfGate — the leaf gate would run a different set',
   );
 });
 
-test('gateFiles() equals every test file minus the integration block', () => {
+test('gateFiles() equals every test file minus the gate-excluded set', () => {
   const gate = new Set(gateFiles().map(stem));
-  const expected = testFiles().filter((base) => !isIntegration(base));
+  const expected = testFiles().filter((base) => !isOutOfGate(base));
   assert.deepEqual([...gate].sort(), [...expected].sort());
 });
 

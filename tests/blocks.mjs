@@ -9,16 +9,18 @@
 // A BLOCK is a proof class: what the block proves, and when it is allowed to run.
 //   integration  — proves the system against real `pi` processes / live campaigns. Serial.
 //                  NEVER inside a leaf gate (measured 2026-12-01: they die on a model fallback
-//                  there). This is exactly the set `npm run test:unit` excludes.
+//                  there). With `release-check` this is what `npm run test:unit` excludes; see
+//                  `isOutOfGate`.
 //   meta         — proves repo/package self-consistency: docs pins, declared dependencies, the
 //                  vendor tarball, the release tooling, the skill contract. These catch a broken
 //                  ship, not a broken campaign engine.
 //   pbt          — proves rules with fast-check; the detectors Stryker mutates against.
 //   unit         — everything else: the agile pipeline's behaviour, in-process.
 //
-// The leaf/merge GATE stays `npm run test:unit` = the full union minus `integration`. Blocks are an
-// ADDITIONAL targeting axis (`npm run test:block:<name>`); they never narrow the gate. A block is a
-// lens for running a subset, not a smaller acceptance bar.
+// The leaf/merge GATE is `npm run test:unit` = the full union minus the gate-excluded tests (the
+// `integration` block plus `release-check`; see `isOutOfGate`). Blocks are an ADDITIONAL targeting
+// axis (`npm run test:block:<name>`); they never narrow the gate. A block is a lens for running a
+// subset, not a smaller acceptance bar.
 //
 // Precedence when a base name could match several rules: integration > meta > pbt > unit.
 
@@ -28,9 +30,18 @@ import { fileURLToPath } from 'node:url';
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 
-// integration: the gate's exclusion, spelled once. These spawn real `pi` / live campaigns.
+// integration: real `pi` processes / live campaigns — the heaviest part of the gate exclusion.
 export const isIntegration = (base) =>
   base.startsWith('pi-rpc-') || base === 'preflight-worktree-bulk';
+
+// The leaf/merge gate does not run these, and why. `integration` spawns real `pi` processes (they
+// die on a model fallback in a leaf gate, measured 2026-12-01). `release-check` is the end-to-end
+// release-gate test: ~78s, and it exercises release tooling a leaf rarely touches, so it belongs to
+// the full suite (test / test:serial) and the release pass (release.ps1), not to every leaf gate.
+// Both stay in the partition — release-check remains a `meta` test — and both still run in
+// test:serial, so neither proof class is lost, only moved off the per-leaf path.
+const OUT_OF_GATE_EXTRA = Object.freeze(['release-check']);
+export const isOutOfGate = (base) => isIntegration(base) || OUT_OF_GATE_EXTRA.includes(base);
 
 // meta: repo/package self-consistency. Explicit, auditable list — each entry pins packaging, deps,
 // docs or release integrity rather than pipeline runtime behaviour. Add here only when a test would
@@ -79,9 +90,9 @@ export function filesOf(block) {
     .map((base) => path.posix.join('tests', `${base}.test.mjs`));
 }
 
-/** The gate set: every test file except the integration block. This is what `npm run test:unit` runs. */
+/** The gate set: every test file that is not gate-excluded. This is what `npm run test:unit` runs. */
 export function gateFiles() {
   return testFiles()
-    .filter((base) => !isIntegration(base))
+    .filter((base) => !isOutOfGate(base))
     .map((base) => path.posix.join('tests', `${base}.test.mjs`));
 }

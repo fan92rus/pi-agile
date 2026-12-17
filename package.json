@@ -60,7 +60,7 @@
     "validate:campaign-soak": "node tests/campaign-soak-validator.mjs",
     "test": "node --test --test-concurrency=4 \"tests/*.test.mjs\"",
     "test:serial": "node --test --test-concurrency=1 \"tests/*.test.mjs\"",
-    "test:unit": "node --test --test-concurrency=4 \"tests/!(pi-rpc-*|preflight-worktree-bulk).test.mjs\"",
+    "test:unit": "node --test --test-concurrency=4 \"tests/!(pi-rpc-*|preflight-worktree-bulk|release-check).test.mjs\"",
     "test:integration": "node --test --test-concurrency=1 \"tests/pi-rpc-*.test.mjs\"",
     "test:block:integration": "node tests/run-block.mjs integration",
     "test:block:meta": "node tests/run-block.mjs meta",
