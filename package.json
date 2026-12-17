@@ -62,6 +62,10 @@
     "test:serial": "node --test --test-concurrency=1 \"tests/*.test.mjs\"",
     "test:unit": "node --test --test-concurrency=4 \"tests/!(pi-rpc-*|preflight-worktree-bulk).test.mjs\"",
     "test:integration": "node --test --test-concurrency=1 \"tests/pi-rpc-*.test.mjs\"",
+    "test:block:integration": "node tests/run-block.mjs integration",
+    "test:block:meta": "node tests/run-block.mjs meta",
+    "test:block:pbt": "node tests/run-block.mjs pbt",
+    "test:block:unit": "node tests/run-block.mjs unit",
     "mutation": "stryker run",
     "mutation:scanner": "stryker run stryker.scanner.conf.json"
   },

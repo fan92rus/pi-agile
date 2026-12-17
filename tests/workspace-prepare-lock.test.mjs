@@ -172,32 +172,66 @@ test('a slow dependency setup does not queue concurrent prepares behind the lock
     const setupDir = path.join(fixture, '.taskflow');
     fs.mkdirSync(setupDir, { recursive: true });
     const setupLog = slash(path.join(dir, 'setup.log'));
+    const releaseLog = slash(path.join(dir, 'release.log'));
+    // Tagged setup events: TF_MVP_TASK_ID is per-prepare and part of the required prepare env
+    // contract, and setup.sh inherits the prepare process env, so each worktree's setup run is
+    // attributable to its own prepare (the S/E stamps carry the tag).
     fs.writeFileSync(path.join(setupDir, 'setup.sh'), [
       '#!/usr/bin/env bash',
-      `echo "S $(date +%s%3N)" >> "${setupLog}"`,
+      `echo "S \${TF_MVP_TASK_ID} $(date +%s%3N)" >> "${setupLog}"`,
       'sleep 3',
-      `echo "E $(date +%s%3N)" >> "${setupLog}"`,
+      `echo "E \${TF_MVP_TASK_ID} $(date +%s%3N)" >> "${setupLog}"`,
       'echo "[setup] done"',
       '',
     ].join('\n'), 'utf8');
     fs.chmodSync(path.join(setupDir, 'setup.sh'), 0o755);
     assert.equal(git(['add', '.taskflow/setup.sh']).status, 0, 'the setup script must be tracked so worktrees receive it');
     assert.equal(git(['commit', '-qm', 'setup']).status, 0, 'the setup commit must land before prepare');
+    // TF_PREPARE_RELEASE_LOG is the env-gated observability switch: workspace-prepare.mjs stamps
+    // the lock-release boundary into it (R <taskId> <epoch ms>) and stays byte-identical when unset.
+    const extraEnv = [`TF_PREPARE_RELEASE_LOG=${releaseLog}`];
     const [first, second] = await Promise.all([
-      runPrepare(fixture, 'slow1', undefined, [`SETUP_LOG=${setupLog}`]),
-      runPrepare(fixture, 'slow2', undefined, [`SETUP_LOG=${setupLog}`]),
+      runPrepare(fixture, 'slow1', undefined, extraEnv),
+      runPrepare(fixture, 'slow2', undefined, extraEnv),
     ]);
     assert.equal(first.code, 0, `prepare 1 failed: ${first.stderr}\n${first.stdout}`);
     assert.equal(second.code, 0, `prepare 2 failed: ${second.stderr}\n${second.stdout}`);
-    // Outside the lock the two setups overlap: the later start precedes the earlier end.
-    const stamps = fs.readFileSync(setupLog, 'utf8').trim().split(/\r?\n/).map((line) => {
-      const [kind, stamp] = line.trim().split(/\s+/);
-      return { kind, stamp: Number(stamp) };
+    // Causal-ordering proof, replacing the wall-clock overlap proxy (starts[1] < ends[0]): that
+    // proxy only held while the second serialized worktree-add finished inside the first setup's
+    // 3 s sleep, which suite load stretched past the window (gate evidence 2026-12-17: 3577 ms).
+    // The lock serializes acquisition only, so each prepare's setup must start no earlier than
+    // its OWN recorded lock release — same epoch-ms clock, zero margin, no timing window.
+    const parseEvents = (file) => fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map((line) => {
+      const [kind, tag, stamp] = line.trim().split(/\s+/);
+      return { kind, tag, stamp: Number(stamp) };
     });
-    assert.equal(stamps.length, 4, 'both setups must stamp a start and an end');
-    const starts = stamps.filter((s) => s.kind === 'S').map((s) => s.stamp).sort((a, b) => a - b);
-    const ends = stamps.filter((s) => s.kind === 'E').map((s) => s.stamp).sort((a, b) => a - b);
-    assert.ok(starts[1] < ends[0], `setup intervals must overlap (serialized would start[1] >= end[0]): ${JSON.stringify({ starts, ends })}`);
+    const setupEvents = parseEvents(setupLog);
+    assert.equal(setupEvents.length, 4, 'both setups must stamp a tagged start and end');
+    const releaseStamps = parseEvents(releaseLog);
+    assert.equal(releaseStamps.length, 2, 'each prepare must record exactly one lock-release stamp');
+    for (const stamp of releaseStamps) {
+      assert.equal(stamp.kind, 'R', `the release log must hold R stamps, got kind: ${stamp.kind}`);
+    }
+    const groupByTag = (events) => {
+      const groups = {};
+      for (const event of events) (groups[event.tag] ??= []).push(event);
+      return groups;
+    };
+    const setupByTag = groupByTag(setupEvents);
+    const releaseByTag = groupByTag(releaseStamps);
+    assert.deepEqual(Object.keys(setupByTag).sort(), ['slow1', 'slow2'], 'setup events must carry exactly the two prepare tags');
+    assert.deepEqual(Object.keys(releaseByTag).sort(), ['slow1', 'slow2'], 'release stamps must carry exactly the two prepare tags');
+    for (const tag of ['slow1', 'slow2']) {
+      const events = setupByTag[tag];
+      assert.equal(events.length, 2, `${tag}: setup must stamp exactly one start and one end`);
+      const [start, end] = events;
+      assert.equal(start.kind, 'S', `${tag}: the first setup event must be the start stamp`);
+      assert.equal(end.kind, 'E', `${tag}: the second setup event must be the end stamp`);
+      assert.ok(end.stamp >= start.stamp, `${tag}: setup must end after it starts`);
+      const release = releaseByTag[tag][0];
+      assert.ok(start.stamp >= release.stamp,
+        `${tag}: setup start ${start.stamp} precedes its own lock release ${release.stamp} — dependency setup ran inside the prepare-lock hold (serialization regression)`);
+    }
   } finally {
     if (fixture) cleanup(dir, fixture, git);
     else fs.rmSync(dir, { recursive: true, force: true });
