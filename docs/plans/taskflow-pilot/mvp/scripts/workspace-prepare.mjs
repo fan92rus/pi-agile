@@ -3,6 +3,7 @@
 // The workspace boundary lives in preflight.mjs; this adapter supplies the env contract and
 // serializes acquisition: four detached focus-only runs share one base repo, and racing
 // `git worktree add` processes starve each other (the 2026-12-09 30 s timeouts at 64-76%).
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { withLock } from './merge-lock.mjs';
@@ -61,6 +62,13 @@ try {
     onAcquired: (mode) => { created = mode === 'created'; },
     log: (message) => console.log(message),
   }), { waitMs: prepareWaitMs });
+  // Env-gated test observability (unset = byte-identical: no write, no output): stamp the
+  // lock-release boundary so the ordering proof in tests/workspace-prepare-lock.test.mjs can
+  // compare each prepare's setup start against its own release on one epoch-ms clock — causal
+  // ordering instead of wall-clock overlap, which flakes under suite load (2026-12-17 gate run).
+  if (env.TF_PREPARE_RELEASE_LOG) {
+    fs.appendFileSync(env.TF_PREPARE_RELEASE_LOG, `R ${env.TF_MVP_TASK_ID} ${Date.now()}\n`);
+  }
   finishWorkspace({
     repo: env.TF_MVP_REPO,
     worktree: env.TF_MVP_WORKTREE_CWD,
