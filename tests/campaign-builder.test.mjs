@@ -256,11 +256,39 @@ test('builds trusted worktree leaf defs from plugin assets without writing files
   // category as the runner/report script paths, which legitimately derive from the plugin location).
   const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
   const flowSourcePath = repoRoot.split(path.sep).join('/') + '/docs/plans/taskflow-pilot/agile-focus.json';
-  const argDefaults = JSON.stringify([
-    def.args ?? {},
-    ...leaves(def).map((phase) => phase.def.args ?? {}),
-  ]).replaceAll(flowSourcePath, '');
-  assert.doesNotMatch(argDefaults, /D:\/Documents\/Repositories\/pi-agile|D:\/tmp\/tf-leaf-mvp-/);
+  const argObjects = [def.args ?? {}, ...leaves(def).map((phase) => phase.def.args ?? {})];
+  const findLeak = (objects) => {
+    let serialized = JSON.stringify(objects).replaceAll(flowSourcePath, '');
+    // Plugin-derived scriptCwd default: exempt the COMPLETE serialized value (value-exact), never
+    // the repo root as a prefix of another value — a suffixed root stays visible to the check.
+    for (const args of objects) {
+      const scriptCwd = args?.scriptCwd?.default;
+      if (typeof scriptCwd === 'string' && scriptCwd.length > 0) {
+        serialized = serialized.replaceAll(JSON.stringify(scriptCwd), '');
+      }
+    }
+    return serialized.match(/D:\/Documents\/Repositories\/pi-agile|D:\/tmp\/tf-leaf-mvp-/);
+  };
+  assert.strictEqual(findLeak(argObjects), null, 'no hardcoded repo roots in argument defaults');
+  // The main-repo bake shape (scriptCwd default = the hardcoded repo root) is the exact condition
+  // that reddened the gate in the main-repo checkout: the plugin-derived scriptCwd default (the
+  // D1 external-repo contract, extensions/pi-agile/campaign.ts:55-58) must be exempted there too.
+  assert.strictEqual(findLeak([
+    { flowSource: { default: flowSourcePath }, scriptCwd: { default: 'D:/Documents/Repositories/pi-agile' } },
+    { scriptCwd: { default: 'D:/Documents/Repositories/pi-agile' } },
+  ]), null, 'the plugin-derived scriptCwd default is exempted value-exactly in any checkout');
+  // Teeth: the value-exact exemption must not blunt the check. Each leak shape is asserted
+  // separately: the suffixed repo-root case fails under a bare-root prefix exemption (the root
+  // would be stripped from the suffix too), so this assertion pins the value-exact form.
+  assert.ok(findLeak([
+    { scriptCwd: { default: 'D:/Documents/Repositories/pi-agile' } },
+    { gateCommand: { default: 'D:/Documents/Repositories/pi-agile/npm run gate' } },
+  ]), 'a suffixed repo-root default in a non-exempt argument must still be rejected');
+  // The legacy tf-leaf-mvp workspace-path canary is untouched by the exemptions.
+  assert.ok(findLeak([
+    { scriptCwd: { default: 'D:/Documents/Repositories/pi-agile' } },
+    { scratch: { default: 'D:/tmp/tf-leaf-mvp-42/work' } },
+  ]), 'a tf-leaf-mvp workspace path must still be rejected');
 });
 
 test('the worktree leaf def carries no legacy inline-leaf phases', async (t) => {
