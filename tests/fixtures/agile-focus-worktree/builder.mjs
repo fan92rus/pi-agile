@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -19,26 +20,89 @@ export function git(cwd, args) {
 }
 
 /**
- * A base repo with `app.mjs`/`notes.txt` (plus any `extraFiles`, committed at base BEFORE the
- * worktree is created so the recorded base SHA stays valid) and a leaf worktree on a fresh
- * branch with `.taskflow-mvp/base-sha.txt` stamped, exactly like workspace-prepare does.
+ * Cross-run template cache for the prepared base repo. The base commit (init + config + files +
+ * add + commit, ~4 git spawns) is identical for every fixture of a given spec, so it is built once
+ * per spec hash and copied per test. Consumers only ever read a COMPLETE template (READY marker is
+ * written last); a lost claim race, a builder crash or any other trouble falls back to the inline
+ * build, which is always correct. TF_TEST_FIXTURE_NOCACHE=1 disables the cache entirely.
  */
+const CACHE_VERSION = 'v1';
+const READY_MARKER = 'READY';
+const BASE_FILES = { 'app.mjs': 'export const value = 1;\n', 'notes.txt': 'base\n' };
+const BASE_COMMIT = 'base';
+const WORKER_EMAIL = 'worker@example.test';
+const WORKER_NAME = 'Worker';
+
+function templateRoot(spec) {
+  const hash = createHash('sha256').update(JSON.stringify(spec)).digest('hex').slice(0, 16);
+  return path.join(os.tmpdir(), 'pi-agile-fixture-cache', CACHE_VERSION, hash);
+}
+
+function writeFixtureFiles(root, files) {
+  for (const [file, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), content);
+  }
+}
+
+/** Build the prepared base repo inside an already-claimed template directory. */
+function buildTemplate(claimDir, spec) {
+  const repo = path.join(claimDir, 'repo');
+  fs.mkdirSync(repo, { recursive: true });
+  git(repo, ['init', '-q']);
+  git(repo, ['config', 'user.email', WORKER_EMAIL]);
+  git(repo, ['config', 'user.name', WORKER_NAME]);
+  writeFixtureFiles(repo, { ...spec.base, ...spec.extras });
+  git(repo, ['add', '.']);
+  git(repo, ['commit', '-qm', spec.commit]);
+  fs.writeFileSync(path.join(claimDir, READY_MARKER), 'ok\n');
+}
+
 export function makeFocusFixture(t, { branch = 'tf-focus/leaf-1', taskId = 'leaf-1', extraFiles = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'afw-merge-'));
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   if (t && typeof t.after === 'function') t.after(cleanup);
   const repo = path.join(dir, 'repo');
-  fs.mkdirSync(repo, { recursive: true });
-  git(repo, ['init', '-q']);
-  git(repo, ['config', 'user.email', 'worker@example.test']);
-  git(repo, ['config', 'user.name', 'Worker']);
-  fs.writeFileSync(path.join(repo, 'app.mjs'), 'export const value = 1;\n');
-  fs.writeFileSync(path.join(repo, 'notes.txt'), 'base\n');
-  for (const [file, content] of Object.entries(extraFiles)) {
-    fs.writeFileSync(path.join(repo, file), content);
+  const spec = { base: BASE_FILES, extras: extraFiles, commit: BASE_COMMIT };
+  let fromCache = false;
+  if (!process.env.TF_TEST_FIXTURE_NOCACHE) {
+    try {
+      const cacheRoot = templateRoot(spec);
+      fs.mkdirSync(path.dirname(cacheRoot), { recursive: true });
+      let claimed = true;
+      try {
+        fs.mkdirSync(cacheRoot);
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error;
+        claimed = false;
+      }
+      if (claimed) {
+        try {
+          buildTemplate(cacheRoot, spec);
+          fs.cpSync(path.join(cacheRoot, 'repo'), repo, { recursive: true });
+          fromCache = true;
+        } catch (error) {
+          // A half-built template must never be served: drop it and build inline.
+          fs.rmSync(cacheRoot, { recursive: true, force: true });
+        }
+      } else if (fs.existsSync(path.join(cacheRoot, READY_MARKER))) {
+        fs.cpSync(path.join(cacheRoot, 'repo'), repo, { recursive: true });
+        fromCache = true;
+      }
+      // else: another builder is in flight — inline build, no polling.
+    } catch {
+      // Any cache trouble at all: the inline build below is always correct.
+    }
   }
-  git(repo, ['add', '.']);
-  git(repo, ['commit', '-qm', 'base']);
+  if (!fromCache) {
+    fs.mkdirSync(repo, { recursive: true });
+    git(repo, ['init', '-q']);
+    git(repo, ['config', 'user.email', WORKER_EMAIL]);
+    git(repo, ['config', 'user.name', WORKER_NAME]);
+    writeFixtureFiles(repo, { ...BASE_FILES, ...extraFiles });
+    git(repo, ['add', '.']);
+    git(repo, ['commit', '-qm', BASE_COMMIT]);
+  }
   const baseSha = git(repo, ['rev-parse', 'HEAD']);
   const worktree = path.join(dir, 'leaf');
   git(repo, ['worktree', 'add', '-q', '-b', branch, worktree, baseSha]);
