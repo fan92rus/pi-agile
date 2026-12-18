@@ -60,6 +60,14 @@ when_not_to_use: >-
 Сам флоу к трекеру не обращается, а закрытие br-задачи остаётся за родителем
 или оркестратором.
 
+Точка входа для одной задачи — тул `agile_focus`: один вызов с `taskText` и
+(опционально) `cwd` целевого репозитория, `gateCommand`, `planSeed`,
+`openspecSlug`. Тул сам собирает аргументы флоу, хостит run в целевом репо
+(фазы без своего cwd резолвятся в его checkout), кладёт blocker-зеркало
+СНАРУЖИ checkout и отказывается, если в том же репо уже live focus/campaign
+run (single-writer). Грязное дерево и неигнорируемые `.taskflow-mvp` / `.pi`
+— предупреждения в result, не отказ.
+
 Флоу сохраняет все шесть фаз (`plan-author`, `plan-review`, `work-author`,
 `work-gates`, `work-review`, `final`) и работает по OpenSpec-циклу: planner
 создаёт или продолжает change из `{args.taskText}`, review проверяет его

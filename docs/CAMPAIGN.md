@@ -181,6 +181,7 @@ The registered surface (measured when the pin was introduced):
 - `agile_taskflow`: `flow`, `cwd`, `args`, `ownership`, `action`, `runId`, `timeoutMs`
 - `agile_campaigns`: `action`, `cwd`, `status`, `limit`, `taskId`, `lines`, `runId`
 - `agile_status`: `runId`, `cwd`
+- `agile_focus`: `taskText`, `cwd`, `gateCommand`, `planSeed`, `openspecSlug`
 
 The fifteen-argument worktree-def table above stays the pinned surface for the
 `agile-focus-worktree` path; this section pins the tool schemas, a different argument source.

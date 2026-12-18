@@ -10,6 +10,7 @@ import { statusReport } from "./status.ts";
 import { installTaskflowAssets, packageRoot, readVersion } from "./taskflow-install.ts";
 import { formatRunStateDiagnostic } from "./run-state-diagnostic.ts";
 import { campaignsTool, detachedViewKey, formatTerminalFailureNotice, getTaskflowHost, isFocusWorktreeFlow, restoreDetachedRuns, taskflowLaunchTool } from "./taskflow-launch.ts";
+import { focusLaunch } from "./focus-launch.ts";
 
 function textResult(text: string) {
   return { content: [{ type: "text" as const, text }] };
@@ -169,6 +170,24 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       const result = await runLaunch(params, { cwd: ctx.cwd, ui: ctx.ui, getHost: (cwd) => getTaskflowHost(pi, cwd, wakeSurfaces()) });
       if (result.action === "start") await trackLaunchedCampaign(result, ctx);
       return textResult(JSON.stringify(result, null, 2));
+    },
+  });
+
+  pi.registerTool({
+    name: "agile_focus",
+    label: "agile_focus",
+    description: "Launch the saved agile-focus flow for ONE task (no campaign, no worktree): hosts the run in the target repository so phases resolve to its checkout, assembles the flow args, returns the runId. Single-writer per repo: refuses while a live focus/campaign run exists for the same repo.",
+    parameters: Type.Object({
+      taskText: Type.String({ description: "The single task: what to build or fix, with acceptance criteria" }),
+      cwd: Type.Optional(Type.String({ description: "Target repository root (defaults to session cwd)" })),
+      gateCommand: Type.Optional(Type.String({ description: "In-round gate command (default npm run test:unit)" })),
+      planSeed: Type.Optional(Type.String({ description: "Authoritative owner/prior-review corrections fed to plan-author" })),
+      openspecSlug: Type.Optional(Type.String({ description: "OpenSpec change slug the plan should extend or create" })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const result = await focusLaunch(pi, { cwd: ctx.cwd, ui: ctx.ui, installRoot: root, getHost: (cwd) => getTaskflowHost(pi, cwd, wakeSurfaces()) }, params);
+      if (!result.ok) throw new Error(result.error.message);
+      return textResult(JSON.stringify(result.result, null, 2));
     },
   });
 
