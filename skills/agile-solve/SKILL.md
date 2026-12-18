@@ -2,13 +2,14 @@
 name: agile-solve
 description: >-
   Run a br leaf campaign via agile_run action=start, or a two-cycle
-  plan/work review flow for one br issue via agile-focus or its focus-only worktree wrapper.
+  plan/work review flow for one br issue via the agile_focus tool (saved
+  flow agile-focus) or its focus-only worktree wrapper.
 when_to_use: >-
   Several br code leaves with a shared test gate, isolated worktrees,
   independent reviews, automatic merges and br close. For one issue that
-  needs plan-review and work-review without campaign infrastructure, use
-  agile-focus instead; for the same cycle inside an isolated worktree,
-  use the focus-only wrapper.
+  needs plan-review and work-review without campaign infrastructure, call
+  the agile_focus tool (one call, the run is hosted in the target repo);
+  for the same cycle inside an isolated worktree, use the focus-only wrapper.
 when_not_to_use: >-
   A single gate-driven ceremony (ledger-solve), a trivial point fix, or a
   campaign requiring dynamic slot planning or per-task engine choice.
@@ -18,7 +19,7 @@ when_not_to_use: >-
 
 ## Жёсткие правила (прочитай до запуска)
 
-1. **Запускай `agile_run` только из текущей live-сессии Pi**, в которой ведётся
+1. **Запускай `agile_run` и `agile_focus` только из текущей live-сессии Pi**, в которой ведётся
    работа. Не запускай кампанию из внешнего `pi -p`, фонового CLI, другой
    сессии или через `taskflow run` по имени. Внешний headless-лаунчер теряет
    TUI и может сштамповать мёртвый `PI_SUBAGENT_ORCHESTRATOR_TARGET` в детей;
@@ -54,7 +55,8 @@ when_not_to_use: >-
 ## Двухцикловый focus-запуск одной задачи
 
 Для одной задачи, когда не нужны worktree, sprint-очередь, merge-gate и
-автоматическое закрытие issue, используй `agile-focus` вместо `agile_run`.
+автоматическое закрытие issue, вызывай тул `agile_focus` вместо `agile_run`
+(saved flow — `agile-focus`; имя флоу — внутренняя деталь запуска).
 Вызывающая сторона (обёртка) сама читает br, если ей это нужно, и передаёт
 тело задачи как `taskText`; единственный источник требований — этот текст.
 Сам флоу к трекеру не обращается, а закрытие br-задачи остаётся за родителем
@@ -68,8 +70,8 @@ when_not_to_use: >-
 run (single-writer). Грязное дерево и неигнорируемые `.taskflow-mvp` / `.pi`
 — предупреждения в result, не отказ.
 
-Флоу сохраняет все шесть фаз (`plan-author`, `plan-review`, `work-author`,
-`work-gates`, `work-review`, `final`) и работает по OpenSpec-циклу: planner
+Флоу сохраняет все семь фаз (`plan-author`, `plan-review`, `work-author`,
+`work-gates`, `work-review`, `persist-verdict`, `final`) и работает по OpenSpec-циклу: planner
 создаёт или продолжает change из `{args.taskText}`, review проверяет его
 независимо и либо блокирует, либо записывает согласие, worker реализует задачи,
 worker-review проверяет результат и гейты. Это два последовательных цикла:
