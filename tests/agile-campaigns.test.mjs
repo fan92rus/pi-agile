@@ -559,3 +559,61 @@ test("logs without a runId or with an unknown runId fails by name", async () => 
   assert.equal(unknown.ok, false);
   assert.match(unknown.error.message, /no-such-run/);
 });
+// ---- freeze-zombie liveness (Relampa zombie ...mxt0n66l: dead/frozen runner, pid reuse blind spot) ----
+const FROZEN = Date.now() - 11 * 60 * 1000;
+
+test("freeze-zombie overlay: empty phases + frozen state reports failed-stale even when the pid answers signal 0", () => {
+  const { runsRoot } = makeRepo();
+  writeRun(runsRoot, "agile-campaign-dead/camp-z.json", { ...campaignFixture(), runId: "camp-z", phases: {}, updatedAt: FROZEN });
+  writeRun(runsRoot, "agile-campaign-dead/camp-f.json", { ...campaignFixture(), runId: "camp-f", updatedAt: FROZEN });
+  const byId = Object.fromEntries(scanCampaignRuns(runsRoot, { probe: PROBE_ALIVE }).runs.map((run) => [run.runId, run.status]));
+  assert.equal(byId["camp-z"], "failed-stale", "a detached run that never started any phase is dead by definition");
+  assert.equal(byId["camp-f"], "running", "the window alone is not proof: phases must also be empty");
+});
+
+test("resume accepts a freeze-zombie whose pid still answers signal 0", async () => {
+  const { root, runsRoot } = makeRepo();
+  writeRun(runsRoot, "agile-campaign-test/camp-1.json", { ...campaignRunState(root), phases: {}, updatedAt: FROZEN });
+  const stub = launchStub();
+  const tool = campaignsTool("pi-facade", { cwd: root, probe: PROBE_ALIVE, resumeLaunch: stub.entry });
+  const result = await tool({ action: "resume", runId: "camp-1" });
+  assert.equal(result.ok, true);
+  assert.equal(stub.calls.length, 1, "the zombie outranks the signal-0 verdict and resumes");
+});
+
+test("stop terminalizes an unreachable run: freeze-zombie flips the state to failed after a best-effort control stop", async () => {
+  const { root, runsRoot } = makeRepo();
+  writeRun(runsRoot, "agile-campaign-dead/camp-z.json", { ...campaignFixture(), runId: "camp-z", phases: {}, updatedAt: FROZEN });
+  const calls = [];
+  const host = Object.fromEntries(["launch", "attach", "status", "wait", "stop"].map((method) => [method, (...args) => {
+    calls.push({ method, args });
+    return method === "stop" ? { runId: "camp-z", status: "failed" } : undefined;
+  }]));
+  const tool = campaignsTool("pi-facade", { cwd: root, probe: PROBE_ALIVE }, () => host);
+  const result = await tool({ action: "stop", runId: "camp-z" });
+  assert.equal(result.ok, true);
+  assert.equal(result.result.terminalized, true);
+  const onDisk = JSON.parse(fs.readFileSync(path.join(runsRoot, "agile-campaign-dead", "camp-z.json"), "utf8"));
+  assert.equal(onDisk.status, "failed");
+  assert.equal(onDisk.phases.__detach__.status, "failed", "the terminal marker follows the fail() shape");
+  assert.deepEqual(calls, [{ method: "stop", args: ["camp-z"] }], "the control channel is attempted best-effort first");
+});
+
+test("stop on a reachable run with an existing state file delegates and leaves the file untouched", async () => {
+  const { root, runsRoot } = makeRepo();
+  writeRun(runsRoot, "agile-campaign-dead/camp-r.json", { ...campaignFixture(), runId: "camp-r", updatedAt: Date.now() });
+  const calls = [];
+  const host = Object.fromEntries(["launch", "attach", "status", "wait", "stop"].map((method) => [method, (...args) => {
+    calls.push({ method, args });
+    return method === "stop" ? { runId: "camp-r", status: "paused" } : undefined;
+  }]));
+  const tool = campaignsTool("pi-facade", { cwd: root, probe: PROBE_ALIVE }, () => host);
+  const result = await tool({ action: "stop", runId: "camp-r" });
+  assert.equal(result.ok, true);
+  assert.equal(result.result.status, "paused", "the host state is returned as-is");
+  assert.equal(result.result.terminalized, undefined, "a reachable run is not terminalized");
+  const onDisk = JSON.parse(fs.readFileSync(path.join(runsRoot, "agile-campaign-dead", "camp-r.json"), "utf8"));
+  assert.equal(onDisk.status, "running", "the state file is untouched");
+  assert.equal(onDisk.phases.__detach__, undefined, "no terminal marker is written");
+  assert.deepEqual(calls, [{ method: "stop", args: ["camp-r"] }], "the control channel handles it");
+});

@@ -23,7 +23,25 @@ export interface BrIssue {
   dependencies: BrDependency[];
 }
 
-export const runBr: BrRunner = (args, cwd) =>
+const SERIALIZATION_FLAKE = /serializ/i;
+
+/** Bounded retry for the br CLI's transient dolt serialization flake (Relampa 2026-12-18:
+ *  "br list --all --json failed: Error: failed to serialize JSON output", retry of the same
+ *  launch passed). Read-only commands only - this module never writes br. Any other failure
+ *  fails loudly on the first attempt. */
+export async function runBrWithRetry(run: BrRunner, args: string[], cwd: string, retries = 2): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run(args, cwd);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      if (attempt >= retries || !SERIALIZATION_FLAKE.test(detail)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+    }
+  }
+}
+
+const runBrOnce: BrRunner = (args, cwd) =>
   new Promise((resolve, reject) => {
     const child = execFile(
       "br",
@@ -41,6 +59,8 @@ export const runBr: BrRunner = (args, cwd) =>
     // piped stdin, closed at once: br must never wait for input
     child.stdin?.end();
   });
+
+export const runBr: BrRunner = (args, cwd) => runBrWithRetry(runBrOnce, args, cwd);
 
 function parseJsonRows(output: string): Record<string, unknown>[] {
   const parsed: unknown = JSON.parse(output);

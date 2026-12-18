@@ -179,6 +179,25 @@ export function isStaleRun(
     && !signal0SaysAlive(run.pid as number, probe);
 }
 
+/** Signal-0 alone cannot see "pid alive but NOT the runner" (pid reuse, lingering teardown):
+ *  the Relampa zombie ...mxt0n66l carried detached:true with a dead pid, yet resume called it
+ *  live because the pid answered signal-0 at probe time. Second evidence channel: a detached
+ *  run that never started any phase (phases empty) and has not touched its state for the
+ *  freeze window is dead by definition - a live runner fills phases within seconds of start
+ *  and keeps touching state at phase transitions, so an old frozen empty-phases state is not
+ *  a live run. Independent of the probe on purpose. */
+export const FREEZE_ZOMBIE_MS = 10 * 60 * 1000;
+
+export function isFreezeZombieRun(
+  run: { status: string; detached?: boolean; phases?: unknown; updatedAt?: unknown },
+  now: number = Date.now(),
+): boolean {
+  if (run.status !== "running" || run.detached !== true) return false;
+  if (!run.phases || typeof run.phases !== "object" || Array.isArray(run.phases)) return false;
+  if (Object.keys(run.phases as Record<string, unknown>).length !== 0) return false;
+  return typeof run.updatedAt === "number" && now - run.updatedAt > FREEZE_ZOMBIE_MS;
+}
+
 /** Detached campaign state can outlive its process; only such runs need a pid liveness check. */
 export function isLiveCampaignRun(run: { status: string; flowName: string; detached?: boolean; pid?: unknown }): boolean {
   return run.flowName.startsWith("agile-campaign-") && isLiveDetachedRun(run);
@@ -389,6 +408,9 @@ export function scanCampaignRuns(
       status: state.status,
       createdAt: typeof state.createdAt === "number" ? state.createdAt : undefined,
       updatedAt: typeof state.updatedAt === "number" ? state.updatedAt : undefined,
+      // Freeze-zombie evidence (empty phases + frozen state) is computed on the full state here:
+      // the row projection below carries no phases, and the overlay needs the flag.
+      frozen: isFreezeZombieRun(state as { status: string; detached?: boolean; phases?: unknown; updatedAt?: unknown }),
       phase: activePhase(state.phases),
       pid: typeof state.pid === "number" ? state.pid : undefined,
       detached: typeof state.detached === "boolean" ? state.detached : undefined,
@@ -423,7 +445,7 @@ export function scanCampaignRuns(
   // read-only reporting layer: the row's reported status becomes failed-stale, the file is untouched.
   const filtered = opts.status === undefined ? rows : rows.filter((run) => run.status === opts.status);
   const probe = opts.probe ?? defaultLivenessProbe;
-  const displayed = filtered.map((run) => (isStaleRun(run, probe) ? { ...run, status: "failed-stale" } : run));
+  const displayed = filtered.map((run) => (isStaleRun(run, probe) || run.frozen === true ? { ...run, status: "failed-stale" } : run));
   displayed.sort((a, b) => recencyOf(b) - recencyOf(a)); // newest-first; stable keeps scan order on ties
   const limit = opts.limit === undefined ? DEFAULT_CAMPAIGN_LIST_LIMIT : Math.max(0, Math.floor(opts.limit));
   return { runs: displayed.slice(0, limit), skipped };
@@ -583,8 +605,11 @@ export function campaignsTool(
         if (!flowName.startsWith("agile-campaign-")) throw new Error(`run ${runId} is not a campaign run (flow: ${flowName || "unknown"})`);
         const probe = ctx.probe ?? defaultLivenessProbe;
         const liveness = { status: typeof state.status === "string" ? state.status : "", detached: state.detached, pid: state.pid };
-        if (isLiveDetachedRun(liveness, probe)) throw new Error(`run ${runId} is still live; stop it before resuming`);
-        if (!isStaleRun(liveness, probe) && liveness.status !== "failed") {
+        // A freeze-zombie outranks the signal-0 verdict: its pid may answer signal-0 (reuse /
+        // lingering teardown) while the run itself never started - the ...mxt0n66l failure mode.
+        const zombie = isFreezeZombieRun(state as { status: string; detached?: boolean; phases?: unknown; updatedAt?: unknown });
+        if (!zombie && isLiveDetachedRun(liveness, probe)) throw new Error(`run ${runId} is still live; stop it before resuming`);
+        if (!zombie && !isStaleRun(liveness, probe) && liveness.status !== "failed") {
           throw new Error(`run ${runId} is ${liveness.status || "unknown"}; only stale (dead-host) or failed campaign runs can be resumed`);
         }
         const leaves = persistedLeafPhases(state.def);
@@ -680,9 +705,34 @@ export function campaignsTool(
         return { ok: true as const, result: { runId, ...(taskId ? { taskId } : {}), source: found, lineCount: tail.length, totalLines, lines: tail } };
       }
       if (action !== "stop") throw new Error(`unsupported action: ${action}`);
-      // Stop rides the same host control channel as agile_taskflow stop: taskflowLaunchTool
-      // validates runId before resolving the host, so a missing runId fails without host calls.
-      return launch({ action: "stop", runId: input.runId });
+      const runId = input.runId?.trim() ?? "";
+      if (!runId) throw new Error("stop requires runId");
+      if (!RUN_ID_PATTERN.test(runId)) throw new Error(`unsafe run id: ${runId}`);
+      // A dead or frozen runner cannot answer the host control channel, so the state file would
+      // stay "running" forever (Relampa zombie ...mxt0n66l: manual file deletion was the only
+      // cure). Terminalize it here - best-effort control stop first, then the state flip.
+      const probe = ctx.probe ?? defaultLivenessProbe;
+      const runsRoot = resolve(ctx.cwd, ".pi", "taskflows", "runs");
+      const file = findRunStateFile(runsRoot, runId);
+      let state: Record<string, unknown> | undefined;
+      if (file) {
+        try { state = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>; } catch { state = undefined; }
+      }
+      const unreachable = !!state
+        && (isStaleRun({ status: String(state.status ?? ""), detached: state.detached, pid: state.pid }, probe)
+          || isFreezeZombieRun(state as { status: string; detached?: boolean; phases?: unknown; updatedAt?: unknown }));
+      if (!unreachable || !file) return launch({ action: "stop", runId });
+      try { await launch({ action: "stop", runId }); } catch { /* runner unreachable: the expected case */ }
+      const fresh = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+      if (fresh.status === "running") {
+        fresh.status = "failed";
+        const phases = fresh.phases && typeof fresh.phases === "object" && !Array.isArray(fresh.phases)
+          ? (fresh.phases as Record<string, unknown>) : {};
+        phases.__detach__ = { id: "__detach__", status: "failed", endedAt: Date.now(), error: "stop: runner unreachable (dead pid or frozen before the first phase); terminalized by pi-agile stop" };
+        fresh.phases = phases;
+        fs.writeFileSync(file, JSON.stringify(fresh, null, 2));
+      }
+      return { ok: true as const, result: { runId, status: fresh.status, terminalized: true } };
     } catch (error) {
       return { ok: false as const, error: { message: error instanceof Error ? error.message : String(error) } };
     }
