@@ -2,7 +2,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolve } from "node:path";
-import { Type } from "@sinclair/typebox";
+import { Type } from "typebox";
 
 import { runLaunch } from "./launch.ts";
 import { deliverLeafFailure, type WakeContext, type WakePi } from "./leaf-wake.ts";
