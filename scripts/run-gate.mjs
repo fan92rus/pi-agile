@@ -112,6 +112,20 @@ function reportFailure(r) {
 }
 
 function main() {
+if (process.argv.includes('--end-gate')) {
+  // Campaign-end blocking gate (owner decision 2026-12-18, option d): opt-in via TF_MVP_END_GATE=1.
+  // Off by default: skip with an explicit line. On: full gate file set on the merged tree.
+  if (process.env.TF_MVP_END_GATE !== '1') {
+    console.log('[run-gate] mode=skip reason=campaign-end-gate disabled (TF_MVP_END_GATE unset)');
+    process.exit(0);
+  }
+  const dry = process.argv.includes('--dry-run');
+  console.log('[run-gate] mode=full reason=campaign-end-gate' + (dry ? ' (dry-run: no spawn)' : ''));
+  if (dry) process.exit(0);
+  const re = runGate(gateFiles());
+  if (re.status !== 0) reportFailure(re);
+  process.exit(re.status ?? 1);
+}
 const dryRun = process.argv.includes('--dry-run');
 const shadow = process.argv.includes('--shadow');
 

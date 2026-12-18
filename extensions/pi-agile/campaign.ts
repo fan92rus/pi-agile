@@ -393,6 +393,16 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       dependsOn: phases.filter((phase) => phase.id.startsWith("leaf-")).map((phase) => phase.id),
     });
   }
+  // Campaign-end blocking gate (owner decision 2026-12-18, option d): opt-in via TF_MVP_END_GATE=1,
+  // off by default. The phase script skips with an explicit line when the flag is unset or the
+  // target repo has no change-based selector; when on it runs the full gate file set on the merged
+  // tree and fails the campaign on red. Enabling conditions: docs/CAMPAIGN.md + AGENTS.md table.
+  phases.push({
+    id: "campaign-end-gate", type: "script", cwd: repo, timeout: 1_500_000,
+    run: ["node", slash(path.join(pilotDir, "campaign", "end-gate.mjs")), repo],
+    join: "any",
+    dependsOn: epicBranch ? ["epic-land"] : ["campaign-integration"],
+  });
   // Always-satisfiable dependency so the summary is written even when every leaf failed: a failed
   // campaign with no report leaves the operator with nothing but a notification.
   phases.push({

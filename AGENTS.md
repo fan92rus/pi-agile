@@ -140,6 +140,7 @@ can prove reliably rather than by what sounds thorough:
 | leaf `gates` | `npm run test:unit` | the change itself, on the leaf's own tree |
 | `merge` | `npm run test:unit` again | the same on the merged tree, before the commit lands |
 | `campaign-integration` | `npm run test:integration` | the merged result against real `pi` processes; never fails the campaign |
+| `campaign-end-gate` (opt-in) | phase script `campaign/end-gate.mjs` spawns the repo wrapper with `--end-gate` (full gate set) | once per campaign on the merged tree; **off by default**, on with `TF_MVP_END_GATE=1`; enable when the leaf gate is change-based or leaves are not sequentially full-gated (docs/CAMPAIGN.md item 3); epic mode runs it concurrently with `campaign-integration` |
 | `release.ps1` layer 3 | `npm run test:serial` | everything, on the operator's machine |
 
 `tests/pi-rpc-*` spawn real `pi` processes and live campaigns. Measured 2026-12-01: inside a leaf gate

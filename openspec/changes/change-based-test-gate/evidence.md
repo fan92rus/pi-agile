@@ -101,3 +101,19 @@ SmartTest 1.2.0 (`@tkmremi/smarttest`): graph resolves the subprocess boundary (
 protecting tests), but its selection is invariant to change shape (fixed 46-file set on beads/docs/
 br-sync/merge commits, 76% of heavy serial time) because data-literal false positives dominate;
 its runners[].patterns cannot express the gate extglob. Custom selector keeps beads-class at 0.
+
+## Review record (campaign-end gate increment, 2026-12-18)
+
+- Reviewer run `endgate-review-mxsqiw49-dc3857` (reviewer agent, vllm-router/qwen4-35b-a3b, 60
+  turns): **ГОДЕН / APPROVED, no blockers**. Independently verified: blocking semantics (script
+  phase nonzero exit fails the run; stub wrapper exit 7 propagated), topo order in both modes,
+  cwd=repo on the merged tree, no env leak into leaf gates (flag is argv-based), timeout headroom
+  3.64× vs worst observed gate wall, all three skip paths, docs match the spec requirement, and
+  break tests in scratch repos. Gates re-run independently: 960 / 958 pass / 0 fail / 2 skipped.
+- Minors fixed in the landing commit: M1 duplicate "3" numbering in CAMPAIGN.md (old items shifted
+  to 4-7), M2 flag-on propagation pin added (stub wrapper exit 7), M3 AGENTS.md table command
+  wording (phase script spawns the wrapper; not an npm form), M4 epic-mode concurrency note,
+  M5 child spawn timeout 1_400_000 < phase timeout 1_500_000.
+- Accepted without change: M6 (task mode with all leaves failed runs the gate on the unmerged
+  tree — campaign already failed, noise only) and M7 (wrapper present but broken crashes
+  cryptically — fail-closed is defensible for a blocking gate).

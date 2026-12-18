@@ -12,7 +12,20 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    `tests/pi-rpc-*` spawn real `pi` processes and live campaigns; they belong to
    `campaign-integration` (once, after the merge), never to every leaf. Three leaves and one merge
    gate died on that before the split.
-3. **Models that actually resolve.** Agent models are pinned inside the flow source
+3. **Campaign-end gate — opt-in, off by default (`TF_MVP_END_GATE=1`).** The blocking
+   `campaign-end-gate` phase runs the full gate file set once on the merged tree, after every leaf
+   merge. Enable it when the project's leaf gate is change-based (`npm run test:gate`, selection
+   mode), or when leaves run in parallel (`maxParallel > 1`) or their worktrees are prepared before
+   the previous merge lands: in those cases the next leaf's in-round gate is no longer a full net
+   and a cross-leaf break can slip to campaign end. Leave it off when leaves run sequentially with
+   a full in-round gate — the next leaf's full gate already covers cross-leaf breaks, and the end
+   gate would only repeat it. A project without `scripts/run-gate.mjs` skips the phase with an
+   explicit line even with the flag set (owner decision 2026-12-18: not every project has
+   change-based selection implemented).
+   In epic mode the phase shares one topo layer with `campaign-integration` (both depend only on
+   `epic-land`) and the two run concurrently; that is harmless — different test sets, no shared
+   lock — but the ordering implies “after the last merge”, not “after integration”.
+4. **Models that actually resolve.** Agent models are pinned inside the flow source
    (`docs/plans/taskflow-pilot/agile-focus.json`); `workModels`/`reviewModels` must MATCH those pins —
    `buildCampaignDef`/`runLaunch` refuse inputs that contradict them (full-audit-r8 F1 guard), so pass
    the pinned id (usually `vllm-router/qwen4-35b-a3b`, optional `:xhigh` thinking suffix) or edit the
@@ -26,11 +39,11 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    2026-12-01/02: `zcode/glm-5.3-flash` resolved from the CLI but failed inside spawned children
    with `Model ... not found` (the zcode provider registers through an extension, absent in leaf
    spawns under `--no-extensions`).
-4. **A clean base repo.** `br` rewrites `.beads/issues.jsonl` on *every* command, including reads, so
+5. **A clean base repo.** `br` rewrites `.beads/issues.jsonl` on *every* command, including reads, so
    a stray `br` write mid-campaign fails other leaves' preflight with `Base repo must be clean`.
    Planners therefore return `ready` with empty `createdIds`; follow-ups are filed by the lead after
    the campaign.
-5. **The saved `agile-focus` flow must exist in the taskflow store.** The `agile-focus-worktree` leaf
+6. **The saved `agile-focus` flow must exist in the taskflow store.** The `agile-focus-worktree` leaf
    path references the base six-phase `agile-focus` flow with `use: "agile-focus"`, and the launch
    validates that reference against the taskflow store. On a fresh store without the saved flow, strict
    interpolation rejects the launch (`Strict interpolation: phase 'focus' uses saved flow
@@ -39,7 +52,7 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    must pre-seed it from the shipped `docs/plans/taskflow-pilot/agile-focus.json` (or run one focus flow
    first). There is no auto-ensure at install/launch — satisfy this precondition before launching a
    campaign (br pi-agile-worktree-impl-k2eg.16, documented-precondition option).
-6. **The saved `agile-focus-worktree` def is portable — no per-launch regeneration.** The eight-phase
+7. **The saved `agile-focus-worktree` def is portable — no per-launch regeneration.** The eight-phase
    def declares `repoCwd`/`worktreeCwd` as `type: path` args and uses `{args.repoCwd}`/`{args.worktreeCwd}`
    as phase cwds, so one saved copy runs for any issue and repo; launch values are passed as args, not
    baked into the def. The campaign path (`agile_run action=start`) embeds the def inline (baking the

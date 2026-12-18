@@ -36,7 +36,7 @@ test('deduplicates explicit tasks and wires the report to the unique worktree le
   const { build, repo } = fixture(t);
   const { def, leafIds } = await build({ tasks: ['T-A', 'T-A'] });
   assert.deepEqual(leafIds, ['T-A']);
-  const [setupCheck, leaf, integration, guard, report] = def.phases;
+  const [setupCheck, leaf, integration, endGate, guard, report] = def.phases;
   assert.equal(setupCheck.id, 'repo-setup-check');
   assert.equal(leaf.type, 'flow');
   assert.equal(leaf.defTrusted, true);
@@ -47,13 +47,16 @@ test('deduplicates explicit tasks and wires the report to the unique worktree le
   assert.deepEqual(integration.dependsOn, [setupCheck.id, leaf.id]);
   assert.equal(integration.join, 'any', 'a campaign with one failed leaf still tests the merged tree');
   assert.ok(integration.run.some((part) => String(part).endsWith('campaign/integration.mjs')));
+  assert.equal(endGate.id, 'campaign-end-gate');
+  assert.deepEqual(endGate.dependsOn, [integration.id]);
+  assert.equal(endGate.join, 'any');
   // The summary must exist even when every leaf failed: a failed campaign with no report leaves the
   // operator with nothing but a notification.
   assert.equal(guard.id, 'campaign-guard');
   assert.deepEqual(guard.dependsOn, undefined);
   assert.equal(report.id, 'campaign-report');
   assert.equal(report.join, 'any');
-  assert.deepEqual(report.dependsOn, [setupCheck.id, leaf.id, integration.id, guard.id]);
+  assert.deepEqual(report.dependsOn, [setupCheck.id, leaf.id, integration.id, 'campaign-end-gate', guard.id]);
   assert.deepEqual(report.run.slice(3, 5), ['T-A', def.name]);
   assert.deepEqual(fs.readdirSync(repo), []);
 });

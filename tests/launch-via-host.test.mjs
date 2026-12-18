@@ -78,8 +78,8 @@ test("start launches a detached in-memory campaign and its runId is usable by th
   assert.deepEqual(order, ["launch", "attach"], "attach must happen after launch and before return");
   assert.equal(result.attached, true);
   assert.equal(request.define.concurrency, 2);
-  const [setupCheck, epicPrepare, a, b, integration, epicLand, guard, report] = request.define.phases;
-  assert.deepEqual(request.define.phases.map((p) => p.id), ["repo-setup-check", "epic-prepare", "leaf-A", "leaf-B", "campaign-integration", "epic-land", "campaign-guard", "campaign-report"]);
+  const [setupCheck, epicPrepare, a, b, integration, epicLand, endGate, guard, report] = request.define.phases;
+  assert.deepEqual(request.define.phases.map((p) => p.id), ["repo-setup-check", "epic-prepare", "leaf-A", "leaf-B", "campaign-integration", "epic-land", "campaign-end-gate", "campaign-guard", "campaign-report"]);
   assert.equal(setupCheck.id, "repo-setup-check", "the campaign-start gate runs before any leaf/plan work");
   assert.deepEqual(epicPrepare.dependsOn, ["repo-setup-check"], "epic-prepare waits for the setup-file gate");
   assert.equal(epicPrepare.id, "epic-prepare", "an epic campaign prepares the epic branch + worktree first");
@@ -91,8 +91,11 @@ test("start launches a detached in-memory campaign and its runId is usable by th
   assert.equal(integration.type, "script", "integration runs once after the leaves merged");
   assert.deepEqual(integration.dependsOn, ["epic-land"]);
   assert.equal(integration.join, "any", "one failed leaf must not hide the merged tree's integration result");
+  assert.equal(endGate.id, "campaign-end-gate", "the opt-in campaign-end blocking gate is its own phase");
+  assert.deepEqual(endGate.dependsOn, ["epic-land"]);
+  assert.equal(endGate.join, "any");
   assert.equal(report.join, "any", "the summary is written even when every leaf failed");
-  assert.deepEqual(report.dependsOn, ["repo-setup-check", "epic-prepare", "leaf-A", "leaf-B", "campaign-integration", "epic-land", "campaign-guard"]);
+  assert.deepEqual(report.dependsOn, ["repo-setup-check", "epic-prepare", "leaf-A", "leaf-B", "campaign-integration", "epic-land", "campaign-end-gate", "campaign-guard"]);
   assert.deepEqual(a.dependsOn, ["repo-setup-check", "epic-prepare"],
     "H2: epic leaves wait for the setup gate AND epic-prepare (no prepare/epic-resolve race)");
   for (const phase of [a, b]) {

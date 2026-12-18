@@ -228,7 +228,7 @@ test('builds trusted worktree leaf defs from plugin assets without writing files
           assert.equal(phase.defTrusted, true);
           inspect(phase.def);
         }
-      } else if (phase.type === 'script' && !['campaign-report', 'campaign-integration', 'campaign-guard', 'repo-setup-check'].includes(phase.id)) {
+      } else if (phase.type === 'script' && !['campaign-report', 'campaign-integration', 'campaign-guard', 'campaign-end-gate', 'repo-setup-check'].includes(phase.id)) {
         assert.equal(path.normalize(phase.run[1]), runner);
         const cwdArg = /^\{args\.(\w+)\}$/.exec(phase.cwd);
         if (cwdArg) {
@@ -251,7 +251,7 @@ test('builds trusted worktree leaf defs from plugin assets without writing files
   const guardPhase = def.phases.find((phase) => phase.id === 'campaign-guard');
   assert.ok(guardPhase, 'the summary needs a dependency that always holds');
   assert.equal(reportPhase.join, 'any');
-  assert.deepEqual(reportPhase.dependsOn, ['repo-setup-check', a.id, b.id, integrationPhase.id, guardPhase.id]);
+  assert.deepEqual(reportPhase.dependsOn, ['repo-setup-check', a.id, b.id, integrationPhase.id, 'campaign-end-gate', guardPhase.id]);
   // No hardcoded repo roots in ARGUMENT DEFAULTS, except the plugin-derived flowSource (the same
   // category as the runner/report script paths, which legitimately derive from the plugin location).
   const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
