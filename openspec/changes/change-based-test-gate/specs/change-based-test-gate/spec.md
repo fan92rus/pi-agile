@@ -14,7 +14,12 @@ The selection SHALL be the reverse closure over gate test files of edges from fo
 #### Scenario: Data-only change selects nothing
 
 - **WHEN** the change set contains only repository `.beads/**` files
-- **THEN** the selection is empty and the wrapper runs zero test files
+- **THEN** the selection is empty
+
+#### Scenario: Empty selection skips the test spawn
+
+- **WHEN** the selection is empty
+- **THEN** the wrapper does not spawn the test runner and exits 0
 
 ### Requirement: Selection intersects the gate file set
 
@@ -27,25 +32,40 @@ The wrapper SHALL execute only tests inside the gate file set defined by `tests/
 
 ### Requirement: Fail-open on selector infrastructure and unresolvable base
 
-When the change set touches selector infrastructure (`package.json`, `package-lock.json`, `.taskflow/**`, `.pi/**`, `tests/blocks.mjs`, `tests/run-block.mjs`, `docs/plans/taskflow-pilot/mvp/scripts/lib/import-specifiers.mjs`, binary assets) or the change base cannot be resolved, the wrapper SHALL run the full gate (the gate file set) instead of a selection.
+When the change set touches selector infrastructure (`package.json`, `package-lock.json`, `.taskflow/**`, `.pi/**`, `tests/blocks.mjs`, `tests/run-block.mjs`, `docs/plans/taskflow-pilot/mvp/scripts/lib/import-specifiers.mjs`, `scripts/run-gate.mjs`, `tests/gate-select.mjs`, binary assets) or the change base cannot be resolved, the wrapper SHALL run the full gate (the gate file set) instead of a selection.
+
+#### Scenario: Wrapper edit runs everything
+
+- **WHEN** the change set contains `scripts/run-gate.mjs`
+- **THEN** the wrapper runs the full gate file set and reports mode `full` with the fail-open reason
 
 #### Scenario: package.json change runs everything
 
 - **WHEN** the change set contains `package.json`
 - **THEN** the wrapper runs the full gate file set and reports mode `full` with the fail-open reason
 
-### Requirement: The full suite stays immutable at merge and release
+### Requirement: Release gate and post-merge posture stay unchanged and observable
 
-The merge gate and the release gate SHALL keep running the full test suite unchanged; the wrapper SHALL be additive and SHALL NOT narrow, replace, or cache those runs. No cross-run result reuse (cache/adaptive behavior) is permitted in the wrapper.
+The release gate (release.ps1 layer 3, `npm run test:serial`) SHALL remain unchanged; the post-merge gate SHALL remain disabled (no gate phase after focus-merge in the flow); the wrapper SHALL be additive: in full mode it SHALL execute exactly `gateFiles()`. Switching the campaign iteration gate to the wrapper narrows the de-facto safety net that today is the next leaf's in-round full gate; the residual coverage for a broken merge is campaign-integration and the release gate.
 
-#### Scenario: Merge gate untouched
+#### Scenario: Release layer unchanged
 
-- **WHEN** a campaign merge runs its post-merge gate
-- **THEN** the gate command is the full unit suite, independent of the wrapper's selection
+- **WHEN** the release gate runs
+- **THEN** its layer 3 command is `npm run test:serial`, identical before and after the switch
+
+#### Scenario: Full mode equals the gate set
+
+- **WHEN** the wrapper runs in full mode
+- **THEN** the executed file set equals `gateFiles()` from `tests/blocks.mjs`
+
+#### Scenario: No gate phase after focus-merge
+
+- **WHEN** the campaign flow definition is inspected
+- **THEN** no gate phase runs after focus-merge (post-merge-gate stays disabled)
 
 ### Requirement: Drift guard pins universe coverage and edge rules
 
-A test SHALL pin that: every file under `docs/plans/**` reachable as a mechanism is either covered by the edge universe or named in an explicit zero-coverage list; every gate test file is in the universe; the fail-open list is exactly the pinned list; the `runPhase()`-context rule does not fire on bare git-subcommand literals; the relative-literal rule resolves `new URL()`-style imports.
+A test SHALL pin that: every file under `docs/plans/**` reachable as a mechanism is either covered by the edge universe or named in an explicit zero-coverage list; every gate test file is in the universe; the fail-open list is exactly the pinned list including `scripts/run-gate.mjs` and `tests/gate-select.mjs`; the `runPhase()`-context rule does not fire on bare git-subcommand literals; the relative-literal rule resolves `new URL()`-style imports.
 
 #### Scenario: New mechanism file without coverage is caught
 
@@ -60,3 +80,12 @@ Adoption of the wrapper as the campaign iteration gate SHALL be blocked until mu
 
 - **WHEN** a module-level fault is injected into `docs/plans/taskflow-pilot/mvp/scripts/merge.mjs` and the full gate runs
 - **THEN** every failing test file is contained in the selection for that change and the miss count is 0
+
+### Requirement: Shadow evidence gates the testCommand switch
+
+The campaign leaf testCommand SHALL switch to the selection mode only after a shadow cycle in which the wrapper ran in shadow mode (full suite per round, selection recorded) and recorded zero misses. Misses are observable only in rounds where the full gate goes red; green rounds record nothing and SHALL NOT be counted as evidence of absence beyond their tree state.
+
+#### Scenario: Shadow cycle with a red round
+
+- **WHEN** a shadow round's full gate fails on a test outside the selection
+- **THEN** the miss is recorded in the change artifacts and the switch is blocked until resolved or consciously waived
