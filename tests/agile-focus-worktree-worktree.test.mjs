@@ -365,7 +365,9 @@ test('failure hooks retain the worktree and the flow wiring stays text-only', as
   assert.ok(hook.timeoutMs <= 60000);
   assert.ok(hook.run.includes('TF_MVP_KEEP_WORKTREE=1'), 'direct failure path retains the worktree');
   assert.ok(hook.run.includes(`TF_MVP_WORKTREE_CWD={args.worktreeCwd}`));
-  const validation = validateTaskflow(def, { strict: true, args: { ...sample } });
+  // resolveArgs on the host fills schema defaults; mirror that here so the merge-agent's
+  // {args.epicBranch} placeholder validates in tasks mode (round-4 F5, same pattern as contract.test).
+  const validation = validateTaskflow(def, { strict: true, args: { ...sample, epicBranch: "" } });
   assert.deepEqual(validation.errors.filter((error) => !error.includes('[effects]')), [], 'no new strict-interpolation errors');
   const verified = verifyTaskflow(def, { resolveFlow: (name) => name === 'agile-focus' ? baseFlow : undefined });
   assert.deepEqual({ ok: verified.ok, issues: verified.issues }, { ok: true, issues: [] });

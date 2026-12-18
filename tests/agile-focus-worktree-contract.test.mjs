@@ -30,7 +30,9 @@ const sampleInput = {
   mergeModel: "zcode/glm-5.4",
   push: false,
 };
-const sampleArgs = { ...sampleInput };
+// resolveArgs on the host fills schema defaults (host.ts launch), so a validated invocation
+// always carries every declared arg; epicBranch is referenced by the merge-agent target rule.
+const sampleArgs = { ...sampleInput, epicBranch: "" };
 const def = buildAgileFocusWorktreeDef(sampleInput);
 const phase = (id) => def.phases.find((candidate) => candidate.id === id);
 

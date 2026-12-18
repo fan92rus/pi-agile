@@ -74,7 +74,7 @@ T("agile_run tasks mode launches exactly one leaf without epic scaffolding", asy
   assert.equal(report.final, true);
   assert.ok(report.run.includes("TASK-1"), "the report grades this leaf's own merge and br close");
   const leafDef = flowLeaves(define)[0].def;
-  assert.equal(leafDef.args.epicBranch?.default, undefined, "no epic branch is baked into the leaf");
+  assert.equal(leafDef.args.epicBranch?.default, "", "tasks mode bakes no epic branch: the empty schema default makes the merge-agent target rule fall back to master");
   assert.equal(leafDef.args.epicLock?.default, undefined, "no epic lock is baked into the leaf");
 });
 

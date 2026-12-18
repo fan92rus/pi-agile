@@ -50,7 +50,7 @@ test('importing merge.mjs as a module executes nothing and exposes exactly the n
   assert.equal(result.stdout.trim(), EXPECTED_EXPORTS.join(','));
 });
 
-test('merge-agent phase carries the locked tool set, mergeModel, the verdict schema and the no-wait rule', () => {
+test('merge-agent phase carries the locked tool set, mergeModel, the verdict schema, the no-wait rule, the search-scope rule and the fixed-target fast path', () => {
   const def = buildAgileFocusWorktreeDef(sampleInput);
   const mergeAgent = def.phases.find((entry) => entry.id === 'merge-agent');
   assert.equal(mergeAgent.type, 'agent');
@@ -65,6 +65,23 @@ test('merge-agent phase carries the locked tool set, mergeModel, the verdict sch
   assert.ok(/record your own decision with evidence even if no answer arrives/.test(mergeAgent.task),
     'the recorded verdict survives an unanswered consultation');
   assert.ok(/Never mutate master/.test(mergeAgent.task), 'the agent task text pins the master-mutation ban');
+  assert.ok(/Search-scope rule \(owner 2026-12-18/.test(mergeAgent.task), 'the search-scope rule names the two allowed paths');
+  assert.ok(/no npm global node_modules/.test(mergeAgent.task), 'the scope rule bans the node_modules hunt that cost ~6.5 min in run mxsrvfoi');
+  assert.ok(/do NOT verify it by reading the focus-merge or taskflow implementation/.test(mergeAgent.task),
+    'the prompt contract is declared authoritative, not to be re-derived from pipeline code');
+  assert.ok(/search and grep commands get at most 60 seconds/.test(mergeAgent.task), 'grep calls carry a hard time bound');
+  assert.ok(/The merge target is: \{args\.epicBranch\} — when that value is empty the target is master, otherwise use the value verbatim/.test(mergeAgent.task),
+    'the merge target reaches the agent through the {args.epicBranch} placeholder (interpolated at runtime, portable, no baked literal)');
+  assert.ok(/rev-parse --verify <target>/.test(mergeAgent.task), 'the target resolves with a single bounded rev-parse');
+  assert.ok(!/tf-epic\//.test(mergeAgent.task), 'the task bakes no epic branch literal (dual source of truth removed)');
+  assert.ok(/no ls-tree, no diff scans, no reflog, no branch listings/.test(mergeAgent.task), 'the fast-path ban list is pinned (mutation M9 gap)');
+  assert.ok(/abandoned, not retried/.test(mergeAgent.task) && /--include filter/.test(mergeAgent.task), 'the time-rule sub-sentences are pinned');
+  assert.ok(/commit the changes first, then rebase once/.test(mergeAgent.task), 'the dirty-tree clause is pinned (round-3 F2)');
+  assert.ok(!/10 resolve-edit-commit/.test(mergeAgent.task), 'the owner-removed round cap stays out (round-3 F3)');
+  assert.ok(/git branch --show-current/.test(mergeAgent.task), 'the orientation whitelist keeps branch --show-current (round-3 F4)');
+  assert.ok(/is the fast path \(the common case\)/.test(mergeAgent.task), 'the zero-conflict fast path is stated');
+  assert.ok(/smallest diff that preserves both intents/.test(mergeAgent.task), 'conflict resolution carries a minimal-diff default rule');
+  assert.ok(/Orientation whitelist before the rebase/.test(mergeAgent.task), 'orientation commands are whitelisted');
   assert.equal(mergeAgent.cwd, '{args.worktreeCwd}', 'merge-agent runs inside the worktree (arg template, resolved at launch)');
 });
 
