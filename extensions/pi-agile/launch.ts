@@ -116,6 +116,10 @@ export interface LaunchInput {
    *  PI_SUBAGENT_ORCHESTRATOR_TARGET; env PI_AGILE_ORCHESTRATOR_TARGET is the equivalent channel for
    *  launches where tool arguments cannot carry it (pi-agile-1vm.1 acceptance 2). */
   orchestratorTarget?: string;
+  /** Campaign-end blocking gate: off by default; true bakes --end-gate into the phase so the
+   *  full gate file set runs once on the merged tree and fails the campaign on red (owner
+   *  decision 2026-12-18 option d; enabling conditions in docs/CAMPAIGN.md). */
+  endGate?: boolean;
 }
 
 /** Leaf in the engine's brTasks shape (normalizeLeaf fields). */
@@ -362,6 +366,7 @@ export async function runLaunch(
       // builder only accepts a leaf without a Files: hint at concurrency 1.
       concurrency: input.maxParallel ?? (epic ? DEFAULT_MAX_PARALLEL : 1),
       ...(mergeModel ? { mergeModel } : {}),
+      ...(input.endGate === true ? { endGate: true } : {}),
     }, { run: opts.run });
     const host = await opts.getHost(cwd);
     const listRuns = host.listRuns ?? host.list;

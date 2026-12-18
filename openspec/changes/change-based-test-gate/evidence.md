@@ -117,3 +117,8 @@ its runners[].patterns cannot express the gate extglob. Custom selector keeps be
 - Accepted without change: M6 (task mode with all leaves failed runs the gate on the unmerged
   tree — campaign already failed, noise only) and M7 (wrapper present but broken crashes
   cryptically — fail-closed is defensible for a blocking gate).
+- Owner follow-up (2026-12-18): the enable channel is the `agile_run` option `endGate` (baked as
+  the phase's `--end-gate` argv flag), not a bare env variable; `TF_MVP_END_GATE=1` remains only
+  for manual wrapper runs outside a campaign. Spec requirement, CAMPAIGN.md item 3, the AGENTS.md
+  table row and the pins were updated in the same pass (schema argument `endGate`, launch plumbing,
+  argv enable + env hand-off to the wrapper child).

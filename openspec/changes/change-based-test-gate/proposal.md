@@ -26,7 +26,9 @@ Safety-net accounting, stated honestly: post-merge-gate was removed from the lea
 
 The narrowing of the de-facto merge safety net is accepted (option a), conditional on shadow
 miss=0, AND the campaign gains an opt-in blocking full gate at campaign end (option d): off by
-default, enabled by flag `TF_MVP_END_GATE=1`, with the enabling conditions written into
+default, enabled through the `agile_run` option `endGate` (owner follow-up 2026-12-18: an option,
+not a bare env variable; `TF_MVP_END_GATE=1` remains only for manual wrapper runs), with the
+enabling conditions written into
 `docs/CAMPAIGN.md` and the AGENTS.md pipeline table. Rationale: not every project this engine
 campaigns has change-based selection implemented, so the flag lets a project turn the net on
 exactly where its leaf gate is selection-based or its leaves are not sequentially gated.

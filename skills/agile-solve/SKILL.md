@@ -418,7 +418,7 @@ br show <epic>.3              # S3: Dependencies -> <epic>.2 (blocks)
 
 - `agile_run`: `action`, `attachUi`, `epic`, `tasks`, `testCommand`, `cwd`, `sprintTasks`,
   `maxSprints`, `maxParallel`, `mergeApproval`, `workModels`, `reviewModels`, `mergeModel`,
-  `bundleScript`, `debug`, `launchTimeoutMs`, `orchestratorTarget`
+  `bundleScript`, `debug`, `launchTimeoutMs`, `endGate`, `orchestratorTarget`
 - `agile_taskflow`: `flow`, `cwd`, `args`, `ownership`, `action`, `runId`, `timeoutMs`
 - `agile_campaigns`: `action`, `cwd`, `status`, `limit`, `taskId`, `lines`, `runId`
 - `agile_status`: `runId`, `cwd`

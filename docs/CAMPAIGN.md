@@ -12,16 +12,17 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    `tests/pi-rpc-*` spawn real `pi` processes and live campaigns; they belong to
    `campaign-integration` (once, after the merge), never to every leaf. Three leaves and one merge
    gate died on that before the split.
-3. **Campaign-end gate — opt-in, off by default (`TF_MVP_END_GATE=1`).** The blocking
-   `campaign-end-gate` phase runs the full gate file set once on the merged tree, after every leaf
-   merge. Enable it when the project's leaf gate is change-based (`npm run test:gate`, selection
-   mode), or when leaves run in parallel (`maxParallel > 1`) or their worktrees are prepared before
-   the previous merge lands: in those cases the next leaf's in-round gate is no longer a full net
-   and a cross-leaf break can slip to campaign end. Leave it off when leaves run sequentially with
-   a full in-round gate — the next leaf's full gate already covers cross-leaf breaks, and the end
-   gate would only repeat it. A project without `scripts/run-gate.mjs` skips the phase with an
-   explicit line even with the flag set (owner decision 2026-12-18: not every project has
-   change-based selection implemented).
+3. **Campaign-end gate — opt-in through the `agile_run` option `endGate`, off by default.** The
+   blocking `campaign-end-gate` phase runs the full gate file set once on the merged tree, after
+   every leaf merge. Enable it with `endGate: true` when the project's leaf gate is change-based
+   (`npm run test:gate`, selection mode), or when leaves run in parallel (`maxParallel > 1`) or
+   their worktrees are prepared before the previous merge lands: in those cases the next leaf's
+   in-round gate is no longer a full net and a cross-leaf break can slip to campaign end. Leave it
+   off when leaves run sequentially with a full in-round gate — the next leaf's full gate already
+   covers cross-leaf breaks, and the end gate would only repeat it. A project without
+   `scripts/run-gate.mjs` skips the phase with an explicit line even with the option on (owner
+   decision 2026-12-18: not every project has change-based selection implemented). The env
+   `TF_MVP_END_GATE=1` is only the channel for manual wrapper runs outside a campaign.
    In epic mode the phase shares one topo layer with `campaign-integration` (both depend only on
    `epic-land`) and the two run concurrently; that is harmless — different test sets, no shared
    lock — but the ordering implies “after the last merge”, not “after integration”.
@@ -176,7 +177,7 @@ The registered surface (measured when the pin was introduced):
 
 - `agile_run`: `action`, `attachUi`, `epic`, `tasks`, `testCommand`, `cwd`, `sprintTasks`,
   `maxSprints`, `maxParallel`, `mergeApproval`, `workModels`, `reviewModels`, `mergeModel`,
-  `bundleScript`, `debug`, `launchTimeoutMs`, `orchestratorTarget`
+  `bundleScript`, `debug`, `launchTimeoutMs`, `endGate`, `orchestratorTarget`
 - `agile_taskflow`: `flow`, `cwd`, `args`, `ownership`, `action`, `runId`, `timeoutMs`
 - `agile_campaigns`: `action`, `cwd`, `status`, `limit`, `taskId`, `lines`, `runId`
 - `agile_status`: `runId`, `cwd`

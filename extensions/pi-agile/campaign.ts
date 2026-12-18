@@ -28,6 +28,12 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
   worktreeRoot?: string;
   /** M3 (audit r4): spec/docs-only leaves opt out of the br-owner substance guard; default strict. */
   allowNoWork?: boolean;
+  /** Campaign-end blocking gate (owner decision 2026-12-18, option d; owner follow-up 2026-12-18:
+   *  enabled through the agile_run option, not a bare env variable). Off by default: the phase is
+   *  baked without the flag and the phase script skips with an explicit line. When true, the phase
+   *  carries --end-gate and runs the full gate file set on the merged tree, failing the campaign
+   *  on red. The env TF_MVP_END_GATE=1 remains only for manual wrapper runs outside a campaign. */
+  endGate?: boolean;
 };
 
 const pilotDir = fileURLToPath(new URL("../../docs/plans/taskflow-pilot/", import.meta.url));
@@ -393,13 +399,16 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       dependsOn: phases.filter((phase) => phase.id.startsWith("leaf-")).map((phase) => phase.id),
     });
   }
-  // Campaign-end blocking gate (owner decision 2026-12-18, option d): opt-in via TF_MVP_END_GATE=1,
-  // off by default. The phase script skips with an explicit line when the flag is unset or the
-  // target repo has no change-based selector; when on it runs the full gate file set on the merged
-  // tree and fails the campaign on red. Enabling conditions: docs/CAMPAIGN.md + AGENTS.md table.
+  // Campaign-end blocking gate (owner decision 2026-12-18, option d): opt-in through the agile_run
+  // option endGate (owner follow-up 2026-12-18: an option, not a bare env variable), off by default.
+  // The phase script enables ONLY on its baked --end-gate flag: without it (or when the target repo
+  // has no change-based selector) it skips with an explicit line; with it, runs the full gate file
+  // set on the merged tree and fails the campaign on red. Enabling conditions: docs/CAMPAIGN.md +
+  // AGENTS.md table.
   phases.push({
     id: "campaign-end-gate", type: "script", cwd: repo, timeout: 1_500_000,
-    run: ["node", slash(path.join(pilotDir, "campaign", "end-gate.mjs")), repo],
+    run: ["node", slash(path.join(pilotDir, "campaign", "end-gate.mjs")), repo,
+      ...(input.endGate === true ? ["--end-gate"] : [])],
     join: "any",
     dependsOn: epicBranch ? ["epic-land"] : ["campaign-integration"],
   });

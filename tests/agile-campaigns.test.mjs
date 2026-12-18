@@ -296,6 +296,22 @@ test("resume relaunches a stale campaign run once with the task ids derived from
   assert.equal(result.result.runId, "camp-2", "the result carries the launch outcome including the new run id");
 });
 
+test("resume recovers the endGate option from the persisted campaign-end-gate phase", async () => {
+  const withFlag = (root) => {
+    const state = campaignRunState(root);
+    state.def.phases.push({ id: "campaign-end-gate", type: "script", run: ["node", "end-gate.mjs", root, "--end-gate"] });
+    return state;
+  };
+  const fx = resumeFixture(withFlag);
+  const result = await fx.tool({ action: "resume", runId: "camp-1" });
+  assert.equal(result.ok, true);
+  assert.equal(fx.calls[0].input.endGate, true, "the baked --end-gate flag must survive resume");
+
+  const fxOff = resumeFixture((root) => campaignRunState(root));
+  await fxOff.tool({ action: "resume", runId: "camp-1" });
+  assert.equal(fxOff.calls[0].input.endGate, undefined, "no flag in the persisted def: option stays off");
+});
+
 test("resume relaunches a failed campaign run the same way", async () => {
   const fx = resumeFixture((root) => campaignRunState(root, { status: "failed", pid: undefined }));
   const result = await fx.tool({ action: "resume", runId: "camp-1" });

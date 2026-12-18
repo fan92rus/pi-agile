@@ -125,6 +125,15 @@ test("start accepts the same model for work and review", async () => {
   assert.ok(launches[0].define.phases.length > 0);
 });
 
+test("endGate:true reaches the persisted def through runLaunch (option forwarding pin)", async () => {
+  const { launches, opts } = fixture();
+  const result = await runLaunch({ ...base, action: "start", endGate: true }, opts);
+  assert.equal(result.action, "start");
+  assert.equal(launches.length, 1);
+  const phase = launches[0].define.phases.find((entry) => entry.id === "campaign-end-gate");
+  assert.ok(phase.run.includes("--end-gate"), "the launch option must bake the flag into the phase run");
+});
+
 test("runLaunch skips dead detached campaigns but rejects live and non-detached duplicates", async () => {
   const { opts, host, launches } = fixture();
   const originalKill = process.kill;

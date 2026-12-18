@@ -90,19 +90,29 @@ The campaign leaf testCommand SHALL switch to the selection mode only after a sh
 - **WHEN** a shadow round's full gate fails on a test outside the selection
 - **THEN** the miss is recorded in the change artifacts and the switch is blocked until resolved or consciously waived
 
-### Requirement: Campaign-end blocking gate is opt-in via flag
+### Requirement: Campaign-end blocking gate is opt-in via the launch option
 
-The campaign SHALL offer a blocking full-gate phase at campaign end, after all leaf merges. When `TF_MVP_END_GATE=1` the phase SHALL run the full gate file set on the merged tree and SHALL fail the campaign on a red result; when the flag is unset it SHALL print an explicit skip line and exit 0. The phase is off by default (owner decision 2026-12-18, option d).
+The campaign SHALL offer a blocking full-gate phase at campaign end, after all leaf merges, enabled through the `agile_run` option `endGate` (owner follow-up 2026-12-18: an option, not a bare env variable). When the option is true the phase carries the `--end-gate` flag and SHALL run the full gate file set on the merged tree, failing the campaign on a red result. The option is off by default (owner decision 2026-12-18, option d).
 
-#### Scenario: Flag unset skips with a line
+#### Scenario: Option off skips with a line
 
-- **WHEN** a campaign ends with `TF_MVP_END_GATE` unset
+- **WHEN** a campaign ends with the `endGate` option off and `TF_MVP_END_GATE` unset
 - **THEN** the end-gate phase prints a skip line, exits 0, and the campaign completes green
 
-#### Scenario: Flag set with a red gate fails the campaign
+#### Scenario: Option on with a red gate fails the campaign
 
-- **WHEN** a campaign ends with `TF_MVP_END_GATE=1` and the full gate fails on the merged tree
+- **WHEN** a campaign is launched with `endGate: true` and the full gate fails on the merged tree
 - **THEN** the campaign fails and the phase output names the failing tests and the full-output log path
+
+#### Scenario: Manual wrapper channel
+
+- **WHEN** the wrapper is run manually outside a campaign with `--end-gate` and `TF_MVP_END_GATE=1`
+- **THEN** it runs the full gate file set; the env is the manual channel only, the campaign phase is enabled by the option
+
+#### Scenario: Stray env export does not arm the phase
+
+- **WHEN** a campaign is launched with the `endGate` option off while the operator's shell exports `TF_MVP_END_GATE=1`
+- **THEN** the end-gate phase skips with a line: the phase script enables only on its baked flag
 
 ### Requirement: End-gate enabling conditions are documented
 
@@ -111,4 +121,4 @@ The docs (`docs/CAMPAIGN.md` launch guidance and the AGENTS.md pipeline table) S
 #### Scenario: Conditions are findable
 
 - **WHEN** the campaign guidance docs are inspected
-- **THEN** both documents list the enable/disable conditions for `TF_MVP_END_GATE`
+- **THEN** both documents list the enable/disable conditions for the `endGate` option (and the manual env channel)

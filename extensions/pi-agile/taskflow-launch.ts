@@ -520,11 +520,14 @@ function bakedArg(leaf: PersistedLeafPhase | undefined, key: string): unknown {
 }
 
 /** Launch parameters resume recovers from a run's persisted def: the br task ids derived from the
- *  leaf-* phase ids plus the baked gateCommand (testCommand) and, when present, mergeModel. */
+ *  leaf-* phase ids plus the baked gateCommand (testCommand), mergeModel and, when the persisted
+ *  campaign-end-gate phase carries it, the endGate option (review 2026-12-18 minor 1: resume must
+ *  not silently drop the blocking gate). */
 export interface CampaignResumeInput {
   tasks: string[];
   testCommand: string;
   mergeModel?: string;
+  endGate?: boolean;
 }
 
 export interface CampaignResumeOptions {
@@ -594,10 +597,18 @@ export function campaignsTool(
         const repo = typeof state.cwd === "string" && state.cwd.trim() ? state.cwd : typeof repoCwd === "string" ? repoCwd : "";
         if (!repo.trim()) throw new Error(`cannot resume run ${runId}: launch parameter repo is missing from the run state and the persisted def`);
         const mergeModel = bakedArg(leaves[0], "mergeModel");
+        // The endGate option is not a baked leaf arg: recover it from the persisted
+        // campaign-end-gate phase's --end-gate argv flag (review 2026-12-18 minor 1).
+        const persistedPhases = Array.isArray((state.def as { phases?: unknown } | undefined)?.phases)
+          ? (state.def as { phases: Array<Record<string, unknown>> }).phases
+          : [];
+        const endGateRun = persistedPhases.find((phase) => phase.id === "campaign-end-gate")?.run;
+        const endGate = Array.isArray(endGateRun) && endGateRun.includes("--end-gate");
         const resumeInput: CampaignResumeInput = {
           tasks: leaves.map((leaf) => leaf.taskId),
           testCommand: gateCommand.trim(),
           ...(typeof mergeModel === "string" && mergeModel.trim() ? { mergeModel: mergeModel.trim() } : {}),
+          ...(endGate ? { endGate: true } : {}),
         };
         const outcome = await ctx.resumeLaunch(resumeInput, {
           cwd: repo,

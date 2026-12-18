@@ -162,6 +162,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       bundleScript: Type.Optional(Type.String({ description: "Dry-run snapshot only: STEP 0 context bundle script" })),
       debug: Type.Optional(Type.Boolean({ description: "Diagnostic run: keep Pi session transcripts for analysis (default false; normal runs delete them)" })),
       launchTimeoutMs: Type.Optional(Type.Integer({ description: "Maximum campaign runtime in milliseconds (default 4 hours; PI_AGILE_LAUNCH_TIMEOUT_MS may override)" })),
+      endGate: Type.Optional(Type.Boolean({ description: "Run the blocking campaign-end full gate once on the merged tree (default false; enable when the leaf gate is change-based or leaves are not sequentially full-gated — docs/CAMPAIGN.md)" })),
       orchestratorTarget: Type.Optional(Type.String({ description: "Session id campaign children should bridge to" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
