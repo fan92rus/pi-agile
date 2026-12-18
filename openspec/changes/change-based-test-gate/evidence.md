@@ -2,9 +2,9 @@
 
 Prototype: `spike-selector/proto.mjs` in the clone (graph: tokenize via repo `lib/import-specifiers.mjs`,
 four edge classes, reverse BFS, fail-open, gate-scope intersection). Spike artifacts live in the clone;
-this file carries the numbers. Reviewer re-verification (2026-12-18, run spec-review-cbtg-mxsl1w3p-e74658)
-recomputed the fault injection, shape table, mechanism coverage, gate-set equality and baseline; findings
-below include the reviewer's corrections.
+this file carries the numbers. Reviewer re-verification (2026-12-18, runs spec-review-cbtg-mxsl1w3p-e74658
+and spec-review-cbtg-2-mxslippm-416ae7) recomputed the fault injection, shape table, mechanism coverage,
+gate-set equality and baselines; findings below include the reviewers' corrections.
 
 ## Selection sizes by diff shape (final proto, post-fix)
 
@@ -12,7 +12,7 @@ below include the reviewer's corrections.
 |---|---|
 | beads-only | 0 tests |
 | docs-only (CAMPAIGN.md) | 7 |
-| extensions/pi-agile/launch.ts | 15 raw / 14 after gate-scope intersection |
+| extensions/pi-agile/launch.ts | 15 raw / 12 after gate-scope intersection (drops release-check + pi-rpc-taskflow-host + pi-rpc-taskflow-supervisor via the index.ts edge) |
 | mvp/scripts/merge.mjs | 25 |
 | flow def agile-focus-worktree.ts | 27 |
 | single test file | 1 |
@@ -51,17 +51,26 @@ Reviewer re-ran the miss computation against the saved TAPs and reproduced both 
 |---|---|---|
 | beads | 0-1 ms | none (zero tests; iteration = wrapper overhead ~1-3s) |
 | merge.mjs (25 files) | 1 ms | 93.6s, green |
-| launch.ts (15 raw → 14 after intersection) | 0 ms | 127.9s raw → ~51s after intersection |
+| launch.ts (15 raw → 12 after intersection) | 0 ms | 127.9s raw (includes release-check ~78s and 2 pi-rpc files); post-intersection wall not measured — shadow mode records it |
 
-The launch leak: raw selection pulled `release-check.test.mjs` (~78s, excluded from the gate) via path
-literals and it failed 2 tests in the clone for environment reasons. Hence the wrapper intersects
-selection with the gate file set (requirement 2).
+The launch leak: raw selection pulled out-of-gate files via path literals (release-check ~78s, excluded
+from the gate, plus two pi-rpc integration files) and release-check failed 2 tests in the clone for
+environment reasons. Hence the wrapper intersects selection with the gate file set (requirement 2).
 
 ## Baseline wall
 
-`npm run test:unit` on a clean tree: 155-264s across measured runs (reviewer's clean run 264s;
-spike and mutation runs 155-218s). Savings economics must be assessed against this range; the shadow
-mode records wall per run so the switch decision uses multiple samples.
+Observed spread 155-412s across clean `npm run test:unit` runs (reviewer's fresh run at HEAD 5b9ebe3:
+412s, 942 tests, 2 skipped; earlier spike runs 155-218s). Wall varies widely with machine state and the
+155s floor has no saved-log provenance; wall and test-count figures elsewhere in this file are cited
+samples, not constants. The switch decision uses multiple shadow samples (task 3.2), not a single
+baseline. The spread strengthens the motivation: the variance itself is evidence that a fixed-cost
+assumption is wrong.
+
+## Selection-run walls caveat
+
+The 93.6s / 127.9s / 209s / 218s figures are cited samples from the spike session; no saved logs exist
+in the clone. Re-running would not stabilize them under the baseline variance; shadow mode (task 3.2) is
+the measurement path for the switch decision.
 
 ## Rejected alternative
 

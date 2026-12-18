@@ -8,7 +8,7 @@
 ## Increment 2 — wrapper CLI
 
 - [ ] 2.1 Add `scripts/run-gate.mjs`: base resolution — `TF_MVP_BASE_SHA` if set (today nothing sets it; documented), else the merge-target ref when resolvable (epic leaves merge onto the epic branch: resolve from `TF_MVP_MERGE_REPO` branch when present), else `git merge-base HEAD origin/main` (over-selects on epic leaves: safe direction), else full suite; change set = diff + porcelain + untracked; audit line with mode/reason/trigger files/skip size/**wall**; empty selection → skip spawn, exit 0; `--shadow` mode: run the full suite, compute the selection, record failures outside the selection to the change artifacts' shadow log, exit with the full gate's code; spawn `node --test --test-concurrency=6` over the selection with suite-env stripping; propagate exit code.
-- [ ] 2.2 Add `package.json` script `test:gate`; verify on a clean tree `npm run test:gate` runs the full gate file set and exits 0, on a docs-only change runs the small selection, on a package.json change reports mode full.
+- [ ] 2.2 Add `package.json` script `test:gate`; verify on a clean tree `npm run test:gate` runs the full gate file set and exits 0, on a docs-only change runs the small selection, on a beads-only change skips the spawn and exits 0, on a package.json change reports mode full.
 
 ## Increment 3 — drift guard + shadow + wiring
 

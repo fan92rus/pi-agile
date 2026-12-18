@@ -23,7 +23,7 @@ The selection SHALL be the reverse closure over gate test files of edges from fo
 
 ### Requirement: Selection intersects the gate file set
 
-The wrapper SHALL execute only tests inside the gate file set defined by `tests/blocks.mjs`; files outside the gate set SHALL NOT be run, so excluded meta tests never add noise to an iteration.
+The wrapper SHALL execute only tests inside the gate file set defined by `tests/blocks.mjs`; files outside the gate set SHALL NOT be run, so excluded out-of-gate tests (integration and meta) never add noise to an iteration.
 
 #### Scenario: Out-of-gate file is not executed
 
