@@ -66,6 +66,7 @@
     "test:block:meta": "node tests/run-block.mjs meta",
     "test:block:pbt": "node tests/run-block.mjs pbt",
     "test:block:unit": "node tests/run-block.mjs unit",
+    "test:gate": "node scripts/run-gate.mjs",
     "mutation": "stryker run",
     "mutation:scanner": "stryker run stryker.scanner.conf.json"
   },
