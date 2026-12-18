@@ -1,7 +1,13 @@
 # focus-direct-launch Specification
 
 ## Purpose
-TBD - created by archiving change focus-direct-launch. Update Purpose after archive.
+
+Give a single (non-parallel) task the same one-call launch UX as `agile_run`, without the
+campaign machinery: the saved `agile-focus` flow runs directly in the target repository
+(hosted at its cwd, no worktree, no merge-agent, no br phases), with a single-writer guard
+per repo, blocker mirrors kept outside the checkout, and hygiene warnings instead of
+refusals. Prompts of the shared base flow stay mode-neutral so campaign leaves and direct
+launches read the same contract.
 
 ## Requirements
 
