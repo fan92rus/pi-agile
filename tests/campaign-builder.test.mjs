@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { assertHotPathExports, assertRelativeGateCommand, buildCampaignDef, CAMPAIGN_LOCK_HOLD_CAP_MS, CAMPAIGN_LOCK_MARGIN_MS, CAMPAIGN_LOCK_WAIT_MS } from '../extensions/pi-agile/campaign.ts';
+import { assertHotPathExports, assertRelativeGateCommand, buildCampaignDef, campaignWorktreeRoot, CAMPAIGN_LOCK_HOLD_CAP_MS, CAMPAIGN_LOCK_MARGIN_MS, CAMPAIGN_LOCK_WAIT_MS } from '../extensions/pi-agile/campaign.ts';
 import { MAX_SCRIPT_TIMEOUT_MS } from 'taskflow-core/schema';
 import * as inlineLeaf from '../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs';
 import { writeCampaignReport } from '../docs/plans/taskflow-pilot/campaign/report.mjs';
@@ -630,4 +630,33 @@ test('dead declarations and leftovers are removed without behavior change', () =
   assert.doesNotMatch(mergeSource, /TF_MVP_ACTIVE_WORKTREES/, 'the unreachable sibling-refresh block is removed');
   const parsed = inlineLeaf.codeFields('Goal.\nFiles: src/a.ts\nAcceptance: gate green');
   assert.equal('filesProblems' in parsed, false, 'the leftover filesProblems surface is removed from the parser output');
+});
+
+test('worktree root priority: input > env parent > platform default > tmpdir fallback', () => {
+  const savedEnv = process.env.TF_MVP_WORKTREE_ROOT;
+  const savedDrive = process.env.SystemDrive;
+  try {
+    // 1. An explicit worktreeRoot input is the exact root, winning over env and platform default.
+    process.env.TF_MVP_WORKTREE_ROOT = os.tmpdir();
+    assert.equal(campaignWorktreeRoot('D:/repo/x', 'D:/custom/root'), path.resolve('D:/custom/root'));
+    // 2. The env names the PARENT: the per-repo convention root is created under it.
+    const envRoot = campaignWorktreeRoot('D:/repo/x');
+    assert.ok(envRoot.startsWith(path.join(os.tmpdir(), 'pi-agile-worktrees-')), envRoot);
+    // 3. An unwritable system drive falls back to tmpdir (fail-open, review M2).
+    delete process.env.TF_MVP_WORKTREE_ROOT;
+    process.env.SystemDrive = 'Z:';
+    const fallback = campaignWorktreeRoot('D:/repo/x');
+    assert.ok(fallback.startsWith(path.join(os.tmpdir(), 'pi-agile-worktrees-')), fallback);
+    // 4. Platform default on win32 is the system drive root (owner decision 2026-12-18).
+    if (process.platform === 'win32') {
+      process.env.SystemDrive = savedDrive ?? 'C:';
+      const def = campaignWorktreeRoot('D:/repo/x');
+      assert.ok(def.startsWith(`${process.env.SystemDrive}${path.sep}pi-agile-worktrees-`), def);
+    }
+  } finally {
+    if (savedEnv === undefined) delete process.env.TF_MVP_WORKTREE_ROOT;
+    else process.env.TF_MVP_WORKTREE_ROOT = savedEnv;
+    if (savedDrive === undefined) delete process.env.SystemDrive;
+    else process.env.SystemDrive = savedDrive;
+  }
 });

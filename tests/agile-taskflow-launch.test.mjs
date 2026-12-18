@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { attachLaunchedRun, getTaskflowHost, taskflowLaunchTool, DEFAULT_WAIT_TIMEOUT_MS } from "../extensions/pi-agile/taskflow-launch.ts";
 import { createDetachedRunView } from "../node_modules/pi-taskflow/dist/detached-view.js";
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
+
+// Launch-time prune hook stub: the default script scans real worktree roots, tests stay hermetic.
+const NOOP_PRUNE = path.resolve(process.cwd(), "tests/fixtures/noop-prune.mjs");
 
 function fixture() {
   const calls = [];
@@ -204,7 +208,7 @@ test("agile_run debug sets TASKFLOW_DEBUG only for the detached launch window", 
       seen = process.env.TASKFLOW_DEBUG;
       return { runId: "run-1", state: { status: "running" } };
     };
-    const opts = { cwd: process.cwd(), ui: "fake-ui", run, getHost: () => fx.host };
+    const opts = { cwd: process.cwd(), ui: "fake-ui", run, pruneScript: NOOP_PRUNE, getHost: () => fx.host };
     await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test", debug: true }, opts);
     assert.equal(seen, "1", "host.launch must see the debug flag when the detached child is spawned");
     assert.equal(process.env.TASKFLOW_DEBUG, original, "the flag must not leak past launch");
@@ -244,7 +248,7 @@ test("runLaunch passes orchestratorTarget to host launch and preserves the defau
   const original = process.env.PI_INTERCOM_SESSION_ID;
   const seen = [];
   fx.host.launch = async (...args) => { seen.push(process.env.PI_INTERCOM_SESSION_ID); return { runId: "run-1", state: { status: "running" } }; };
-  const opts = { cwd: process.cwd(), run, getHost: () => fx.host };
+  const opts = { cwd: process.cwd(), run, pruneScript: NOOP_PRUNE, getHost: () => fx.host };
   try {
     await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test", orchestratorTarget: "supervisor-session", attachUi: false }, opts);
     assert.equal(seen[0], "supervisor-session");
@@ -267,7 +271,7 @@ test("campaign start sends the trusted inline definition directly to host.launch
     ? args.slice(0, -1).map((id) => rows[id])
     : cmd === "list" ? [{ id: "TASK-1", parent: "EPIC" }, { id: "TASK-2", parent: "EPIC" }] : []);
   const result = await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test" }, {
-    cwd: process.cwd(), ui: "fake-ui", run, getHost: () => fx.host,
+    cwd: process.cwd(), ui: "fake-ui", run, pruneScript: NOOP_PRUNE, getHost: () => fx.host,
   });
   assert.deepEqual(result.leafIds, ["TASK-1", "TASK-2"]);
   assert.equal(result.runId, "run-1");

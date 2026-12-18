@@ -14,6 +14,9 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 import { DEV_ROOT_ENV, assertLaunchCodeFresh, runLaunch } from "../extensions/pi-agile/launch.ts";
+
+// Launch-time prune hook stub: the default script scans real worktree roots, tests stay hermetic.
+const NOOP_PRUNE = path.resolve(process.cwd(), "tests/fixtures/noop-prune.mjs");
 import { ORCHESTRATOR_TARGET_ENV } from "../extensions/pi-agile/taskflow-launch.ts";
 import { packageRoot } from "../extensions/pi-agile/taskflow-install.ts";
 
@@ -46,7 +49,7 @@ function fixture() {
     async attach() { return { attached: true }; },
     status() { return { runId: "run-1", status: "running" }; },
   };
-  const opts = { cwd: process.cwd(), run, ui: { setWidget() {} }, getHost: () => host };
+  const opts = { cwd: process.cwd(), run, ui: { setWidget() {} }, pruneScript: NOOP_PRUNE, getHost: () => host };
   return { launches, targetAtLaunch, opts };
 }
 

@@ -10,6 +10,10 @@ import { taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
 process.env.PI_TASKFLOW_PI_ENTRY ||= "/test/pi-coding-agent/dist/cli.js";
 
 const base = { epic: "E", testCommand: "npm test" };
+// Launch-time prune hook stubs: the default script scans real roots, so tests inject stubs.
+const noopPrune = resolve(process.cwd(), "tests/fixtures/noop-prune.mjs");
+const failPrune = resolve(process.cwd(), "tests/fixtures/fail-prune.mjs");
+const slowPrune = resolve(process.cwd(), "tests/fixtures/slow-prune.mjs");
 
 function fixture({ empty = false } = {}) {
   const epic = { id: "E", title: "Campaign", status: "open" };
@@ -44,7 +48,7 @@ function fixture({ empty = false } = {}) {
     },
     status(runId) { return runId === state.runId ? state : undefined; },
   };
-  const opts = { cwd: process.cwd(), run, ui: { setWidget() {} }, getHost: (cwd) => (roots.push(cwd), host) };
+  const opts = { cwd: process.cwd(), run, ui: { setWidget() {} }, pruneScript: noopPrune, getHost: (cwd) => (roots.push(cwd), host) };
   return { launches, attaches, order, roots, opts, state, host };
 }
 
@@ -251,4 +255,19 @@ test("a persistent attach failure stops the just-launched run", async () => {
     /launched run campaign-run-42 was stopped/,
   );
   assert.deepEqual(stopped, ["campaign-run-42"]);
+});
+
+test("a failing prune hook never blocks the launch", async () => {
+  const { opts } = fixture();
+  const result = await runLaunch({ ...base, action: "start" }, { ...opts, pruneScript: failPrune });
+  assert.equal(result.runId, "campaign-run-42");
+});
+
+test("the prune hook is fire-and-forget: the launch never waits for the scan", async () => {
+  const { opts } = fixture();
+  const started = Date.now();
+  const result = await runLaunch({ ...base, action: "start" }, { ...opts, pruneScript: slowPrune });
+  assert.equal(result.runId, "campaign-run-42");
+  const waited = Date.now() - started;
+  assert.ok(waited < 5000, `the launch waited for the prune scan: ${waited}ms`);
 });

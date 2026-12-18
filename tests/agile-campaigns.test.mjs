@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { campaignsTool, scanCampaignRuns, DEFAULT_CAMPAIGN_LIST_LIMIT, DEFAULT_LOG_TAIL_LINES } from "../extensions/pi-agile/taskflow-launch.ts";
+import { campaignWorktreeRoot } from "../extensions/pi-agile/campaign.ts";
 
 function makeRepo() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "agile-campaigns-"));
@@ -500,10 +500,12 @@ test("logs without a taskId returns campaign-level result evidence, naming the s
 
 test("logs locates the leaf worktree through the worktree-root convention when the def bakes no worktreeCwd", async () => {
   const { root, runsRoot } = makeRepo();
-  // The launcher hashes the slash-normalized repo (campaign.ts buildCampaignDef); the convention
-  // root is tmpdir/pi-agile-worktrees-<hash>/<taskId>.
-  const repoKey = createHash("sha256").update(root.replaceAll("\\", "/")).digest("hex").slice(0, 12);
-  const conventionRoot = path.join(os.tmpdir(), `pi-agile-worktrees-${repoKey}`);
+  // The launcher hashes the slash-normalized repo (campaign.ts buildCampaignDef); resolve the
+  // convention root through the exported resolver, with TF_MVP_WORKTREE_ROOT pinning the parent
+  // so the fixture never touches the platform default root.
+  const prevRootEnv = process.env.TF_MVP_WORKTREE_ROOT;
+  process.env.TF_MVP_WORKTREE_ROOT = os.tmpdir();
+  const conventionRoot = campaignWorktreeRoot(root);
   const artifactDir = path.join(conventionRoot, "aaa", ".taskflow-mvp");
   fs.mkdirSync(artifactDir, { recursive: true });
   fs.writeFileSync(path.join(artifactDir, "post-merge-gate.log"), "convention line\n");
@@ -516,6 +518,8 @@ test("logs locates the leaf worktree through the worktree-root convention when t
     assert.equal(result.ok, true);
     assert.equal(result.result.source, path.join(artifactDir, "post-merge-gate.log"), "the convention worktree is searched when nothing is baked");
   } finally {
+    if (prevRootEnv === undefined) delete process.env.TF_MVP_WORKTREE_ROOT;
+    else process.env.TF_MVP_WORKTREE_ROOT = prevRootEnv;
     fs.rmSync(conventionRoot, { recursive: true, force: true });
   }
 });

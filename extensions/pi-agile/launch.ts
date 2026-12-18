@@ -7,7 +7,7 @@
  * 4. output: the engine workflow path, its args and a copyable subagent call line.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,6 +52,30 @@ function gitHead(root: string): string | undefined {
 /** Windows paths are case-insensitive; the two roots must compare the way the file system does. */
 function sameRoot(a: string, b: string): boolean {
   return a === b || (process.platform === "win32" && a.toLowerCase() === b.toLowerCase());
+}
+
+/** Opportunistic worktree prune (owner decision 2026-12-18): leaf worktrees older than the max
+ *  age (24h default) are deleted by a DETACHED background process with a wall-clock budget, so a
+ *  slow scan (HDD + antivirus stat overhead measured over minutes on this machine) never sits on
+ *  the launch path: the hook spawns, unrefs and returns at once; failures and a killed budget are
+ *  invisible by contract. Exported for unit tests. */
+export const PRUNE_BUDGET_SECONDS = 900;
+
+export function pruneStaleWorktrees(opts: { scriptPath?: string; maxAgeHours?: number; budgetSeconds?: number } = {}): { started: boolean } {
+  const script = opts.scriptPath ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/prune-worktrees.mjs");
+  const args = [
+    script,
+    "--max-age-hours", String(opts.maxAgeHours ?? 24),
+    "--budget-seconds", String(opts.budgetSeconds ?? PRUNE_BUDGET_SECONDS),
+  ];
+  try {
+    const child = spawn(process.execPath, args, { detached: true, stdio: "ignore", windowsHide: true });
+    child.on("error", () => { /* background prune is best-effort by contract */ });
+    child.unref();
+    return { started: true };
+  } catch {
+    return { started: false };
+  }
 }
 
 /**
@@ -150,6 +174,8 @@ export interface LaunchOptions {
   modelProbe?: ModelListProbe;
   /** Overrides how the code-freshness gate resolves a root's git HEAD (tests inject deterministic stubs). */
   headOf?: (root: string) => string | undefined;
+  /** Overrides the prune script path (tests inject a stub; the hook is fire-and-forget). */
+  pruneScript?: string;
 }
 
 // No caps anywhere: the leaf text is trusted br data and workers read it verbatim
@@ -354,6 +380,9 @@ export async function runLaunch(
   }
   const debug = input.debug === true;
   const previousDebug = process.env.TASKFLOW_DEBUG;
+  // Worktree prune before any worktree is created (owner decision 2026-12-18): detached
+  // fire-and-forget with a scan budget — a slow scan never sits on the launch path.
+  pruneStaleWorktrees({ scriptPath: opts.pruneScript });
   // The detached host snapshots process.env when it spawns the runner. Setting the
   // flag only around launch keeps diagnostics scoped to this campaign; normal runs
   // still delete their sessions at terminal state.

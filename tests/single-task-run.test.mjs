@@ -9,6 +9,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
+
+// Launch-time prune hook stub: the default script scans real worktree roots, tests stay hermetic.
+const NOOP_PRUNE = path.resolve(process.cwd(), "tests/fixtures/noop-prune.mjs");
 
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
 
@@ -55,7 +59,7 @@ T("agile_run tasks mode launches exactly one leaf without epic scaffolding", asy
   const fixture = br({ "TASK-1": leaf("TASK-1") });
   const fx = host();
   const result = await runLaunch({ action: "start", tasks: ["TASK-1"], testCommand: "npm test", attachUi: false }, {
-    cwd: process.cwd(), run: fixture.run, getHost: () => fx,
+    cwd: process.cwd(), run: fixture.run, pruneScript: NOOP_PRUNE, getHost: () => fx,
   });
 
   assert.deepEqual(result.leafIds, ["TASK-1"]);
@@ -82,20 +86,20 @@ T("agile_run tasks mode skips non-leaves and fails when nothing eligible is left
   const fixture = br({ P: leaf("P"), C: leaf("C"), "TASK-1": leaf("TASK-1"), CLOSED: leaf("CLOSED", { status: "closed" }) }, { P: ["C"] });
   const fx = host();
   const result = await runLaunch({ action: "start", tasks: ["P", "TASK-1"], testCommand: "npm test", attachUi: false }, {
-    cwd: process.cwd(), run: fixture.run, getHost: () => fx,
+    cwd: process.cwd(), run: fixture.run, pruneScript: NOOP_PRUNE, getHost: () => fx,
   });
   assert.deepEqual(result.leafIds, ["TASK-1"], "a parent with children is not a campaign leaf");
   assert.ok(result.notes.some((note) => /skipped P: not a leaf/.test(note)), JSON.stringify(result.notes));
 
   await assert.rejects(
     runLaunch({ action: "start", tasks: ["P"], testCommand: "npm test", attachUi: false }, {
-      cwd: process.cwd(), run: fixture.run, getHost: () => host(),
+      cwd: process.cwd(), run: fixture.run, pruneScript: NOOP_PRUNE, getHost: () => host(),
     }),
     /has no eligible open br leaves/,
   );
   await assert.rejects(
     runLaunch({ action: "start", tasks: ["CLOSED"], testCommand: "npm test", attachUi: false }, {
-      cwd: process.cwd(), run: fixture.run, getHost: () => host(),
+      cwd: process.cwd(), run: fixture.run, pruneScript: NOOP_PRUNE, getHost: () => host(),
     }),
     /has no eligible open br leaves/,
     "an already closed task is nothing to launch",
@@ -105,7 +109,7 @@ T("agile_run tasks mode skips non-leaves and fails when nothing eligible is left
 T("agile_run requires exactly one of epic or tasks before any run is created", async () => {
   const fixture = br({ EPIC: leaf("EPIC"), "TASK-1": leaf("TASK-1", { description: "Files: one.mjs\nAcceptance: passes" }) }, { EPIC: ["TASK-1"] });
   const fx = host();
-  const opts = { cwd: process.cwd(), run: fixture.run, getHost: () => fx };
+  const opts = { cwd: process.cwd(), run: fixture.run, pruneScript: NOOP_PRUNE, getHost: () => fx };
 
   await assert.rejects(
     runLaunch({ action: "start", testCommand: "npm test", attachUi: false }, opts),
@@ -129,7 +133,7 @@ T("agile_run schema exposes an optional tasks array beside an optional epic", ()
 T("agile_run plan stays an epic-only dry-run and refuses a tasks selection", async () => {
   const fixture = br({ "TASK-1": leaf("TASK-1") });
   await assert.rejects(
-    runLaunch({ action: "plan", tasks: ["TASK-1"], testCommand: "npm test" }, { cwd: process.cwd(), run: fixture.run, getHost: () => host() }),
+    runLaunch({ action: "plan", tasks: ["TASK-1"], testCommand: "npm test" }, { cwd: process.cwd(), run: fixture.run, pruneScript: NOOP_PRUNE, getHost: () => host() }),
     /plan is not supported for tasks/,
     "no snapshot pretends the legacy epic engine will run a tasks-mode launch",
   );
@@ -144,7 +148,7 @@ T("epic launches keep their epic branch and landing phases", async () => {
   }, { EPIC: ["TASK-1", "TASK-2"] });
   const fx = host();
   const result = await runLaunch({ action: "start", epic: "EPIC", testCommand: "npm test", attachUi: false }, {
-    cwd: process.cwd(), run: fixture.run, getHost: () => fx,
+    cwd: process.cwd(), run: fixture.run, pruneScript: NOOP_PRUNE, getHost: () => fx,
   });
   assert.deepEqual(result.leafIds, ["TASK-1", "TASK-2"]);
   const { define } = fx.launches[0];

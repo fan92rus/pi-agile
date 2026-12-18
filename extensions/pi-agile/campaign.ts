@@ -115,13 +115,39 @@ function hash(value: string): string {
 }
 
 /** The worktree-root convention every campaign launch derives leaf worktrees from
- *  (buildCampaignDef): `<worktreeRoot ?? tmpdir/pi-agile-worktrees-<hash(repo)>>/<leafId>`. The
- *  repo is slash-normalized before hashing, matching the launcher's own `repo` value, so callers
- *  holding a native Windows path resolve the same root. Exported for the campaign control
- *  surface (agile_campaigns logs), which locates a leaf worktree without re-deriving the hash. */
+ *  (buildCampaignDef): `<root>/<leafId>` where root = the exact `worktreeRoot` input when given,
+ *  else `TF_MVP_WORKTREE_ROOT`-parent or the platform default parent (win32: the system drive root,
+ *  owner decision 2026-12-18 — C: is the SSD; the tmpdir convention survives as the fail-open
+ *  fallback), plus `pi-agile-worktrees-<hash(repo)>`. The repo is slash-normalized before hashing,
+ *  matching the launcher's own `repo` value, so callers holding a native Windows path resolve the
+ *  same root. Exported for the campaign control surface (agile_campaigns logs), which locates a
+ *  leaf worktree without re-deriving the hash. */
+export const WORKTREE_ROOT_PARENT_ENV = "TF_MVP_WORKTREE_ROOT";
+
+/** Platform default parent for the convention root: the system drive on win32 (SSD by owner
+ *  decision), tmpdir elsewhere; an unwritable system drive falls back to tmpdir (fail-open). */
+function defaultWorktreeRootParent(): string {
+  if (process.platform === "win32") {
+    const parent = `${process.env.SystemDrive ?? "C:"}${path.sep}`;
+    try {
+      fs.accessSync(parent, fs.constants.W_OK);
+      // accessSync maps to the CRT read-only attribute on Windows, not to ACLs: a directory that
+      // denies writes by ACL would pass the attribute check and fail later at worktree creation.
+      // A real create+delete probe catches that (review B-round M2); failures fall back to tmpdir.
+      const probe = path.join(parent, ".pi-agile-worktree-probe");
+      fs.mkdirSync(probe, { recursive: true });
+      fs.rmSync(probe, { recursive: true, force: true });
+      return parent;
+    } catch { /* unwritable or missing: fall back to tmpdir */ }
+  }
+  return tmpdir();
+}
+
 export function campaignWorktreeRoot(repo: string, worktreeRoot?: string): string {
   const repoKey = hash(slash(path.resolve(repo)));
-  return path.resolve(worktreeRoot ?? path.join(tmpdir(), `pi-agile-worktrees-${repoKey}`));
+  const envParent = process.env[WORKTREE_ROOT_PARENT_ENV]?.trim();
+  const base = worktreeRoot ?? path.join(envParent || defaultWorktreeRootParent(), `pi-agile-worktrees-${repoKey}`);
+  return path.resolve(base);
 }
 
 const REQUIRED_LEAF_EXPORTS: Array<[string, string]> = [

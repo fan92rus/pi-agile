@@ -92,6 +92,24 @@ go through `agile_taskflow({ flow: "agile-focus-worktree", ownership: "detached"
 fifteen fields> })`, which attaches the run to the live session; the base six-phase `agile-focus`
 flow stays unchanged. Full reference: `docs/plans/taskflow-pilot/agile-focus-worktree.md`.
 
+### Worktree root and automatic prune (owner decision 2026-12-18)
+
+Leaf worktrees are derived from `<parent>/pi-agile-worktrees-<repoHash12>/<leafId>`, where the parent
+is the `worktreeRoot` input when given, else `TF_MVP_WORKTREE_ROOT`, else the platform default — on
+win32 the system drive (on this machine C: is the SSD; D:/E: are HDDs), elsewhere `os.tmpdir()`; an
+unusable default parent falls back to tmpdir instead of failing the launch. Every `agile_run` start
+runs `scripts/prune-worktrees.mjs` as a DETACHED background process (fire-and-forget with a
+wall-clock scan budget, `--budget-seconds`, default 15 min; a budget-exceeded partial scan exits 0
+and the next launch scans again — the scan never sits on the launch path, because HDD + antivirus
+stat overhead was measured over minutes for a full walk here): leaf directories whose
+newest inner mtime (the walk skips `node_modules` and `.git` directories and the `.git` pointer file)
+is older than the max age (default 24h, `--max-age-hours`) are deleted together with their git
+worktree registration (`git worktree prune`); a prune failure is invisible by contract, and empty
+convention roots are removed after their last leaf goes. Safety argument: a running leaf is written
+continuously and the campaign launch timeout (default 4h) bounds any live leaf far below the age,
+so the rule cannot eat a live leaf; idle retention-on-failure worktrees become prunable at once.
+Manual or scheduled use: `node scripts/prune-worktrees.mjs [--dry-run] [--roots dir,dir]`.
+
 ### Windows: the Pi CLI entry
 
 A detached campaign runs `detached-runner.js`, not `pi`, so Taskflow cannot infer the CLI from its

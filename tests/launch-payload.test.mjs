@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
+
+// Launch-time prune hook stub: the default script scans real worktree roots, tests stay hermetic.
+const NOOP_PRUNE = path.resolve(process.cwd(), "tests/fixtures/noop-prune.mjs");
 
 const epic = { id: "E", title: "Campaign", status: "open" };
 const leaves = [
@@ -26,7 +30,7 @@ test("start result stays compact and reports run status, leaf progress, and erro
   };
   const host = { listRuns: () => [], launch: async () => ({ runId: "run-compact", state }) };
   const result = await runLaunch({ epic: "E", testCommand: "npm test", attachUi: false }, {
-    cwd: process.cwd(), run, getHost: () => host,
+    cwd: process.cwd(), run, pruneScript: NOOP_PRUNE, getHost: () => host,
   });
 
   const serialized = JSON.stringify(result);

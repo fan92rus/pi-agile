@@ -10,6 +10,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runLaunch } from "../extensions/pi-agile/launch.ts";
+
+// Launch-time prune hook stub: the default script scans real worktree roots, tests stay hermetic.
+const NOOP_PRUNE = path.resolve(process.cwd(), "tests/fixtures/noop-prune.mjs");
 // Group 5 (task 5.1) additions: the detached worktree launch entry, the terminal failure notice
 // builder and the base-flow invariants. Fixture pattern stays tests/launch-via-host.test.mjs.
 import { FOCUS_WORKTREE_FLOW_PREFIX, formatTerminalFailureNotice, isFocusWorktreeFlow, taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
@@ -51,7 +54,7 @@ function fixture() {
     },
     status(runId) { return runId === state.runId ? state : undefined; },
   };
-  const opts = { cwd: process.cwd(), run, ui: { setWidget() {} }, getHost: (cwd) => (roots.push(cwd), host) };
+  const opts = { cwd: process.cwd(), run, ui: { setWidget() {} }, pruneScript: NOOP_PRUNE, getHost: (cwd) => (roots.push(cwd), host) };
   return { launches, attaches, roots, opts, state, host };
 }
 
