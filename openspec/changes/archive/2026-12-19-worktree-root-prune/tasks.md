@@ -32,5 +32,5 @@
 
 - [x] 4.1 docs/CAMPAIGN.md: root location, override channels, prune semantics and the
       24h/4h-timeout safety argument; skills/agile-solve/SKILL.md one line if it names roots.
-- [ ] 4.2 `npx openspec validate --all --strict --no-interactive` green; full `npm run test:unit`
+- [x] 4.2 `npx openspec validate --all --strict --no-interactive` green; full `npm run test:unit`
       green; fresh reviewer on the diff; commit + push + beads sync.
