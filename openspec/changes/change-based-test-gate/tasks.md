@@ -14,7 +14,9 @@
 
 - [x] 3.1 Drift guard coverage test (requirement above) green.
 - [ ] 3.2 Shadow cycle: campaign testCommand = `npm run test:gate -- --shadow` (full suite per round, same cost as today) for one campaign cycle; misses recorded to the change artifacts; zero misses → switch the campaign leaf testCommand guidance in `docs/CAMPAIGN.md` (launch guidance lines) and the AGENTS.md pipeline table to `npm run test:gate`; state that green shadow rounds record nothing (misses observable only on red rounds).
-- [ ] 3.3 Re-run replay-5 with the fixed TAP parser (Windows backslash normalization, as in the mutation harness) and the final proto; record results in the change evidence (the previous replay miss computation was vacuous: the parser returned empty failure sets); close the epic.
+- 3.3 Re-run replay-5 with the fixed TAP parser (Windows backslash normalization, as in the mutation harness) and the final proto; record results in the change evidence (the previous replay miss computation was vacuous: the parser returned empty failure sets); close the epic.
+- [ ] 3.4 Campaign-end blocking gate (owner decision 2026-12-18, option d): `scripts/run-gate.mjs --end-gate` runs the full gate file set on the merged tree when `TF_MVP_END_GATE=1` and skips with an explicit line otherwise; the campaign flow gains a blocking phase calling it after all leaf merges; pin the skip and the flag-on paths.
+- [ ] 3.5 Write the enabling conditions into `docs/CAMPAIGN.md` and the AGENTS.md pipeline table: enable when the leaf gate is change-based or leaves run parallel / prepared before the previous merge lands; disable for sequential leaves with a full in-round gate.
 
 ## Deferred (separate changes, owner 2026-12-18)
 

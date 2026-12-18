@@ -85,6 +85,16 @@ The 93.6s / 127.9s / 209s / 218s figures are cited samples from the spike sessio
 in the clone. Re-running would not stabilize them under the baseline variance; shadow mode (task 3.2) is
 the measurement path for the switch decision.
 
+## Decision record (owner, 2026-12-18)
+
+Options presented: (a) accept the narrowing conditioned on shadow miss=0; (b) leaves stay on the
+full gate, wrapper manual-only; (c) restore a per-merge post-merge gate; (d) one blocking full
+gate at campaign end. Owner chose **(a) + (d)**: the narrowing is accepted, and the campaign
+end gate exists but is **off by default, enabled by flag** (`TF_MVP_END_GATE=1`), with the
+enabling conditions written into `docs/CAMPAIGN.md` and the AGENTS.md pipeline table — because
+not every project this engine campaigns has change-based selection implemented, so the flag is
+per-project opt-in rather than a global posture.
+
 ## Rejected alternative
 
 SmartTest 1.2.0 (`@tkmremi/smarttest`): graph resolves the subprocess boundary (merge.mjs → 22

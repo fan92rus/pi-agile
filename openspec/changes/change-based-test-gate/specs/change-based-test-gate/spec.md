@@ -89,3 +89,26 @@ The campaign leaf testCommand SHALL switch to the selection mode only after a sh
 
 - **WHEN** a shadow round's full gate fails on a test outside the selection
 - **THEN** the miss is recorded in the change artifacts and the switch is blocked until resolved or consciously waived
+
+### Requirement: Campaign-end blocking gate is opt-in via flag
+
+The campaign SHALL offer a blocking full-gate phase at campaign end, after all leaf merges. When `TF_MVP_END_GATE=1` the phase SHALL run the full gate file set on the merged tree and SHALL fail the campaign on a red result; when the flag is unset it SHALL print an explicit skip line and exit 0. The phase is off by default (owner decision 2026-12-18, option d).
+
+#### Scenario: Flag unset skips with a line
+
+- **WHEN** a campaign ends with `TF_MVP_END_GATE` unset
+- **THEN** the end-gate phase prints a skip line, exits 0, and the campaign completes green
+
+#### Scenario: Flag set with a red gate fails the campaign
+
+- **WHEN** a campaign ends with `TF_MVP_END_GATE=1` and the full gate fails on the merged tree
+- **THEN** the campaign fails and the phase output names the failing tests and the full-output log path
+
+### Requirement: End-gate enabling conditions are documented
+
+The docs (`docs/CAMPAIGN.md` launch guidance and the AGENTS.md pipeline table) SHALL state when to enable the end gate: enable when the project's leaf gate is change-based (selection), or when leaves run in parallel or their worktrees are prepared before the previous merge lands; disable when leaves run sequentially with a full in-round gate, because the next leaf's full gate already covers cross-leaf breaks.
+
+#### Scenario: Conditions are findable
+
+- **WHEN** the campaign guidance docs are inspected
+- **THEN** both documents list the enable/disable conditions for `TF_MVP_END_GATE`
