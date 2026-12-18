@@ -18,8 +18,10 @@ gate-set equality and baselines; findings below include the reviewers' correctio
 | single test file | 1 |
 | tests/blocks.mjs | FULL (fail-open) |
 
-Mechanism coverage: 43 mechanism files, min selection 0 with 5 named zero-coverage files
-(diff-final, fix-noop, incremental-diff, recheck, snapshot — pre-existing gap: no test references them).
+Mechanism coverage: 43 mechanism files. Zero-coverage from test edges in the REPO tree: 6 files —
+the spike clone's five names (diff-final, fix-noop, incremental-diff, recheck, snapshot) plus
+reviewer-json.mjs (added after the clone). The drift guard excludes its own pin file from coverage
+sources so a pin cannot self-cover a mechanism.
 
 ## Historical trees (observation, not a miss measurement)
 
@@ -28,7 +30,18 @@ On five historical commit trees the full gate was run: four trees fail only `ven
 is green. No tree went red because of its own change. The miss computation previously reported here was
 VACUOUS: the replay TAP parser did not normalize Windows backslashes and returned empty failure sets on
 all five TAPs, and the runs used the pre-fix proto (final proto gives sel=42 on 8fe95d9, not 36).
-Re-run with the fixed parser and final proto is task 3.3; fault injection below is the load-bearing proof.
+
+**Re-run (2026-12-18, final library `tests/gate-select.mjs` + wrapper `tapFailures`, task 3.3).**
+The parser is proven non-vacuous: a synthetic failing TAP yields exactly `tests/failing.test.mjs`, and the
+saved mutation TAPs parse to 17 and 16 files, matching the fault-injection rows above. Replay per tree:
+4556e15 sel=3 / miss=[vendor-taskflow]; 642b718 sel=0 / miss=[vendor-taskflow]; 74aa476 sel=0 /
+miss=[vendor-taskflow]; 97a60fd green / no miss; 8fe95d9 predates `tests/blocks.mjs`, so the library
+cannot load on that tree and the wrapper's `selector-crash` fail-open (full gate) is the correct
+behaviour there. All four misses are pre-existing repo-state reds (vendor staleness), not change-induced:
+the change sets (5/2/3 files) touch nothing vendor-related. Consequence for shadow recording (task 3.2):
+a recorded miss counts toward the switch decision only when the failing file was green in the previous
+full-gate baseline; pre-existing reds are classified separately so the metric stays meaningful.
+Fault injection below is the load-bearing proof for change-induced misses.
 
 ## Fault injection (mutation = module-level throw under TF_MUTATE=1, full gate run; final proto)
 
