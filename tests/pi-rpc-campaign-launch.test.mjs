@@ -445,10 +445,31 @@ test("real Pi RPC launches, renders and stops a real detached one-leaf campaign"
   // (br-export commits the beads sync), so pin against the campaign report's
   // per-task commit (report.mjs maps result.commit), not against HEAD.
   assert.equal(await fs.readFile(closedFile, "utf8"), report.tasks[0].commit, "closed sha must be the landed merge commit");
-  const gateCwds = (await fs.readFile(gateLog, "utf8")).trim().split("\n");
-  assert.ok(gateCwds.some((dir) => path.basename(dir) === fixture.leaf.id), "the fixture gate must run in the leaf worktree");
+  const gateCwds = (await fs.readFile(gateLog, "utf8")).trim().split("\n").map((line) => line.trim());
+  // Under the epic-campaign contract every leaf leases a pool slot (spec workspace-pool:
+  // "every epic-campaign leaf SHALL acquire a slot"), so the leaf workspace is <pool>/slot-NN;
+  // the convention <leafId> path survives only behind the TF_MVP_WORKTREE_POOL=0 kill switch.
+  // Either shape still proves the gate ran in the leaf workspace, not in the base repo.
+  const isLeafWorkspace = (dir) => {
+    const base = path.basename(dir);
+    return base === fixture.leaf.id || /^slot-\d{2,}$/.test(base);
+  };
+  assert.ok(gateCwds.some(isLeafWorkspace), "the fixture gate must run in the leaf worktree (convention path or pool slot)");
   const wtList = git("worktree", "list", "--porcelain");
-  assert.equal(wtList.match(/^worktree /gm)?.length, 1, `only the fixture base worktree may remain, got:\n${wtList}`);
+  // A released pool slot stays registered in detached state by design (spec: the slot directory
+  // survives release), so besides the base worktree only pool slots may remain registered.
+  // git lowercases worktree paths on case-insensitive filesystems (preflight normalizePath);
+  // compare case-insensitively on win32 for the same reason.
+  const norm = (value) => {
+    const normalized = String(value).replaceAll("\\", "/").trim();
+    return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+  };
+  const registered = wtList.split(/\r?\n/).filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length).trim());
+  const violations = registered.filter((dir) => !(norm(dir) === norm(cwd) || isLeafWorkspace(dir)));
+  assert.ok(
+    violations.length === 0,
+    `only the fixture base worktree and pool slots may remain; violations ${JSON.stringify(violations)} of ${JSON.stringify(registered)}; cwd ${norm(cwd)}; got:\n${wtList}`,
+  );
   await rpc.waitFor((f) => widget(f) && !f.widgetLines, "campaign widget cleared");
   await rpc.waitFor((f) => f.type === "agent_settled", "terminal follow-up to settle", rpc.frames.indexOf(terminal));
 
