@@ -144,7 +144,12 @@ The agent MUST decide conflicts in the leaf worktree against the leaf's own targ
 
 ### Requirement: Locked merge application
 
-The system MUST apply the agent's decisions in a locked merge phase that creates a two-parent merge commit and writes the commit handoff used by the br boundary. For an `epic` campaign launch the locked phase merges into the epic branch under `TF_MVP_EPIC_LOCK`; for a non-campaign launch it merges into master under `TF_MVP_MERGE_LOCK`. When the target branch moved between the decision and the locked merge, the leaf rebases its branch onto the fresh tip once and continues (audit r4 H1: strict refuse-on-move killed every parallel leaf after the first); when the rebase conflicts, the phase refuses with the named `REBASE_CONFLICT` diagnostic, leaving the target untouched and retaining the worktree with its decision artifact and the `rebase-conflict.json` marker.
+The system MUST apply the agent's decisions in a locked merge phase that creates a two-parent merge commit and writes the commit handoff used by the br boundary. The merge target is the epic branch for an epic campaign launch and master otherwise; the target moves between decision and merge are handled by rebase-on-move with a named conflict refusal.
+
+#### Scenario: Rebase conflict refuses
+
+- **WHEN** the rebase onto a moved target conflicts
+- **THEN** the phase refuses with the named `REBASE_CONFLICT` diagnostic, the target stays untouched, and the worktree is retained with its decision artifact and the `rebase-conflict.json` marker
 
 #### Scenario: Merge phase runs
 
@@ -192,7 +197,17 @@ The system MUST derive `TF_MVP_RUN_ID` from `TASKFLOW_DETACHED_CONTROL_RUN_ID` i
 
 ### Requirement: Post-merge gate is a manual mode, not a leaf pipeline phase
 
-The leaf pipeline MUST NOT carry a post-merge gate phase (owner decision 2026-12-16): after the merge the tree is assumed good and a broken merge surfaces at the next leaf's in-round gate; the single full gate run lives in-round inside focus. The phase-runner post-merge-gate mode remains for manual runs and keeps its SHA-bound behavior: it runs the full gate on the exact merged target SHA exactly once per moved-target run, before br close. For an `epic` campaign launch the target is the epic branch (the leaf's handoff SHA is the epic-branch merge commit); for a non-campaign launch it is master. When the merge did not move the target (handoff SHA equals the prepare-time base SHA), the gate MUST skip the full gate, record `status: "skipped"` with reason `main-not-moved`, and succeed without running the gate command. When the target moved, the gate MUST run under a gate lock separate from the merge lock, retrying within a bounded attempt cap; per-target locking keeps leaves of different epics from waiting on each other. The final epic→master merge is not separately gated in this change (deferred).
+The leaf pipeline MUST NOT carry a post-merge gate phase (owner decision 2026-12-16): after the merge the tree is assumed good and a broken merge surfaces at the next leaf's in-round gate; the single full gate run lives in-round inside focus. The phase-runner post-merge-gate mode remains for manual runs and keeps its SHA-bound behavior: full gate on the exact merged target SHA once per moved-target run, before br close.
+
+#### Scenario: Epic campaign gate target is the epic branch
+
+- **WHEN** a manual post-merge gate runs for an epic campaign leaf
+- **THEN** the target is the epic branch (the leaf's handoff SHA is the epic-branch merge commit); for a non-campaign launch the target is master
+
+#### Scenario: Final epic merge is not separately gated
+
+- **WHEN** the epic branch lands on master
+- **THEN** no separate gate runs for that final merge in this change (deferred)
 
 #### Scenario: Manual gate passes
 
