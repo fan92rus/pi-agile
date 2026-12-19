@@ -73,3 +73,27 @@ export function baseMoved(t, options) {
 export function redGate(t, options) {
   return clean(t, options);
 }
+
+/** Epic target: the epic branch tf-epic/E in its dedicated worktree; the leaf worktree is cut
+ * from the epic HEAD (the epic-campaign shape: focus-merge resolves the merge target through
+ * TF_MVP_MERGE_REPO -> the epic worktree, so master stays put). */
+export function epicTarget(t, options) {
+  const fx = makeFocusFixture(t, options);
+  const epicBranch = 'tf-epic/E';
+  const epicWorktree = path.join(fx.dir, 'epic');
+  git(fx.repo, ['branch', epicBranch, fx.baseSha]);
+  git(fx.repo, ['worktree', 'add', '-q', epicWorktree, epicBranch]);
+  fx.commitInWorktree({ 'app.mjs': 'export const value = 2;\n' }, 'leaf work');
+  writeDecisions(fx, { verdict: 'clean', decisions: [], conflicts: [], gates: 'green', pushed: false });
+  return Object.assign(fx, {
+    epicBranch,
+    epicWorktree,
+    epicSha: () => git(epicWorktree, ['rev-parse', 'HEAD']),
+    /** A sibling leaf lands on the epic branch after prepare (moves the epic target). */
+    commitInEpic(file, content, message) {
+      fs.writeFileSync(path.join(epicWorktree, file), content);
+      git(epicWorktree, ['add', '--', file]);
+      git(epicWorktree, ['commit', '-qm', message]);
+    },
+  });
+}

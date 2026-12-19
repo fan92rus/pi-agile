@@ -513,6 +513,58 @@ test('the worktree path keeps epic snapshot, notes, dependency order and the cam
   assert.ok(notes.every((note) => typeof note === 'string'));
 });
 
+// epic-branches tasks 1.1-1.4 / 3.1: the epic def wires epic-prepare -> leaves -> epic-land ->
+// integration, epic-land lands under the master merge lock, and the epic branch/worktree/lock are
+// baked into every leaf def. A tasks-mode def carries no epic phase and no epic bake (master path).
+test('epic def wires epic-prepare -> leaves -> epic-land -> integration and bakes the epic args', async () => {
+  const repo = path.join(os.tmpdir(), 'campaign-epic-pin-repo');
+  const root = path.join(os.tmpdir(), 'campaign-epic-pin-worktrees');
+  const fx = fixture([row('E'), row('T-a'), row('T-b', { dependencies: [dependency('T-a')] })], { E: ['T-a', 'T-b'] }, repo);
+  const { def, leafIds } = await fx.build({ epic: 'E', worktreeRoot: root });
+  const byId = (id) => def.phases.find((phase) => phase.id === id);
+  const slashPath = (value) => value.split(path.sep).join('/');
+  const repoInDef = slashPath(path.resolve(repo));
+
+  const prepare = byId('epic-prepare');
+  assert.ok(prepare, 'the epic def carries the epic-prepare phase');
+  assert.deepEqual(prepare.dependsOn, ['repo-setup-check'], 'epic-prepare runs after the campaign-start gate');
+  assert.equal(prepare.run[2], 'epic-prepare', 'epic-prepare is routed through phase-runner');
+  assert.equal(path.resolve(prepare.run[3]), path.resolve(repo), 'epic-prepare names the base repo');
+  assert.equal(prepare.run[4], 'tf-epic/E', 'epic-prepare creates the epic branch');
+  assert.equal(prepare.run[5], slashPath(path.join(path.resolve(root), 'epic-E')), 'epic-prepare creates the dedicated epic worktree');
+
+  const land = byId('epic-land');
+  assert.ok(land, 'the epic def carries the epic-land phase');
+  assert.deepEqual(land.dependsOn, leafIds.map((id) => `leaf-${id}`), 'epic-land waits for every leaf');
+  assert.equal(land.run[2], 'epic-land', 'epic-land is routed through phase-runner');
+  assert.equal(path.resolve(land.run[3]), path.resolve(repo), 'epic-land runs in the base repo');
+  assert.equal(land.run[4], 'tf-epic/E', 'epic-land lands the epic branch');
+  assert.ok(land.run.some((entry) => entry.startsWith('TF_MVP_MERGE_LOCK=') && entry.includes('.git/tf-agile-focus-worktree.lock')),
+    'epic-land lands under the master merge lock');
+
+  assert.deepEqual(byId('campaign-integration').dependsOn, ['epic-land'],
+    'in epic mode integration follows the landing (skipped when the landing fails)');
+
+  const leafArgs = leaves(def)[0].def.args;
+  assert.equal(leafArgs.epicBranch.default, 'tf-epic/E', 'the leaf merges against the epic branch');
+  assert.equal(leafArgs.epicWorktree.default, slashPath(path.join(path.resolve(root), 'epic-E')), 'the leaf merge repo is the epic worktree');
+  assert.equal(leafArgs.epicLock.default, slashPath(path.join(repoInDef, '.git', 'tf-epic-E.lock')), 'the leaf merge holds the epic lock');
+});
+
+test('tasks-mode def keeps the master path: no epic phases and no epic arg bakes', async () => {
+  const fx = fixture([row('T-a')]);
+  const { def } = await fx.build({ tasks: ['T-a'] });
+  assert.equal(def.phases.some((phase) => phase.id === 'epic-prepare'), false, 'tasks mode has no epic-prepare');
+  assert.equal(def.phases.some((phase) => phase.id === 'epic-land'), false, 'tasks mode has no epic-land');
+  assert.ok(!leaves(def)[0].dependsOn.includes('epic-prepare'), 'tasks-mode leaves do not wait for an epic prepare');
+  const integration = def.phases.find((phase) => phase.id === 'campaign-integration');
+  assert.ok(!integration.dependsOn.includes('epic-land'), 'tasks-mode integration does not wait for an epic landing');
+  const leafArgs = leaves(def)[0].def.args;
+  assert.equal(leafArgs.epicBranch?.default, '', 'the empty schema default keeps the merge-agent target rule on master');
+  assert.equal(leafArgs.epicWorktree?.default, undefined, 'no epic worktree is baked');
+  assert.equal(leafArgs.epicLock?.default, undefined, 'no epic lock is baked');
+});
+
 // audit r10 A-F3 / D2 (external-repo campaigns): every campaign phase that carries a
 // merge-lock binding also carries the hold-relative wait budget (campaign.ts): budget >= the
 // longest lock hold + margin, and every lock-waiting phase cap fits the budget within the

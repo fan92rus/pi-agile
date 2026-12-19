@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildAgileFocusWorktreeDef } from '../docs/plans/taskflow-pilot/agile-focus-worktree.ts';
 import { git, makeFocusFixture, runPhase } from './fixtures/agile-focus-worktree/builder.mjs';
-import { baseMoved, clean, invalidShape, textConflict } from './fixtures/agile-focus-worktree/index.mjs';
+import { baseMoved, clean, epicTarget, invalidShape, textConflict } from './fixtures/agile-focus-worktree/index.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scripts = path.join(repoRoot, 'docs', 'plans', 'taskflow-pilot', 'mvp', 'scripts');
@@ -155,6 +155,55 @@ test('H1: a moved base rebases cleanly instead of dying, and the leaf still merg
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.ok(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt')),
     'the leaf merges onto the fresh tip after a clean rebase (sibling move no longer kills it)');
+});
+
+// epic-branches task 2.1 / acceptance: the leaf merge target in an epic campaign is the epic
+// branch (resolved through TF_MVP_MERGE_REPO -> the epic worktree), not master.
+test('epic campaign: focus-merge lands the leaf into the epic branch; master stays untouched', (t) => {
+  const fx = epicTarget(t);
+  const masterBefore = fx.masterSha();
+  const epicBefore = fx.epicSha();
+  const result = runPhase('focus-merge', fx, [
+    `TF_MVP_MERGE_LOCK=${path.join(fx.dir, 'lock')}`,
+    `TF_MVP_MERGE_REPO=${fx.epicWorktree}`,
+  ]);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /FOCUS MERGE OK/);
+  const handoff = fs.readFileSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt'), 'utf8').trim();
+  assert.equal(handoff, fx.epicSha(), 'the epic branch tip is the merge commit');
+  assert.notEqual(handoff, epicBefore, 'the epic branch moved through the leaf merge');
+  assert.equal(fx.masterSha(), masterBefore, 'master is untouched by an epic-campaign leaf merge');
+  const parents = git(fx.repo, ['rev-list', '--parents', '-n', '1', handoff]).split(/\s+/).slice(1);
+  assert.equal(parents.length, 2, 'the epic merge is a two-parent merge commit');
+  assert.ok(parents.includes(epicBefore), 'the old epic tip is a parent');
+  assert.ok(parents.includes(fx.leafTip()), 'the leaf tip is the other parent');
+  assert.equal(fs.readFileSync(path.join(fx.epicWorktree, 'app.mjs'), 'utf8').replace(/\r\n/g, '\n'), 'export const value = 2;\n',
+    'the leaf change reached the epic branch');
+});
+
+test('epic campaign: a sibling landing moves the epic target; the leaf rebases onto the fresh tip and still lands', (t) => {
+  const fx = epicTarget(t);
+  const masterBefore = fx.masterSha();
+  fx.commitInEpic('sibling.txt', 'sibling work\n', 'sibling leaf lands on the epic branch');
+  const epicMoved = fx.epicSha();
+  const result = runPhase('focus-merge', fx, [
+    `TF_MVP_MERGE_LOCK=${path.join(fx.dir, 'lock')}`,
+    `TF_MVP_MERGE_REPO=${fx.epicWorktree}`,
+  ]);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.ok(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt')),
+    'the leaf merges onto the moved epic tip (the sibling move no longer kills it)');
+  assert.equal(fs.existsSync(path.join(fx.worktree, '.taskflow-mvp', 'rebase-conflict.json')), false,
+    'a clean rebase writes no conflict marker');
+  const handoff = fs.readFileSync(path.join(fx.worktree, '.taskflow-mvp', 'merge-commit.txt'), 'utf8').trim();
+  assert.equal(handoff, fx.epicSha(), 'the epic branch tip is the merge commit');
+  const parents = git(fx.repo, ['rev-list', '--parents', '-n', '1', handoff]).split(/\s+/).slice(1);
+  assert.equal(parents.length, 2, 'the epic merge is a two-parent merge commit');
+  assert.ok(parents.includes(epicMoved), 'the fresh epic tip is a parent (rebase-on-move landed)');
+  assert.equal(fx.masterSha(), masterBefore, 'master is untouched by an epic-campaign leaf merge');
+  assert.equal(fs.readFileSync(path.join(fx.epicWorktree, 'sibling.txt'), 'utf8').replace(/\r\n/g, '\n'), 'sibling work\n');
+  assert.equal(fs.readFileSync(path.join(fx.epicWorktree, 'app.mjs'), 'utf8').replace(/\r\n/g, '\n'), 'export const value = 2;\n',
+    'both the sibling and the leaf content sit on the epic branch');
 });
 
 test('the new path contains no force push, reset --hard, raw br or legacy policy tokens', () => {

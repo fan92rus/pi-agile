@@ -30,6 +30,12 @@ For an `epic` campaign launch, the system MUST merge each leaf into the campaign
 - **WHEN** a `tasks`-mode launch or a direct focus run applies its merge
 - **THEN** it merges into master under `TF_MVP_MERGE_LOCK`, unchanged
 
+#### Scenario: Campaign-integration follows a successful landing
+
+- **WHEN** an epic campaign's final epic→master merge lands successfully
+- **THEN** the non-blocking `campaign-integration` check runs in the base repo against the integrated result
+- **AND** when the landing fails, `campaign-integration` is skipped (it depends on the landing phase)
+
 ## MODIFIED Requirements
 
 ### Requirement: Worktree isolation
@@ -64,7 +70,7 @@ The system MUST create a dedicated git worktree through the existing workspace b
 
 ### Requirement: Locked merge application
 
-The system MUST apply the agent's decisions in a locked merge phase that creates a two-parent merge commit, writes the commit handoff used by the br boundary, and refuses to proceed if the target branch moved after the decision. For an `epic` campaign launch the locked phase merges into the epic branch under `TF_MVP_EPIC_LOCK` and refuses with `epic-moved` if the epic branch moved; for a non-campaign launch it merges into master under `TF_MVP_MERGE_LOCK` with the existing `base-moved` behavior, unchanged.
+The system MUST apply the agent's decisions in a locked merge phase that creates a two-parent merge commit and writes the commit handoff used by the br boundary. For an `epic` campaign launch the locked phase merges into the epic branch under `TF_MVP_EPIC_LOCK`; for a non-campaign launch it merges into master under `TF_MVP_MERGE_LOCK`. When the target branch moved between the decision and the locked merge, the leaf rebases its branch onto the fresh tip once and continues (audit r4 H1: strict refuse-on-move killed every parallel leaf after the first); when the rebase conflicts, the phase refuses with the named `REBASE_CONFLICT` diagnostic, leaving the target untouched and retaining the worktree with its decision artifact and the `rebase-conflict.json` marker.
 
 #### Scenario: Merge phase runs
 
@@ -73,8 +79,13 @@ The system MUST apply the agent's decisions in a locked merge phase that creates
 
 #### Scenario: Base moved
 
-- **WHEN** the target branch changed between the agent's decision and the locked merge phase
-- **THEN** the run fails with the moved-target diagnostic (`base-moved` for master, `epic-moved` for the epic branch), the target is untouched and the worktree with its decision artifact is retained
+- **WHEN** the target branch changed between the agent's decision and the locked merge phase and the leaf rebases cleanly onto the fresh tip
+- **THEN** the merge proceeds against the fresh tip and the leaf still lands (a sibling move no longer kills it)
+
+#### Scenario: Base moved with a conflicting rebase
+
+- **WHEN** the target branch changed between the agent's decision and the locked merge phase and the rebase onto the fresh tip conflicts
+- **THEN** the run fails with the named `REBASE_CONFLICT` diagnostic, the target is untouched, and the worktree with its decision artifact and `rebase-conflict.json` is retained
 
 #### Scenario: Invalid commit shape
 
@@ -84,7 +95,7 @@ The system MUST apply the agent's decisions in a locked merge phase that creates
 #### Scenario: Epic moved
 
 - **WHEN** the epic branch changed between the leaf's decision and its locked merge
-- **THEN** the leaf fails with the `epic-moved` diagnostic, both targets stay untouched by that leaf, and its decision artifact is retained
+- **THEN** the leaf rebases onto the fresh epic tip and merges; only a conflicting rebase fails the leaf with `REBASE_CONFLICT`, the epic branch stays untouched by that leaf, and its decision artifact is retained
 
 ### Requirement: Post-merge gate is SHA-bound
 
