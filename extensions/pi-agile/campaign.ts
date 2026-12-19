@@ -116,29 +116,37 @@ function hash(value: string): string {
 
 /** The worktree-root convention every campaign launch derives leaf worktrees from
  *  (buildCampaignDef): `<root>/<leafId>` where root = the exact `worktreeRoot` input when given,
- *  else `TF_MVP_WORKTREE_ROOT`-parent or the platform default parent (win32: the system drive root,
- *  owner decision 2026-12-18 — C: is the SSD; the tmpdir convention survives as the fail-open
- *  fallback), plus `pi-agile-worktrees-<hash(repo)>`. The repo is slash-normalized before hashing,
- *  matching the launcher's own `repo` value, so callers holding a native Windows path resolve the
- *  same root. Exported for the campaign control surface (agile_campaigns logs), which locates a
- *  leaf worktree without re-deriving the hash. */
+ *  else `TF_MVP_WORKTREE_ROOT`-parent or the platform default parent (win32: `<SystemDrive>:\worktrees`,
+ *  owner decision 2026-12-19 — the drive root itself stays clean; C: is the SSD, and the tmpdir
+ *  convention survives as the fail-open fallback), plus `pi-agile-worktrees-<hash(repo)>`. The inner
+ *  name is load-bearing beyond looks: prune-worktrees.mjs discovers convention roots by this exact
+ *  prefix, so widening it to `pi-agile-` would make the prune treat any drive-root directory with
+ *  that stem as a leaf container and delete its aged children. The repo is slash-normalized before
+ *  hashing, matching the launcher's own `repo` value, so callers holding a native Windows path
+ *  resolve the same root. Exported for the campaign control surface (agile_campaigns logs), which
+ *  locates a leaf worktree without re-deriving the hash. */
 export const WORKTREE_ROOT_PARENT_ENV = "TF_MVP_WORKTREE_ROOT";
 
-/** Platform default parent for the convention root: the system drive on win32 (SSD by owner
- *  decision), tmpdir elsewhere; an unwritable system drive falls back to tmpdir (fail-open). */
+/** Platform default parent for the convention root: the `worktrees` container on the system drive
+ *  (owner decision 2026-12-19: keep the drive root itself clean — leaf worktree conventions live
+ *  under `<SystemDrive>:\worktrees`, created on demand), tmpdir elsewhere. The ladder is
+ *  container → drive root → tmpdir: an unwritable container falls back to the drive root (the
+ *  2026-12-18 behavior), and an unwritable drive falls back to tmpdir (fail-open).
+ *  accessSync is NOT the writability test here: it maps to the CRT read-only attribute on Windows,
+ *  not to ACLs, so a directory that denies writes by ACL would pass and fail later at worktree
+ *  creation — the real create+delete probe is what decides (review B-round M2). */
 function defaultWorktreeRootParent(): string {
   if (process.platform === "win32") {
-    const parent = `${process.env.SystemDrive ?? "C:"}${path.sep}`;
-    try {
-      fs.accessSync(parent, fs.constants.W_OK);
-      // accessSync maps to the CRT read-only attribute on Windows, not to ACLs: a directory that
-      // denies writes by ACL would pass the attribute check and fail later at worktree creation.
-      // A real create+delete probe catches that (review B-round M2); failures fall back to tmpdir.
-      const probe = path.join(parent, ".pi-agile-worktree-probe");
-      fs.mkdirSync(probe, { recursive: true });
-      fs.rmSync(probe, { recursive: true, force: true });
-      return parent;
-    } catch { /* unwritable or missing: fall back to tmpdir */ }
+    const drive = `${process.env.SystemDrive ?? "C:"}${path.sep}`;
+    for (const parent of [path.join(drive, "worktrees"), drive]) {
+      try {
+        fs.mkdirSync(parent, { recursive: true });
+        const probe = path.join(parent, ".pi-agile-worktree-probe");
+        fs.mkdirSync(probe, { recursive: true });
+        fs.rmSync(probe, { recursive: true, force: true });
+        return parent;
+      } catch { /* unwritable or missing: try the next candidate */ }
+    }
   }
   return tmpdir();
 }

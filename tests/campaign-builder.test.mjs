@@ -647,11 +647,21 @@ test('worktree root priority: input > env parent > platform default > tmpdir fal
     process.env.SystemDrive = 'Z:';
     const fallback = campaignWorktreeRoot('D:/repo/x');
     assert.ok(fallback.startsWith(path.join(os.tmpdir(), 'pi-agile-worktrees-')), fallback);
-    // 4. Platform default on win32 is the system drive root (owner decision 2026-12-18).
+    // 4. Platform default on win32 is the <SystemDrive>\worktrees container (owner decision
+    //    2026-12-19: the drive root itself stays clean), with the drive root as the fallback.
     if (process.platform === 'win32') {
       process.env.SystemDrive = savedDrive ?? 'C:';
+      const container = path.join(process.env.SystemDrive, path.sep, 'worktrees');
       const def = campaignWorktreeRoot('D:/repo/x');
-      assert.ok(def.startsWith(`${process.env.SystemDrive}${path.sep}pi-agile-worktrees-`), def);
+      // The call creates the container when the drive is writable, so its existence AFTER the call
+      // is the honest discriminator — no ACL gymnastics, no guessing which rung was taken.
+      const expected = fsSync.existsSync(container)
+        ? path.join(container, 'pi-agile-worktrees-')
+        : path.join(process.env.SystemDrive, path.sep, 'pi-agile-worktrees-');
+      assert.ok(def.startsWith(expected), `${def} must start with ${expected}`);
+      if (fsSync.existsSync(container)) {
+        assert.ok(def.startsWith(container), `the container wins over the bare drive root: ${def}`);
+      }
     }
   } finally {
     if (savedEnv === undefined) delete process.env.TF_MVP_WORKTREE_ROOT;

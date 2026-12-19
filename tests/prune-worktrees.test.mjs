@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pruneStaleWorktrees } from "../extensions/pi-agile/launch.ts";
+import { defaultRoots } from "../scripts/prune-worktrees.mjs";
 
 const script = path.resolve(process.cwd(), "scripts/prune-worktrees.mjs");
 const run = (args, opts = {}) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8", timeout: 120000, ...opts });
@@ -124,6 +125,44 @@ test("a mid-scan budget exhaustion exits 0 with a partial marker", () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /budget exceeded: partial scan/);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+// Owner decision 2026-12-19: the win32 default parent moved from the bare drive root to
+// `<SystemDrive>\worktrees`, so the default scan set must cover BOTH — the container for new roots
+// and the drive root for the convention roots created before the decision. Proven by mutation, not
+// by a green suite: drop the container from defaultRoots() and the CONTAINER entry disappears,
+// reddening this test. Injected inputs, because SystemDrive CANNOT be faked for a spawned child on
+// Windows (measured: a custom env var passes through, SystemDrive comes back as the real drive), so
+// the CLI route cannot reach this code path at all.
+test("the default scan covers the worktrees container, the drive root and tmpdir", () => {
+  const dir = (name) => ({ name, isDirectory: () => true });
+  const found = defaultRoots({
+    platform: "win32",
+    systemDrive: "C:",
+    tmpdir: "/legacy-tmp",
+    read: (parent) => {
+      if (parent === path.join("C:\\", "worktrees")) return [dir("pi-agile-worktrees-CONTAINER")];
+      if (parent === "C:\\") return [dir("pi-agile-worktrees-DRIVEROT")];
+      if (parent === "/legacy-tmp") return [dir("pi-agile-worktrees-TMPROOT")];
+      throw new Error(`unexpected parent: ${parent}`);
+    },
+  });
+  const normalized = found.map((root) => root.replaceAll("\\", "/"));
+  assert.ok(normalized.some((root) => root.endsWith("pi-agile-worktrees-CONTAINER")),
+    `the worktrees container is scanned: ${found.join(", ")}`);
+  assert.ok(normalized.some((root) => root.endsWith("pi-agile-worktrees-DRIVEROT")),
+    `the drive root is still scanned for pre-2026-12-19 roots: ${found.join(", ")}`);
+  assert.ok(normalized.some((root) => root.endsWith("pi-agile-worktrees-TMPROOT")),
+    `the tmpdir convention is still scanned: ${found.join(", ")}`);
+  // Teeth: a sibling directory that merely shares the stem is NOT a convention root — widening the
+  // prefix to `pi-agile-` would make the prune delete its aged children.
+  const widened = defaultRoots({
+    platform: "win32",
+    systemDrive: "C:",
+    tmpdir: "/legacy-tmp",
+    read: (parent) => (parent === path.join("C:\\", "worktrees") ? [dir("pi-agile-backup")] : []),
+  });
+  assert.equal(widened.length, 0, "a pi-agile-* sibling that is not a worktree convention root is not scanned");
 });
 
 test("an emptied convention root is removed after its last leaf goes", () => {

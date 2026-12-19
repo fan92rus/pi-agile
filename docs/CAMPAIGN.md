@@ -104,16 +104,25 @@ go through `agile_taskflow({ flow: "agile-focus-worktree", ownership: "detached"
 fifteen fields> })`, which attaches the run to the live session; the base six-phase `agile-focus`
 flow stays unchanged. Full reference: `docs/plans/taskflow-pilot/agile-focus-worktree.md`.
 
-### Worktree root and automatic prune (owner decision 2026-12-18)
+### Worktree root and automatic prune (owner decisions 2026-12-18, amended 2026-12-19)
 
 Leaf worktrees are derived from `<parent>/pi-agile-worktrees-<repoHash12>/<leafId>`, where the parent
-is the `worktreeRoot` input when given, else `TF_MVP_WORKTREE_ROOT`, else the platform default — on
-win32 the system drive (on this machine C: is the SSD; D:/E: are HDDs), elsewhere `os.tmpdir()`; an
-unusable default parent falls back to tmpdir instead of failing the launch. Every `agile_run` start
+is the `worktreeRoot` input when given, else `TF_MVP_WORKTREE_ROOT`, else the platform default
+parent. On win32 the default parent is **`<SystemDrive>:\worktrees`** (owner decision 2026-12-19:
+the drive root itself stays clean — C: is the SSD, D:/E: are HDDs), with the ladder container →
+drive root → `os.tmpdir()`: a container that cannot be created or written falls back to the bare
+drive root (the 2026-12-18 behavior), and an unusable drive falls back to tmpdir (fail-open). The
+inner name `pi-agile-worktrees-` is load-bearing: `scripts/prune-worktrees.mjs` discovers convention
+roots by that exact prefix, so widening it to `pi-agile-` would make the prune treat any sibling
+directory with that stem as a leaf container and delete its aged children. The repo is
+slash-normalized before hashing, matching the launcher's own `repo` value, so callers holding a
+native Windows path resolve the same root. Every `agile_run` start
 runs `scripts/prune-worktrees.mjs` as a DETACHED background process (fire-and-forget with a
 wall-clock scan budget, `--budget-seconds`, default 15 min; a budget-exceeded partial scan exits 0
 and the next launch scans again — the scan never sits on the launch path, because HDD + antivirus
-stat overhead was measured over minutes for a full walk here): leaf directories whose
+stat overhead was measured over minutes for a full walk here): the scanned parents are the win32
+`worktrees` container, the drive root (convention roots created before 2026-12-19) and tmpdir;
+leaf directories whose
 newest inner mtime (the walk skips `node_modules` and `.git` directories and the `.git` pointer file)
 is older than the max age (default 24h, `--max-age-hours`) are deleted together with their git
 worktree registration (`git worktree prune`); a prune failure is invisible by contract, and empty

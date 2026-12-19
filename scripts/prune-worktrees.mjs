@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // prune-worktrees.mjs — delete campaign leaf worktree directories that went idle longer than the
-// max age (default 24h), across the persistent worktree roots (owner decision 2026-12-18: the
-// system SSD root on win32 plus the legacy tmpdir convention) and the legacy tmpdir roots.
+// max age (default 24h), across the persistent worktree roots (owner decision 2026-12-19: the
+// `<SystemDrive>:\worktrees` container on win32, plus the drive root for roots created before it)
+// and the legacy tmpdir roots.
 //
 // Age criterion: the newest mtime inside the leaf tree (bounded walk skipping node_modules and
 // .git). A running leaf is written continuously and a campaign launch timeout (default 4h) bounds
@@ -18,6 +19,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 const SKIP_DIRS = new Set(["node_modules", ".git"]);
 const MAX_ENTRIES = 50000;
@@ -49,17 +51,33 @@ function parseArgs(argv) {
   return opts;
 }
 
-/** Default roots: every `pi-agile-worktrees-*` directory under the win32 system drive (owner
- *  decision 2026-12-18: C: is the SSD) and under tmpdir; missing parents contribute nothing. */
-function defaultRoots() {
+/** Default roots: every `pi-agile-worktrees-*` directory under the win32 `worktrees` container
+ *  (owner decision 2026-12-19: the drive root itself stays clean), under the drive root for the
+ *  convention roots created before that decision, and under tmpdir for the legacy convention. The
+ *  prefix stays exactly `pi-agile-worktrees-`: widening it would make the prune treat any sibling
+ *  directory with that stem as a leaf container and delete its aged children. Missing parents
+ *  contribute nothing.
+ *  Exported with injectable inputs for tests: `SystemDrive` CANNOT be overridden for a spawned
+ *  child on Windows (measured 2026-12-19 — a custom var passes through, SystemDrive comes back as
+ *  the real drive), so the scan set is proven here rather than through the CLI. */
+export function defaultRoots({
+  platform = process.platform,
+  systemDrive = process.env.SystemDrive,
+  tmpdir = os.tmpdir(),
+  read = (dir) => fs.readdirSync(dir, { withFileTypes: true }),
+} = {}) {
   const parents = [];
-  if (process.platform === "win32") parents.push(`${process.env.SystemDrive ?? "C:"}${path.sep}`);
-  parents.push(os.tmpdir());
+  if (platform === "win32") {
+    const drive = `${systemDrive ?? "C:"}${path.sep}`;
+    parents.push(path.join(drive, "worktrees"));
+    parents.push(drive);
+  }
+  parents.push(tmpdir);
   const roots = [];
   for (const parent of parents) {
     let entries;
     try {
-      entries = fs.readdirSync(parent, { withFileTypes: true });
+      entries = read(parent);
     } catch {
       continue;
     }
@@ -177,7 +195,9 @@ function main() {
 }
 
 try {
-  main();
+  // CLI-only entry (same pattern as scripts/run-gate.mjs:193): importing this module for its
+  // exported defaultRoots must not start a scan.
+  if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
 } catch (error) {
   console.error(`prune-worktrees: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;

@@ -11,22 +11,26 @@ progress or retain-on-failure evidence.
 
 ### Requirement: Campaign worktree root lives on persistent storage
 
-The campaign worktree root SHALL default to a persistent disk root
-(`C:\pi-agile-worktrees-<repoHash12>` on win32) instead of `os.tmpdir()`, overridable by the
+The campaign worktree root SHALL default to a persistent disk root inside a `worktrees` container on
+the system drive (`C:\worktrees\pi-agile-worktrees-<repoHash12>` on win32, owner decision
+2026-12-19 — the drive root itself stays clean) instead of `os.tmpdir()`, overridable by the
 `worktreeRoot` input (the exact root) and by `TF_MVP_WORKTREE_ROOT` (the parent under which the
-per-repo convention root is created); when the default root is unusable the launcher SHALL fall
-back to the tmpdir convention rather than fail.
+per-repo convention root is created); an unusable default parent SHALL fall back rather than fail.
 
 #### Scenario: Windows default root
 
 - **WHEN** a campaign is built on win32 with no overrides
-- **THEN** leaf worktrees are derived under `C:\pi-agile-worktrees-<repoHash12>`
+- **THEN** leaf worktrees are derived under `C:\worktrees\pi-agile-worktrees-<repoHash12>`
+
+#### Scenario: Unusable container falls back to the drive root
+
+- **WHEN** the `worktrees` container on the system drive cannot be created or written
+- **THEN** the drive root is used as the parent (the pre-2026-12-19 behavior) and the launch proceeds
 
 #### Scenario: Unusable root falls back
 
-- **WHEN** the default root cannot be created or written
+- **WHEN** neither the container nor the drive root can be created or written
 - **THEN** the root falls back to the tmpdir convention and the launch proceeds
-
 #### Scenario: Explicit override wins
 
 - **WHEN** `worktreeRoot` is set, that exact root is used; when `TF_MVP_WORKTREE_ROOT` is set, the
@@ -37,7 +41,9 @@ back to the tmpdir convention rather than fail.
 
 `scripts/prune-worktrees.mjs` SHALL delete leaf worktree directories whose newest inner file
 mtime is older than the max age (default 24 hours, `--max-age-hours`), across the persistent
-and legacy tmpdir roots, and SHALL support `--dry-run` and `--roots`.
+roots — the win32 `worktrees` container, the drive root (for convention roots created before the
+2026-12-19 decision) and the legacy tmpdir — discovering them by the exact `pi-agile-worktrees-`
+name prefix, and SHALL support `--dry-run` and `--roots`.
 
 #### Scenario: Aged leaf is deleted
 
