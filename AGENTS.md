@@ -37,6 +37,26 @@ model choice; check what the child actually ran on and stop it when it is gpt.
 save (`action=save`) and no separate `verify` pass; those extra round-trips are for reusable or
 multi-phase flows only. Do not pay validation requests for single-shot launches.
 
+## Tool enablement: new agile_* tools are NOT auto-enabled
+
+A tool a new pi-agile version registers (e.g. `agile_focus`, landed 2026-12-18, incident
+2026-12-19) does not appear in the next session by itself. The persistent tool state falls back to
+the global allowlist `~/.pi/agent/tools-config.json` (pi-extension-manager `lib-tool-menu`), and
+that fallback path is STRICT: a tool absent from the saved list is disabled. The manager's
+session-entry merge path does enable genuinely new tools, but the global-config fallback does not —
+that gap is what silently disabled `agile_focus` while its four siblings worked.
+
+**Symptom:** extension loads, sibling tools (`agile_run`, `agile_taskflow`, `agile_campaigns`,
+`agile_status`) work, the new tool is missing from the session's tool list.
+
+**Fix (one call, no code):** `pi_extension_manager({ action: "enable", target: "tool", name:
+"<tool>" })` — applies instantly, appends the name to `tools-config.json`, no reload needed.
+
+**Rule:** after any release that adds a tool to `extensions/pi-agile/index.ts`, check the next
+session's tool list (or run the enable call once). No globs/regex exist for this state — only exact
+tool names (the CLI `--tools 'pattern*'` wildcard is per-invocation only and does not persist).
+Details: `docs/CAMPAIGN.md` "Before the launch" item 8 and `skills/agile-solve/SKILL.md` rule 5.
+
 ## Non-Interactive Shell Commands
 
 **ALWAYS use non-interactive flags** with file operations to avoid hanging on confirmation prompts.

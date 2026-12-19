@@ -60,6 +60,18 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    values into arg defaults); a direct launch passes them as args. The per-launch regen
    (`scripts/regen-worktree-flow.mjs`, k2eg.17) is retired — the portable def removed the need
    (br taskflow-tc8, taskflow-3ad).
+8. **New extension tools are NOT auto-enabled (tool registry, incident 2026-12-19).** A tool a new
+   pi-agile version registers (e.g. `agile_focus`, landed 2026-12-18) does not appear in the next
+   session by itself: the persistent per-session tool state falls back to the global allowlist
+   `~/.pi/agent/tools-config.json`, and that path keeps a STRICT allowlist — a tool absent from the
+   saved list is disabled. (The manager's session-entry merge path does enable genuinely new tools,
+   but the global-config fallback does not — that gap is what bit `agile_focus`.) Symptom: the
+   extension loads, sibling tools (`agile_run`, `agile_taskflow`, `agile_campaigns`, `agile_status`)
+   work, the new tool is missing from the tool list. Fix, no code involved:
+   `pi_extension_manager({ action: "enable", target: "tool", name: "<tool>" })` — applies instantly,
+   appends the name to `tools-config.json`, no reload needed. After any release that adds a tool to
+   `extensions/pi-agile/index.ts`, check the next session's tool list or just run the enable call
+   once; both `docs/CAMPAIGN.md` and `skills/agile-solve/SKILL.md` pin this requirement.
 
 ### Push is opt-in on the worktree path (`TF_MVP_PUSH`)
 
