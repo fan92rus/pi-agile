@@ -8,7 +8,10 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
 1. **A br epic with open leaves**, each leaf carrying `Файлы:`/`Files:` and `Acceptance:`. A leaf
    without a Files line is ineligible — the gate enforces that allowlist, so an under-scoped Files
    line is not a warning, it is a leaf that cannot add the test its acceptance requires.
-2. **A gate command that is fast and deterministic.** For this repo: `npm run test:unit`.
+2. **A gate command that is fast and deterministic.** For this repo: `npm run test:gate` —
+   change-based selection over the gate file set; the wrapper falls back to the full gate on
+   selector-infrastructure changes. Shadow rounds (`--shadow`) run the full suite and record
+   misses; green shadow rounds record nothing — misses are observable only on red rounds.
    `tests/pi-rpc-*` spawn real `pi` processes and live campaigns; they belong to
    `campaign-integration` (once, after the merge), never to every leaf. Three leaves and one merge
    gate died on that before the split.
@@ -72,6 +75,11 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
    appends the name to `tools-config.json`, no reload needed. After any release that adds a tool to
    `extensions/pi-agile/index.ts`, check the next session's tool list or just run the enable call
    once; both `docs/CAMPAIGN.md` and `skills/agile-solve/SKILL.md` pin this requirement.
+9. **Epics with feature-overlapping leaves are serialized.** The orchestrator runs two epics
+   whose leaves change the same feature one after the other, never concurrently: the first
+   completes (merges and lands) before the next launches. File overlap alone does not
+   serialize — epics over different features MAY run concurrently even when their leaves touch
+   the same files; the epic locks and merge machinery handle the coordination.
 
 ### Push is opt-in on the worktree path (`TF_MVP_PUSH`)
 
@@ -170,7 +178,7 @@ the strict any-failure behavior. Regenerate the baseline after the known-failure
 run at repo root, no lock taken, refused on a silent crash (baseline left unchanged):
 
 ```powershell
-$env:TF_MVP_REPO = '.'; $env:TF_MVP_GATE_COMMAND = 'npm run test:unit'
+$env:TF_MVP_REPO = '.'; $env:TF_MVP_GATE_COMMAND = 'npm run test:gate'
 node docs/plans/taskflow-pilot/mvp/scripts/post-merge-gate.mjs --refresh-baseline
 ```
 
@@ -209,8 +217,11 @@ This leaf documents the operator recipe only. The fork implementation, build, ve
 `extensions/pi-agile/index.ts` (source-text parsing — `@sinclair/typebox` does not resolve from this
 repo's `node_modules`) and requires each name to be mentioned whole-word and case-sensitively in
 this file and in `skills/agile-solve/SKILL.md`. The extraction is the single source of truth:
-removing or renaming a schema argument without a doc mention in the same pass turns
-`npm run test:unit` red.
+removing or renaming a schema argument without a doc mention in the same pass turns the full
+suite (`npm run test:unit`) red. The change-based leaf gate selects the pin only when the change
+set also touches a doc-pinned file (CAMPAIGN.md or SKILL.md); a schema-only edit does not select
+it, so schema-drift enforcement rides on the full-suite runs (release gate, integration, manual
+`npm test`), not on the leaf gate.
 
 The registered surface (measured when the pin was introduced):
 

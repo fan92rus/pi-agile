@@ -145,7 +145,7 @@ This project ships with a **Taskflow fork** (`D:\Documents\Repositories\taskflow
 npm run vendor                   # re-pack the fork into vendor/ (REQUIRED after any fork change)
 npm test                         # the whole suite; --test-concurrency=4 is deliberate, see below
 npm run test:serial              # the same suite, one worker — what the release gate runs
-npm run test:unit                # everything except tests/pi-rpc-* — the leaf and merge gate
+npm run test:gate                # change-based selection of the gate set — the leaf and merge gate
 npm run test:integration         # the RPC/live-campaign tests, serial, once at the end
 npm run mutation                 # Stryker on mvp/scripts/lib (break threshold 80)
 ```
@@ -157,8 +157,8 @@ can prove reliably rather than by what sounds thorough:
 
 | Layer | Runs | Proves |
 |---|---|---|
-| leaf `gates` | `npm run test:unit` | the change itself, on the leaf's own tree |
-| `merge` | `npm run test:unit` again | the same on the merged tree, before the commit lands |
+| leaf `gates` | `npm run test:gate` | the change itself, on the leaf's own tree |
+| `merge` | `npm run test:gate` again | the same on the merged tree, before the commit lands |
 | `campaign-integration` | `npm run test:integration` | the merged result against real `pi` processes; never fails the campaign |
 | `campaign-end-gate` (opt-in) | phase script `campaign/end-gate.mjs` spawns the repo wrapper with `--end-gate` (full gate set) | once per campaign on the merged tree; **off by default**, on with the `agile_run` option `endGate: true`; enable when the leaf gate is change-based or leaves are not sequentially full-gated (docs/CAMPAIGN.md item 3); epic mode runs it concurrently with `campaign-integration` |
 | `release.ps1` layer 3 | `npm run test:serial` | everything, on the operator's machine |

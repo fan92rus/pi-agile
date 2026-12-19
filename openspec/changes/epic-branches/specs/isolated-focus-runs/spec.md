@@ -36,6 +36,25 @@ For an `epic` campaign launch, the system MUST merge each leaf into the campaign
 - **THEN** the non-blocking `campaign-integration` check runs in the base repo against the integrated result
 - **AND** when the landing fails, `campaign-integration` is skipped (it depends on the landing phase)
 
+### Requirement: Epic scheduling serializes feature-overlapping epics
+
+The orchestrator MUST serialize epic campaigns whose leaves overlap on the same feature: two epics that touch the same feature run one after the other, never concurrently. File overlap alone is fine — epics whose leaves touch different features, even when they touch the same files, MAY run concurrently; the epic locks and merge machinery handle the coordination. The rule is documented in `docs/CAMPAIGN.md` and `skills/agile-solve/SKILL.md` (campaigns/waves sections).
+
+#### Scenario: Feature-overlapping epics run serially
+
+- **WHEN** the orchestrator schedules two epics whose leaves change the same feature
+- **THEN** the campaigns are serialized: one completes (merges and lands) before the next launches
+
+#### Scenario: File overlap alone does not serialize
+
+- **WHEN** two epics' leaves touch the same files but different features
+- **THEN** the campaigns MAY run concurrently; no serialization is required from file overlap alone
+
+#### Scenario: The rule is documented in both files
+
+- **WHEN** the campaign guidance docs are inspected
+- **THEN** both `docs/CAMPAIGN.md` and `skills/agile-solve/SKILL.md` state the rule: the orchestrator serializes epics with feature-overlapping leaves; file overlap alone is fine
+
 ## MODIFIED Requirements
 
 ### Requirement: Worktree isolation
@@ -97,23 +116,23 @@ The system MUST apply the agent's decisions in a locked merge phase that creates
 - **WHEN** the epic branch changed between the leaf's decision and its locked merge
 - **THEN** the leaf rebases onto the fresh epic tip and merges; only a conflicting rebase fails the leaf with `REBASE_CONFLICT`, the epic branch stays untouched by that leaf, and its decision artifact is retained
 
-### Requirement: Post-merge gate is SHA-bound
+### Requirement: Post-merge gate is a manual mode, not a leaf pipeline phase
 
-The system MUST run the full gate on the exact merged target SHA exactly once per moved-target run, before br close. For an `epic` campaign launch the target is the epic branch (the leaf's handoff SHA is the epic-branch merge commit); for a non-campaign launch it is master. When the merge did not move the target (handoff SHA equals the prepare-time base SHA), the gate MUST skip the full gate, record `status: "skipped"` with reason `main-not-moved`, and succeed without running the gate command. When the target moved, the gate MUST run under a gate lock separate from the merge lock, retrying within a bounded attempt cap. The final epic→master merge is not separately gated in this change (deferred).
+The leaf pipeline MUST NOT carry a post-merge gate phase (owner decision 2026-12-16): after the merge the tree is assumed good and a broken merge surfaces at the next leaf's in-round gate; the single full gate run lives in-round inside focus. The phase-runner post-merge-gate mode remains for manual runs and keeps its SHA-bound behavior: it runs the full gate on the exact merged target SHA exactly once per moved-target run, before br close. For an `epic` campaign launch the target is the epic branch (the leaf's handoff SHA is the epic-branch merge commit); for a non-campaign launch it is master. When the merge did not move the target (handoff SHA equals the prepare-time base SHA), the gate MUST skip the full gate, record `status: "skipped"` with reason `main-not-moved`, and succeed without running the gate command. When the target moved, the gate MUST run under a gate lock separate from the merge lock, retrying within a bounded attempt cap; per-target locking keeps leaves of different epics from waiting on each other. The final epic→master merge is not separately gated in this change (deferred).
 
-#### Scenario: Gate passes
+#### Scenario: Manual gate passes
 
 - **WHEN** the full gate passes on the verified merge commit of a moved-target run
 - **THEN** the boundary may close the issue and the leaf result records that SHA
 - **AND** the gate command ran exactly once against that merged SHA
 
-#### Scenario: Gate runs concurrently
+#### Scenario: Manual gate runs concurrently
 
 - **WHEN** another leaf targeting the same branch attempts to merge while the post-merge gate is running
 - **THEN** it waits on that target's merge lock and cannot change the SHA under the running gate
 - **AND** a leaf targeting a different branch (a different epic) does not wait on that target's merge lock; repository-wide gate serialization still holds on the separate gate lock
 
-#### Scenario: Gate is skipped when the merge did not move main
+#### Scenario: Manual gate is skipped when the merge did not move main
 
 - **WHEN** the merge handoff SHA equals the prepare-time base SHA stamped at worktree preparation
 - **THEN** the gate command runs zero times, the phase succeeds, and the gate artifact records `status: "skipped"` with reason `main-not-moved`

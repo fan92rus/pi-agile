@@ -83,12 +83,17 @@ Adoption of the wrapper as the campaign iteration gate SHALL be blocked until mu
 
 ### Requirement: Shadow evidence gates the testCommand switch
 
-The campaign leaf testCommand SHALL switch to the selection mode only after a shadow cycle in which the wrapper ran in shadow mode (full suite per round, selection recorded) and recorded zero misses. Misses are observable only in rounds where the full gate goes red; green rounds record nothing and SHALL NOT be counted as evidence of absence beyond their tree state.
+The campaign leaf testCommand SHALL switch to selection mode only after zero-miss shadow evidence from an accepted vehicle: a campaign-cycle shadow run, or per the owner directive of 2026-12-19, superseding it, a focus-round shadow run plus fault-injection pins. The deviation SHALL be recorded in the change evidence. Misses are observable only in rounds where the full gate goes red; green rounds record nothing and SHALL NOT count as evidence of absence beyond their tree state.
 
 #### Scenario: Shadow cycle with a red round
 
-- **WHEN** a shadow round's full gate fails on a test outside the selection
+- **WHEN** a campaign-cycle shadow round (wrapper in `--shadow` mode, full suite per round, selection recorded) fails on a test outside the selection
 - **THEN** the miss is recorded in the change artifacts and the switch is blocked until resolved or consciously waived
+
+#### Scenario: Focus-round shadow supersedes the campaign-cycle vehicle
+
+- **WHEN** the owner orchestration directive of 2026-12-19 replaces the campaign-cycle vehicle
+- **THEN** the switch evidence is the focus-round shadow run (zero misses, artifact `shadow.jsonl`) plus the fault-injection pins (miss=0), and the deviation note is recorded in the change evidence
 
 ### Requirement: Campaign-end blocking gate is opt-in via the launch option
 
@@ -122,3 +127,18 @@ The docs (`docs/CAMPAIGN.md` launch guidance and the AGENTS.md pipeline table) S
 
 - **WHEN** the campaign guidance docs are inspected
 - **THEN** both documents list the enable/disable conditions for the `endGate` option (and the manual env channel)
+
+### Requirement: Campaign leaf gate guidance names the change-based gate
+
+The campaign leaf gate guidance in `docs/CAMPAIGN.md` (launch guidance) and the AGENTS.md pipeline table SHALL name `npm run test:gate` as the campaign leaf and merge gate command. `npm run test:unit` mentions SHALL remain only where they are not campaign-leaf guidance (the release/serial layers, factual statements about the full unit set). The guidance SHALL state that green shadow rounds record nothing — misses are observable only on red rounds.
+
+#### Scenario: Launch guidance names the selection gate
+
+- **WHEN** the campaign guidance is inspected before a launch
+- **THEN** the CAMPAIGN.md gate-command item and the AGENTS.md pipeline table `leaf gates` and `merge` rows name `npm run test:gate`
+- **AND** the shadow guidance states that green shadow rounds record nothing and misses are observable only on red rounds
+
+#### Scenario: Remaining test:unit mentions are non-guidance
+
+- **WHEN** `docs/CAMPAIGN.md` and AGENTS.md are searched for `npm run test:unit`
+- **THEN** every remaining mention is outside campaign-leaf guidance (release/serial layers, or a factual statement about the full unit set)

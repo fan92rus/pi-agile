@@ -25,7 +25,7 @@ Minimal working epic-branch. Fine-grained hardening is deferred (see design.md "
 
 ## Group 4: Docs
 
-- [ ] 4.1 Document the scheduling rule (orchestrator serializes feature-overlapping epics; file overlap alone is fine) in the campaign/skill docs.
+- [x] 4.1 Document the scheduling rule (orchestrator serializes feature-overlapping epics; file overlap alone is fine) in the campaign/skill docs.
 
 ## Group 5: Verification
 

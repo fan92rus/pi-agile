@@ -122,3 +122,25 @@ its runners[].patterns cannot express the gate extglob. Custom selector keeps be
   for manual wrapper runs outside a campaign. Spec requirement, CAMPAIGN.md item 3, the AGENTS.md
   table row and the pins were updated in the same pass (schema argument `endGate`, launch plumbing,
   argv enable + env hand-off to the wrapper child).
+
+## Focus-round shadow evidence + deviation record (2026-12-19, owner orchestration directive)
+
+Task 3.2 switch evidence, recorded per the owner orchestration directive of 2026-12-19:
+
+- **Deviation:** the campaign-cycle shadow vehicle (one campaign cycle of `--shadow` rounds) is
+  superseded by a focus-round shadow run plus the fault-injection pins. The campaign-cycle vehicle
+  was not run for this switch; the F1 focus-round gate ran `npm run test:gate -- --shadow`
+  at commit 9505725 instead.
+- **F1 focus-round shadow round: 0 misses, green.** Artifact `shadow.jsonl` (this change's
+  directory, committed at 9505725): `mode=select`, `selection=11`, `failures=0`, `misses=[]`,
+  base `merge-base origin/main@cc091bc`, ts 2026-12-19T08:20:14Z. Green rounds record nothing —
+  misses are observable only on red rounds (requirement "Shadow evidence gates the testCommand
+  switch").
+- **Fault-injection pins (miss=0):** `tests/gate-select.test.mjs` pins the fault-injection miss
+  set — a merge.mjs change selects the three historically-missed tests (runPhase dispatch +
+  relative URL literals) and stays bounded (≤30); the recorded fault-injection runs keep miss=0
+  (merge.mjs: 62 failures / 17 files contained in selection 25; phase-runner.mjs: 16 files
+  contained in selection 41 — table above).
+- Precondition for the guidance flip (task 3.2) met. The flip lands in this round together with
+  the epic-branches task 4.1 scheduling rule (same guidance files: `docs/CAMPAIGN.md`,
+  `AGENTS.md`, `skills/agile-solve/SKILL.md`).

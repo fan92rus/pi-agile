@@ -42,3 +42,15 @@ exactly where its leaf gate is selection-based or its leaves are not sequentiall
 - Spike artifacts stay in the clone; this change's `evidence.md` carries the numbers so the decision survives clone deletion.
 - Risk (stated): a change that adds only a new uncovered mechanism under `docs/plans/**/mvp/scripts/` selects empty and the wrapper skips the spawn; the drift guard catches it at the next full gate. Zero-coverage mechanisms are out of scope here (six pinned names).
 - Out of scope (separate change, owner-deferred): splitting gate tests into tiers (fast/slow) to push code-edit iterations below ~50s; restoring post-merge-gate; selector coverage for zero-coverage mechanisms (six, pinned by the drift guard).
+
+## Round addendum (2026-12-19): guidance flip + scheduling rule (docs-only)
+
+**Why.** The task 3.2 shadow precondition is met. The owner orchestration directive (2026-12-19) supersedes the campaign-cycle vehicle: the F1 focus-round shadow run (`npm run test:gate -- --shadow`) recorded 0 misses on a green round (artifact `shadow.jsonl`, commit 9505725), and the fault-injection pins for gate-select hold miss=0 in the suite. The deviation is recorded in `evidence.md`. This round lands the guidance flip and, in the same round because it touches the same guidance files (epic-branches task 4.1), the epic scheduling rule.
+
+**What Changes (this round).**
+- Flip the campaign leaf testCommand guidance from `npm run test:unit` to `npm run test:gate`: `docs/CAMPAIGN.md` launch guidance (item 2 gate command, the post-merge baseline `TF_MVP_GATE_COMMAND` recipe, the drift-pin sentence) and repo `AGENTS.md` (the script-inventory "leaf and merge gate" line, pipeline table `leaf gates` + `merge` rows). `npm run test:unit` mentions stay only where they are not campaign-leaf guidance (release/serial layers, factual statements about the full unit set — e.g. the SKILL.md drift-pin sentence).
+- Add the explicit sentence: green shadow rounds record nothing — misses are observable only on red rounds.
+- Record in `evidence.md`: the F1 focus-round shadow round = 0 misses (green), artifact `shadow.jsonl`; deviation note — campaign-cycle vehicle superseded by focus-round shadow + fault-injection pins (miss=0) per owner orchestration directive 2026-12-19.
+- Land epic-branches task 4.1 in the same round: the scheduling rule (orchestrator serializes epics with feature-overlapping leaves; file overlap alone is fine) in `docs/CAMPAIGN.md` and `skills/agile-solve/SKILL.md`. Its normative requirement lives in the epic-branches delta (`specs/isolated-focus-runs/spec.md`, ADDED).
+
+**Out of scope (this round).** `package.json` scripts (`test:unit`, `test:serial`, `test:gate`) stay byte-identical; release-layer guidance (`release.ps1` layer 3 → `npm run test:serial`) unchanged; no product or test code; no commit/push from the worker — landing happens after the verdict.
