@@ -5,7 +5,8 @@ import process from 'node:process';
 // cleanup keeps the result-artifact bookkeeping and delegates the workspace release, so the
 // success path and the campaign's fatal-path onFail hook (extensions/pi-agile/campaign.ts) run
 // the exact same release code.
-import { releaseWorkspace, dependencyTreeEntries, assertDependencyTreeIntact, removePrepareExclusions, spawnGit } from './preflight.mjs';
+import { releaseWorkspace, releasePoolSlot, dependencyTreeEntries, assertDependencyTreeIntact, removePrepareExclusions, spawnGit } from './preflight.mjs';
+import { isPoolSlotPath, poolRootFor, isSuccessRetentionReason, markQuarantine } from './workspace-pool.mjs';
 
 const fail = (message) => { console.error(`CLEANUP FAIL: ${message}`); process.exit(1); };
 
@@ -147,18 +148,40 @@ try {
       reason: process.env.TF_MVP_KEEP_REASON || 'focus-failed',
     }, null, 2)}\n`, 'utf8');
     console.log(`CLEANUP: worktree retained at ${worktree}; pointer ${pointer}`);
+    // Pool retention quarantine keys on the retention REASON, not the retention flag: a diagnostic
+    // retention quarantines the slot (kept for inspection, never leased again until reclaimed);
+    // a success retention (integration pending) returns the slot to the pool unquarantined.
+    if (isPoolSlotPath(worktree)) {
+      const reason = process.env.TF_MVP_KEEP_REASON || 'focus-failed';
+      if (isSuccessRetentionReason(reason)) {
+        console.log(`POOL: success retention (${reason}); the slot returns to the pool unquarantined`);
+      } else {
+        markQuarantine(poolRootFor(worktree), path.basename(worktree), `retention:${reason}`);
+        console.log(`POOL: slot quarantined (retention reason ${reason}); it will not be leased again until reclaimed`);
+      }
+    }
   } else {
-    // The boundary releases the workspace: unlink the node_modules junction BEFORE
-    // `git worktree remove --force` (a recursive delete walks the link into the base repo's
-    // node_modules on Windows), remove the worktree (unlocking a locked one first), prune and
-    // delete the branch, tolerating already-absent worktree/branch. Cleanup owns the guarantee
-    // that a leaf release never costs the base repository its dependencies: the tree is
-    // fingerprinted here and re-checked after release, so any entry a release path still deletes
-    // is named instead of showing up later as missing packages in a gate.
-    const baseDependencies = dependencyTreeEntries(repo);
-    releaseWorkspace({ repo, worktree, branch });
-    assertDependencyTreeIntact({ dir: repo, before: baseDependencies, phase: 'cleanup' });
-    console.log(`CLEANUP: base dependency tree intact after release (${(baseDependencies ?? []).length} entries)`);
+    if (isPoolSlotPath(worktree)) {
+      // Pool release: the slot returns to the pool (tracked reset, branch deleted, directory and
+      // declared dependency cache kept) instead of being destroyed. The base-tree guarantee is the
+      // same as the destructive path: fingerprint before, re-check after.
+      const baseDependencies = dependencyTreeEntries(repo);
+      releasePoolSlot({ repo, worktree, branch, taskId });
+      assertDependencyTreeIntact({ dir: repo, before: baseDependencies, phase: 'cleanup' });
+      console.log(`POOL: slot released at ${worktree}; base dependency tree intact`);
+    } else {
+      // The boundary releases the workspace: unlink the node_modules junction BEFORE
+      // `git worktree remove --force` (a recursive delete walks the link into the base repo's
+      // node_modules on Windows), remove the worktree (unlocking a locked one first), prune and
+      // delete the branch, tolerating already-absent worktree/branch. Cleanup owns the guarantee
+      // that a leaf release never costs the base repository its dependencies: the tree is
+      // fingerprinted here and re-checked after release, so any entry a release path still deletes
+      // is named instead of showing up later as missing packages in a gate.
+      const baseDependencies = dependencyTreeEntries(repo);
+      releaseWorkspace({ repo, worktree, branch });
+      assertDependencyTreeIntact({ dir: repo, before: baseDependencies, phase: 'cleanup' });
+      console.log(`CLEANUP: base dependency tree intact after release (${(baseDependencies ?? []).length} entries)`);
+    }
   }
   console.log('CLEANUP OK');
 } catch (e) {

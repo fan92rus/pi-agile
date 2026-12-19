@@ -21,7 +21,7 @@ must not be sold as a general speedup.
   (`TF_MVP_WORKTREE_ROOT`, else the platform default): `<parent>/pi-agile-pool-<repoHash12>`,
   slots `slot-00..slot-NN`. The prefix is deliberately not `pi-agile-worktrees-`, so
   `scripts/prune-worktrees.mjs` never scans it.
-- **A leaf acquires a slot at launch** and bakes the slot path into the def. The worktree path is
+- **A campaign leaf acquires a slot at launch** (epic-campaign leaves; tasks-mode and direct launches are excluded, see Out of scope) and bakes the slot path into the def. The worktree path is
   an argument of every leaf phase (`agile-focus-worktree.ts` `worktreeCwd`), so it cannot be
   resolved later by `workspace-prepare`. Lease acquisition lives in the launch path, not inside
   `buildCampaignDef`, whose contract forbids materializing runtime artifacts.
@@ -33,6 +33,7 @@ must not be sold as a general speedup.
 - **Idle slots are deleted** by a pool GC once they pass the idle threshold with no lease and no
   quarantine; the GC deregisters the worktree before removing the directory. The GC runs at launch
   the way the worktree prune does — detached and best-effort, never blocking a campaign.
+- **docs/CAMPAIGN.md** documents the pool root, the lease-at-launch acquisition and the release semantics.
 - **Enabled by default**, `TF_MVP_WORKTREE_POOL=0` disables it.
 
 ## Savings model
@@ -47,6 +48,7 @@ by the idle threshold.
 - Epic worktrees: the epic branch is the work, and REATTACH re-adds onto the surviving tip. The
   savings claims cover campaign leaves only.
 - Direct/focus-only launches, which derive their own worktree path outside the campaign builder.
+- Tasks-mode launches (`agile_run` with a task list): they keep today's `<root>/<leafId>` worktree derivation; the pool covers epic-campaign leaves only (acceptance pin: tasks-mode and direct-launch paths keep today's worktree behavior unchanged).
 - The existing legacy worktrees (measured 12 directories under the legacy `D:\Temp` root for
   pi-agile, 72 registrations for Relampa): they pre-date the pool, and cleaning them up is a
   separate decision. A cold campaign pays the full fresh cost; no migration is implied.

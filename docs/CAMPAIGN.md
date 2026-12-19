@@ -139,6 +139,34 @@ continuously and the campaign launch timeout (default 4h) bounds any live leaf f
 so the rule cannot eat a live leaf; idle retention-on-failure worktrees become prunable at once.
 Manual or scheduled use: `node scripts/prune-worktrees.mjs [--dry-run] [--roots dir,dir]`.
 
+### Workspace pool (`shared-workspace-pool`)
+
+Every repository owns one pool root `<parent>/pi-agile-pool-<repoHash12>` — the same parent ladder
+as the worktree-root convention above (`TF_MVP_WORKTREE_ROOT`, else the platform default parent) and
+the same 12-hex repo key — holding prepared worktree slots `slot-00..slot-NN`. The `pi-agile-pool-`
+prefix is deliberately not `pi-agile-worktrees-`, so `scripts/prune-worktrees.mjs` never scans a
+pool root. **Epic-campaign leaves lease a slot at launch**: `agile_run` start leases one slot per
+leaf before the def is built and bakes the slot path into the leaf def as `worktreeCwd` (the
+worktree path is an argument of every leaf phase, so it cannot be resolved later); a leaf is never
+given a path outside the pool, exhaustion grows the pool (`slot-NN+1`), and leasing is atomic
+across concurrent campaigns. Tasks-mode launches and direct (focus-only) launches keep today's
+worktree derivation — no lease. `TF_MVP_WORKTREE_POOL=0` disables the pool (epic leaves keep the
+convention paths; the pool is a cache, never the source of truth).
+
+**Release returns the slot**: the cleanup phase resets tracked modifications, deletes the leaf
+branch after switching the slot off it, removes git-ignored state except the dependency cache the
+repository declares (`.taskflow/depcache`: one repo-relative path per line, `#` comments; absent =
+nothing survives and the next reuse pays the cold cost), and keeps the slot directory for the next
+leaf. The saving is real where dependency setup is expensive; it is not a general speedup.
+Retention for diagnostics quarantines the slot (kept for inspection, never leased again until
+reclaimed); a success retention (integration pending) returns it unquarantined — quarantine keys on
+the retention reason, not the retention flag. Slots idle longer than the threshold (default 7 days,
+`TF_MVP_POOL_IDLE_HOURS`) with no lease and no quarantine are deleted by the pool GC
+(`scripts/pool-gc.mjs`), spawned detached at launch like the worktree prune: the worktree
+registration is dropped, then directory and branch removed. A corrupt or unattributable slot is
+quarantined at acquisition instead of being handed out, and an anomaly (unmerged work) never gets a
+salvage patch written beside the pool.
+
 ### Windows: the Pi CLI entry
 
 A detached campaign runs `detached-runner.js`, not `pi`, so Taskflow cannot infer the CLI from its

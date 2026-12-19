@@ -5,6 +5,10 @@ import { runLaunch } from "../extensions/pi-agile/launch.ts";
 
 // Launch-time prune hook stub: the default script scans real worktree roots, tests stay hermetic.
 const NOOP_PRUNE = path.resolve(process.cwd(), "tests/fixtures/noop-prune.mjs");
+// Launch-plumbing tests predate the workspace pool: pin them to the kill switch so no lease
+// record is minted into the machine pool root. Pool behavior is pinned hermetically in
+// tests/workspace-pool.test.mjs.
+process.env.TF_MVP_WORKTREE_POOL = "0";
 
 const epic = { id: "E", title: "Campaign", status: "open" };
 const leaves = [

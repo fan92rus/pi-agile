@@ -20,6 +20,10 @@ import { FOCUS_WORKTREE_FLOW_PREFIX, formatTerminalFailureNotice, isFocusWorktre
 // A detached launch resolves the Pi CLI entry before spawning (br pi-agile-tn2). Inside `node --test`
 // argv[1] is this test file, so pin the entry (same pin as tests/launch-via-host.test.mjs).
 process.env.PI_TASKFLOW_PI_ENTRY ||= "/test/pi-coding-agent/dist/cli.js";
+// Launch-plumbing tests predate the workspace pool: pin them to the kill switch so no lease
+// record is minted into the machine pool root. Pool behavior is pinned hermetically in
+// tests/workspace-pool.test.mjs.
+process.env.TF_MVP_WORKTREE_POOL = "0";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const base = { epic: "E", testCommand: "npm test" };

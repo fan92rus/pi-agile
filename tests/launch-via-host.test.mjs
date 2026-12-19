@@ -8,6 +8,10 @@ import { taskflowLaunchTool } from "../extensions/pi-agile/taskflow-launch.ts";
 // argv[1] is this test file, so pin the entry: the launch contract under test is the campaign, not
 // the lookup itself (tests/pi-entry.test.mjs covers that with injected probes).
 process.env.PI_TASKFLOW_PI_ENTRY ||= "/test/pi-coding-agent/dist/cli.js";
+// Launch-plumbing tests predate the workspace pool: pin them to the kill switch so no lease
+// record is minted into the machine pool root. Pool behavior is pinned hermetically in
+// tests/workspace-pool.test.mjs.
+process.env.TF_MVP_WORKTREE_POOL = "0";
 
 const base = { epic: "E", testCommand: "npm test" };
 // Launch-time prune hook stubs: the default script scans real roots, so tests inject stubs.

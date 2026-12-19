@@ -7,6 +7,10 @@ import { codeFields } from './inline-leaf.mjs';
 import { BrBoundaryError, normalizeAfterBrWrite, runBr } from './lib/br-boundary.mjs';
 import { parseOwnerBlocked } from './lib/owner-blocked.mjs';
 import { parseResumeCheckpoint } from './lib/resume-plan.mjs';
+import {
+  isPoolSlotPath, poolRootFor, readLeaseRecord, updateLeaseRecord, markQuarantine,
+  releaseSlotRecord, readDepcache,
+} from './workspace-pool.mjs';
 
 export function checkFilesHint(filesValue, hintValue) {
   if (hintValue === undefined) return { added: [], removed: [], skipped: true, message: 'PREFLIGHT: drift check skipped (TF_MVP_FILES_HINT not set)' };
@@ -195,12 +199,12 @@ const normalizePath = (value) => {
   const normalized = String(value ?? '').replaceAll('\\', '/');
   return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
 };
-const samePath = (a, b) => normalizePath(a) === normalizePath(b);
+export const samePath = (a, b) => normalizePath(a) === normalizePath(b);
 
 // `git worktree list --porcelain` -> [{ path, head, branch?, locked?, detached?, prunable?, bare? }].
 // Entries are blank-line separated; `branch` loses its refs/heads/ prefix; a quoted path (control
 // characters, quotes or backslashes inside) is C-unquoted.
-function parseWorktreeList(stdout) {
+export function parseWorktreeList(stdout) {
   const unquote = (value) => {
     if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) return value;
     return value.slice(1, -1).replace(/\\(.)/g, (match, ch) => {
@@ -305,11 +309,11 @@ function addWorktreeWithRetry({ repo, worktree, branch, head, git, sleep, log, t
   });
 }
 
-// Removes the worktree directory AND its registration. The node_modules junction is unlinked
-// FIRST: `git worktree remove --force` is a recursive delete and on Windows walks a directory
-// link into its TARGET - measured 2026-12-01, removing campaign worktrees emptied the base
-// repo's node_modules (cleanup-deps.test.mjs pins this).
-function removeWorktreeWorkspace({ repo, worktree, git, log, locked = false }) {
+// The node_modules junction must be unlinked before any recursive removal: `git worktree remove
+// --force` is a recursive delete and on Windows walks a directory link into its TARGET - measured
+// 2026-12-01, removing campaign worktrees emptied the base repo's node_modules (cleanup-deps.test.mjs
+// pins this). Shared by removeWorktreeWorkspace and the pool release (the directory survives there).
+function unlinkDependencyLink(worktree, log) {
   const linkedDeps = path.join(worktree, 'node_modules');
   try {
     if (fs.lstatSync(linkedDeps).isSymbolicLink()) {
@@ -319,6 +323,12 @@ function removeWorktreeWorkspace({ repo, worktree, git, log, locked = false }) {
   } catch (error) {
     if (error?.code !== 'ENOENT') throw new Error(`could not unlink the worktree node_modules link: ${error.message}`);
   }
+}
+
+// Removes the worktree directory AND its registration. The junction is unlinked
+// FIRST (unlinkDependencyLink above).
+function removeWorktreeWorkspace({ repo, worktree, git, log, locked = false }) {
+  unlinkDependencyLink(worktree, log);
   if (locked) {
     const unlocked = git(repo, ['worktree', 'unlock', worktree]);
     if (unlocked.error) throw new Error(`git worktree unlock failed for ${worktree}: ${unlocked.error.message}`);
@@ -465,7 +475,7 @@ export function healResidualState({ repo, worktree, git = spawnGit, log = () => 
 // target branch. Dirty work is preserved as a salvage patch, the branch is re-pointed at the
 // fresh base, and the PREVIOUS run's cycle bookkeeping is cleared. A worktree whose HEAD cannot
 // be resolved is refused by name instead of salvaged - the salvage path needs a diffable HEAD.
-function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, resumeRunId, git, log }) {
+function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, resumeRunId, poolMode = false, git, log }) {
   const run = (cwd, args) => {
     const result = git(cwd, args);
     if (result.error) throw new Error(`git ${args.join(' ')} timed out or failed in ${cwd}: ${result.error.message}`);
@@ -493,7 +503,10 @@ function reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, re
     throw new Error(`Worktree path resolves to the base repository; refusing to modify ${repo}`);
   }
   const baseSha = head ?? run(repo, ['rev-parse', 'HEAD']).stdout.trim();
-  if (actualCommonDir !== expectedCommonDir || currentBranch.stdout.trim() !== branch) {
+  // Pool slots are identified by their lease, not by their branch (openspec shared-workspace-pool):
+  // a slot carrying a previous leaf's branch is re-pointed at the new leaf branch below. The
+  // repository-identity refusal stands; non-pool paths keep today's refusal unchanged.
+  if (actualCommonDir !== expectedCommonDir || (!poolMode && currentBranch.stdout.trim() !== branch)) {
     throw new Error(`Existing worktree at ${worktree} belongs to a different repository or branch (expected ${branch}); remove it and retry`);
   }
   const checkpointFile = path.join(worktree, '.taskflow-mvp', 'resume-checkpoint.json');
@@ -594,6 +607,11 @@ export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
     if (result.error) throw new Error(`git ${args.join(' ')} timed out or failed in ${cwd}: ${result.error.message}`);
     return result;
   };
+  // Pool mode (openspec shared-workspace-pool): a pool slot is leased to a leaf by the launcher
+  // BEFORE the def is built; acquisition re-verifies the lease under the prepare lock (ownership
+  // loss fails the leaf cleanly, the slot untouched) and treats unattributable state as an
+  // anomaly: quarantine, never salvage, never modify. Non-pool paths keep today's behavior.
+  const pool = isPoolSlotPath(worktree) ? verifyPoolLease({ worktree, taskId }) : null;
   // Residual self-heal before anything else (openspec prepare-self-heal): a locked registration
   // at the target path, prunable registrations and stale tmp_pack garbage are cleared first, so
   // the first attempt does not die on residual competition. The first-attempt branch drop stays
@@ -609,7 +627,24 @@ export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
   if (owner) throw new Error(`branch ${branch} is checked out in another worktree: ${owner.path}; finish or remove it before relaunching`);
 
   const entry = entries.find((candidate) => samePath(candidate.path, worktree));
+  if (pool && entry && fs.existsSync(worktree)) {
+    // Unattributable state (tracked modifications, HEAD drift, unreadable HEAD) is a leftover of a
+    // leaf that should have been merged: quarantine the slot, write no salvage patch beside the pool.
+    assertPoolSlotClean({ pool, worktree, git });
+  }
   if (fs.existsSync(worktree) && !entry) {
+    if (pool) {
+      // A path that resolves into another repository is refused with the repository-identity
+      // message and left untouched; an unregistered non-empty directory cannot be attributed.
+      const commonDirResult = git(worktree, ['rev-parse', '--git-common-dir']);
+      if (!commonDirResult.error && commonDirResult.status === 0) {
+        throw new Error(`Existing worktree at ${worktree} belongs to a different repository than ${repo}; refusing to modify it`);
+      }
+      if (fs.readdirSync(worktree).length > 0) {
+        markQuarantine(pool.root, pool.slot, 'unregistered-nonempty-directory');
+        throw new Error(`POOL: ${worktree} is an unregistered non-empty directory (state cannot be attributed); quarantined, refusing to modify it`);
+      }
+    }
     // Option A (owner decision 2026-12-13, re-runs after failed cleanup): an unregistered directory
     // is orphan bookkeeping — no git state points at it and at most a partial checkout remains,
     // so removal holds no mergeable work (same rationale as the stale-locked case below).
@@ -618,7 +653,9 @@ export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
     run(repo, ['worktree', 'prune']);
   }
   if (entry && !entry.locked) {
-    return reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, resumeRunId, git, log });
+    const outcome = reuseExistingWorktree({ repo, worktree, branch, head, taskId, runId, resumeRunId, poolMode: Boolean(pool), git, log });
+    if (pool) stampPoolAcquisition({ pool, worktree, git });
+    return outcome;
   }
   if (entry?.locked) {
     // A killed `git worktree add` leaves the worktree locked (reason 'initializing',
@@ -643,7 +680,108 @@ export function acquireWorkspace({ repo, worktree, branch, head, taskId = 'leaf'
 
   // 3. Fresh acquisition: retry + full diagnostics live in the boundary, not in the caller.
   addWorktreeWithRetry({ repo, worktree, branch, head, git, sleep, log, timeoutMs: addTimeoutMs });
+  if (pool) stampPoolAcquisition({ pool, worktree, git });
   return { mode: 'created' };
+}
+
+/** Pool lease re-verification under the prepare lock: the slot must carry a live, unquarantined
+ *  lease naming the requesting leaf. Ownership loss (or a corrupt/unreadable record) fails the
+ *  leaf before ANY mutation of the slot. */
+function verifyPoolLease({ worktree, taskId }) {
+  const root = poolRootFor(worktree);
+  const slot = path.basename(worktree);
+  const { record, error } = readLeaseRecord(root, slot);
+  if (error) throw new Error(`POOL: slot ${slot} has a corrupt lease record (${error}); refusing to touch it`);
+  if (!record || record.state !== 'leased' || record.quarantined) {
+    const state = record ? `${record.state}${record.quarantined ? ', quarantined' : ''}` : 'no record';
+    throw new Error(`POOL: slot ${slot} is not leased to ${taskId} (state: ${state}); ownership loss - refusing to touch the slot`);
+  }
+  if (record.leaf !== taskId) {
+    throw new Error(`POOL: slot ${slot} is leased to ${record.leaf}, not ${taskId}; ownership loss - refusing to touch the slot`);
+  }
+  return { root, slot, record };
+}
+
+/** Anomaly gate before a pool slot is touched: tracked modifications or a HEAD that drifted from
+ *  the release baseline are unmerged work — quarantine, never salvage. Untracked/ignored state is
+ *  release bookkeeping (clean removes it), not an anomaly; declared dependency-cache paths are
+ *  ignored or excluded, so plain status never flags them. */
+function assertPoolSlotClean({ pool, worktree, git }) {
+  const status = git(worktree, ['status', '--porcelain']);
+  if (status.error) throw new Error(`POOL: cannot inspect ${worktree}: ${status.error.message}`);
+  if (status.status !== 0) throw new Error(`POOL: cannot inspect ${worktree}: ${(status.stderr || '').trim()}`);
+  const trackedDirty = status.stdout.split(/\r?\n/).filter((line) => line && !line.startsWith('??'));
+  if (trackedDirty.length) {
+    markQuarantine(pool.root, pool.slot, `tracked-modifications-at-acquisition: ${trackedDirty.slice(0, 3).join(', ')}`);
+    throw new Error(`POOL: slot ${pool.slot} holds tracked modifications at acquisition (unattributable state); quarantined, no salvage`);
+  }
+  const head = git(worktree, ['rev-parse', 'HEAD']);
+  if (head.error || head.status !== 0) {
+    markQuarantine(pool.root, pool.slot, 'unresolvable-head');
+    throw new Error(`POOL: slot ${pool.slot} has no resolvable HEAD; quarantined, refusing to modify it`);
+  }
+  if (pool.record.baseSha && head.stdout.trim() !== pool.record.baseSha) {
+    markQuarantine(pool.root, pool.slot, `head-drift: slot at ${head.stdout.trim()}, release baseline ${pool.record.baseSha}`);
+    throw new Error(`POOL: slot ${pool.slot} HEAD drifted from its release baseline (unmerged work); quarantined, no salvage`);
+  }
+}
+
+/** Stamp the acquisition: the lease record carries the sha the slot now sits at (the baseline the
+ *  next release compares against) and the touch time. */
+function stampPoolAcquisition({ pool, worktree, git }) {
+  const head = git(worktree, ['rev-parse', 'HEAD']);
+  if (head.status !== 0) return; // a failed stamp must not fail an already-acquired workspace
+  updateLeaseRecord(pool.root, pool.slot, { baseSha: head.stdout.trim(), touchedAt: Date.now() });
+}
+
+/**
+ * Pool release (openspec shared-workspace-pool): return the slot to the pool instead of destroying
+ * it. The lease must name the releasing leaf (ownership loss fails without touching the slot); the
+ * node_modules junction is unlinked first (same measured hazard as removal), tracked modifications
+ * are reset, the slot is switched off the leaf branch and the branch deleted, git-ignored state is
+ * removed EXCEPT the repository-declared dependency cache (.taskflow/depcache), and the directory
+ * itself survives for the next leaf. Tolerates an already-absent directory/branch the way
+ * releaseWorkspace does (cleanup runs on fatal paths where an earlier step may have removed state).
+ */
+export function releasePoolSlot({ repo, worktree, branch, taskId, git = spawnGit, log = (message) => console.log(message) }) {
+  if (!repo || !worktree || !branch || !taskId) throw new Error('releasePoolSlot: repo, worktree, branch and taskId are required');
+  const root = poolRootFor(worktree);
+  const slot = path.basename(worktree);
+  const { record, error } = readLeaseRecord(root, slot);
+  if (error) throw new Error(`POOL RELEASE FAIL: slot ${slot} has a corrupt lease record (${error})`);
+  if (!record || record.state !== 'leased' || record.quarantined || record.leaf !== taskId) {
+    throw new Error(`POOL RELEASE FAIL: slot ${slot} is not leased to ${taskId} (ownership loss); the slot is untouched`);
+  }
+  const run = (cwd, args) => {
+    const result = git(cwd, args);
+    if (result.error) throw new Error(`git ${args.join(' ')} failed in ${cwd}: ${result.error.message}`);
+    return result;
+  };
+  let headSha = record.baseSha;
+  if (fs.existsSync(worktree)) {
+    unlinkDependencyLink(worktree, log);
+    const list = run(repo, ['worktree', 'list', '--porcelain']);
+    const entry = parseWorktreeList(list.stdout).find((candidate) => samePath(candidate.path, worktree));
+    if (entry) {
+      run(worktree, ['reset', '--hard']); // discard tracked modifications
+      run(worktree, ['checkout', '--detach']); // switch the slot off the leaf branch
+      const keep = readDepcache(worktree);
+      const cleaned = run(worktree, ['clean', '-ffdx', ...keep.flatMap((kept) => ['-e', kept])]);
+      if (cleaned.status !== 0 && !/No such file or directory/.test(cleaned.stderr || '')) {
+        throw new Error(`POOL: git clean failed in ${worktree}: ${(cleaned.stderr || '').trim() || `exit ${cleaned.status}`}`);
+      }
+      const head = git(worktree, ['rev-parse', 'HEAD']);
+      if (head.status === 0) headSha = head.stdout.trim();
+    } else {
+      log(`POOL: ${worktree} is not a registered worktree; release bookkeeping only`);
+    }
+  }
+  const dropped = git(repo, ['branch', '-D', branch]);
+  if (dropped.status !== 0 && !/not found|no such branch/i.test(dropped.stderr || '')) {
+    throw new Error((dropped.stderr || '').trim() || `git branch -D exited ${dropped.status}`);
+  }
+  releaseSlotRecord(root, slot, { baseSha: headSha });
+  log(`POOL: slot ${slot} released to the pool (tracked reset, branch ${branch} deleted, directory kept)`);
 }
 
 /**
