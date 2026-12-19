@@ -23,6 +23,10 @@ import { packageRoot } from "../extensions/pi-agile/taskflow-install.ts";
 // A detached launch resolves the Pi CLI entry before spawning (br pi-agile-tn2). Inside `node --test`
 // argv[1] is this test file, so pin the entry: the contract under test is the launch gate, not the lookup.
 process.env.PI_TASKFLOW_PI_ENTRY ||= "/test/pi-coding-agent/dist/cli.js";
+// Launch-plumbing tests predate the workspace pool: pin them to the kill switch so no lease
+// record is minted into the machine pool root. Pool behavior is pinned hermetically in
+// tests/workspace-pool.test.mjs.
+process.env.TF_MVP_WORKTREE_POOL = "0";
 
 const base = { epic: "E", testCommand: "npm test" };
 const INTERCOM_ENV = "PI_INTERCOM_SESSION_ID";

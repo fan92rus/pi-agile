@@ -12,7 +12,8 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readEpic, runBr, type BrIssue, type BrRunner } from "./br.ts";
-import { buildCampaignDef } from "./campaign.ts";
+import { buildCampaignDef, resolveEpicLeafIds } from "./campaign.ts";
+import { acquireLeavesForCampaign, poolEnabled, poolRoot, releaseAcquiredLeases, POOL_IDLE_HOURS_DEFAULT } from "./workspace-pool.ts";
 import { codeFields } from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
 import { attachLaunchedRun, isLiveCampaignRun, ORCHESTRATOR_TARGET_ENV, launchTaskflow, resolveOrchestratorTarget, type TaskflowHost, type TaskflowUi } from "./taskflow-launch.ts";
 import { packageRoot } from "./taskflow-install.ts";
@@ -71,6 +72,25 @@ export function pruneStaleWorktrees(opts: { scriptPath?: string; maxAgeHours?: n
   try {
     const child = spawn(process.execPath, args, { detached: true, stdio: "ignore", windowsHide: true });
     child.on("error", () => { /* background prune is best-effort by contract */ });
+    child.unref();
+    return { started: true };
+  } catch {
+    return { started: false };
+  }
+}
+
+/** Pool GC (openspec shared-workspace-pool): aged idle slots of one pool root are deleted by a
+ *  DETACHED background process — the same fire-and-forget contract as the worktree prune, so a slow
+ *  scan never sits on the launch path. Idle threshold: TF_MVP_POOL_IDLE_HOURS, else the 7-day
+ *  default (POOL_IDLE_HOURS_DEFAULT). Exported for unit tests. */
+export function spawnPoolGc(opts: { scriptPath?: string; root: string; repo: string; idleHours?: number }): { started: boolean } {
+  const script = opts.scriptPath ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/pool-gc.mjs");
+  const envIdle = Number(process.env.TF_MVP_POOL_IDLE_HOURS);
+  const idleHours = opts.idleHours ?? (Number.isFinite(envIdle) && envIdle >= 0 ? envIdle : POOL_IDLE_HOURS_DEFAULT);
+  const args = [script, "--root", opts.root, "--repo", opts.repo, "--idle-hours", String(idleHours)];
+  try {
+    const child = spawn(process.execPath, args, { detached: true, stdio: "ignore", windowsHide: true });
+    child.on("error", () => { /* background GC is best-effort by contract */ });
     child.unref();
     return { started: true };
   } catch {
@@ -321,6 +341,62 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   return { workflow: ENGINE_WORKFLOW, args, cwd, timeoutMs: launchTimeoutMs, warnings, call };
 }
 
+/** Lease the epic's leaves into the workspace pool BEFORE the def is built (openspec
+ *  shared-workspace-pool): the slot paths are baked into every leaf phase as worktreeCwd, and a
+ *  leaf is never given a non-pool path. Returns undefined when the pool is disabled
+ *  (TF_MVP_WORKTREE_POOL=0 — today's behavior). Epic-campaign launches only: tasks-mode and
+ *  direct launches never reach here. Exported for unit tests. */
+export async function prepareEpicPoolLeases(input: {
+  repo: string;
+  epic: string;
+  run: BrRunner;
+  campaign?: string;
+  /** Test seam: an explicit pool root (default poolRoot(repo), the campaign worktree-root ladder). */
+  root?: string;
+  isProcessAlive?: (pid: number) => boolean;
+  log?: (message: string) => void;
+  env?: Record<string, string | undefined>;
+}): Promise<{ root: string; leafWorktrees: Record<string, string> } | undefined> {
+  const env = input.env ?? process.env;
+  if (!poolEnabled(env)) return undefined;
+  const root = path.resolve(input.root ?? poolRoot(input.repo));
+  const leafIds = await resolveEpicLeafIds(input.run, input.epic, input.repo);
+  // Staleness threshold (spec req 5): an aged lease whose owner is alive is quarantined, never
+  // handed to another leaf. Operator override in hours; default 8h (POOL_LEASE_STALE_MS_DEFAULT).
+  const envStaleHours = Number(env.TF_MVP_POOL_LEASE_STALE_HOURS);
+  const staleMs = Number.isFinite(envStaleHours) && envStaleHours > 0 ? envStaleHours * 3_600_000 : undefined;
+  return {
+    root,
+    leafWorktrees: acquireLeavesForCampaign({
+      repo: input.repo, leafIds, root,
+      campaign: input.campaign ?? null,
+      ...(input.isProcessAlive ? { isProcessAlive: input.isProcessAlive } : {}),
+      ...(input.log ? { log: input.log } : {}),
+      ...(staleMs !== undefined ? { staleMs } : {}),
+    }),
+  };
+}
+
+/** Post-build reconciliation: every built leaf must carry the lease minted for it — a missing
+ *  lease releases every acquired lease and fails the launch (no silent fallback to a convention
+ *  path); leases for leaves the builder skipped are released back to the pool. Returns the map
+ *  keyed by the built leaves. Exported for unit tests. */
+export function reconcilePoolLeases(input: { root: string; leafWorktrees: Record<string, string>; builtLeafIds: string[] }): Record<string, string> {
+  const missing = input.builtLeafIds.filter((id) => !(id in input.leafWorktrees));
+  if (missing.length) {
+    releaseAcquiredLeases(input.root, Object.keys(input.leafWorktrees));
+    throw new Error(
+      `pool lease reconciliation: leaf/leaves ${missing.join(', ')} have no pool lease; `
+      + 'refusing to fall back to a non-pool worktree path',
+    );
+  }
+  const extra = Object.keys(input.leafWorktrees).filter((id) => !input.builtLeafIds.includes(id));
+  if (extra.length) releaseAcquiredLeases(input.root, extra);
+  const kept: Record<string, string> = {};
+  for (const id of input.builtLeafIds) kept[id] = input.leafWorktrees[id];
+  return kept;
+}
+
 export async function runLaunch(
   input: LaunchInput,
   opts: LaunchOptions & { ui?: TaskflowUi; getHost: (cwd: string) => TaskflowHost | Promise<TaskflowHost> },
@@ -383,20 +459,46 @@ export async function runLaunch(
   // Worktree prune before any worktree is created (owner decision 2026-12-18): detached
   // fire-and-forget with a scan budget — a slow scan never sits on the launch path.
   pruneStaleWorktrees({ scriptPath: opts.pruneScript });
+  // Workspace pool (openspec shared-workspace-pool): epic-campaign leaves lease prepared slots
+  // BEFORE the def is built — the slot path is baked into every leaf phase as worktreeCwd, and a
+  // leaf is never given a non-pool path. tasks-mode and direct launches are untouched;
+  // TF_MVP_WORKTREE_POOL=0 disables the pool (today's behavior).
+  let poolLeases: { root: string; leafWorktrees: Record<string, string> } | undefined;
+  if (epic && poolEnabled()) {
+    // Pool GC the way the worktree prune runs: detached, best-effort, never blocking the launch,
+    // and BEFORE the lease — aged idle slots die first, so acquisition grows fresh slots instead
+    // of reusing aged ones (a deleted slot's path is unregistered: the next acquisition recreates).
+    spawnPoolGc({ root: path.resolve(poolRoot(cwd)), repo: cwd });
+    poolLeases = await prepareEpicPoolLeases({ repo: cwd, epic, run: opts.run ?? runBr, campaign: `agile-campaign-${epic}` });
+  }
   // The detached host snapshots process.env when it spawns the runner. Setting the
   // flag only around launch keeps diagnostics scoped to this campaign; normal runs
   // still delete their sessions at terminal state.
   if (debug) process.env.TASKFLOW_DEBUG = "1";
   try {
-    const { def, leafIds, notes } = await buildCampaignDef({
-      ...(epic ? { epic } : { tasks }),
-      repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel,
-      // A tasks-mode launch is one leaf per id: a single leaf never claims parallelism, and the
-      // builder only accepts a leaf without a Files: hint at concurrency 1.
-      concurrency: input.maxParallel ?? (epic ? DEFAULT_MAX_PARALLEL : 1),
-      ...(mergeModel ? { mergeModel } : {}),
-      ...(input.endGate === true ? { endGate: true } : {}),
-    }, { run: opts.run });
+    let built: Awaited<ReturnType<typeof buildCampaignDef>>;
+    try {
+      built = await buildCampaignDef({
+        ...(epic ? { epic } : { tasks }),
+        repo: cwd, testCommand: input.testCommand?.trim(), workModels, reviewerModel,
+        // A tasks-mode launch is one leaf per id: a single leaf never claims parallelism, and the
+        // builder only accepts a leaf without a Files: hint at concurrency 1.
+        concurrency: input.maxParallel ?? (epic ? DEFAULT_MAX_PARALLEL : 1),
+        ...(mergeModel ? { mergeModel } : {}),
+        ...(input.endGate === true ? { endGate: true } : {}),
+        ...(poolLeases ? { leafWorktrees: poolLeases.leafWorktrees } : {}),
+      }, { run: opts.run });
+    } catch (error) {
+      // A build failure must not strand the launch's leases: every slot goes back to the pool.
+      if (poolLeases) releaseAcquiredLeases(poolLeases.root, Object.keys(poolLeases.leafWorktrees));
+      throw error;
+    }
+    const { def, leafIds, notes } = built;
+    // Reconcile after the build: a built leaf without a lease fails the launch (no fallback to a
+    // convention path); leases for leaves the builder skipped go back to the pool.
+    if (poolLeases) {
+      reconcilePoolLeases({ root: poolLeases.root, leafWorktrees: poolLeases.leafWorktrees, builtLeafIds: leafIds });
+    }
     const host = await opts.getHost(cwd);
     const listRuns = host.listRuns ?? host.list;
     if (typeof listRuns !== "function") throw new Error("Cannot start campaign: Taskflow host must provide listRuns() or list() for duplicate-run protection");

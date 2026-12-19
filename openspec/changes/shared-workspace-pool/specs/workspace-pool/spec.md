@@ -4,7 +4,7 @@
 
 ### Requirement: Pool slots are shared across launches
 
-A repository SHALL own exactly one pool root, and every campaign leaf SHALL acquire a slot from it
+A repository SHALL own exactly one pool root, and every epic-campaign leaf SHALL acquire a slot from it
 regardless of which campaign launched it. Slots are not campaign-private, and a slot released by
 one campaign SHALL be reusable by the next.
 
@@ -184,3 +184,48 @@ NOT substitute a different worktree path after the def is built.
 
 - **WHEN** a slot is unusable
 - **THEN** the leaf does not silently run in a different directory
+
+### Requirement: The pool root sits outside the worktree prune scan
+
+A repository's pool root SHALL be `<parent>/pi-agile-pool-<repoHash12>`: the same parent ladder as
+the campaign worktree root (`TF_MVP_WORKTREE_ROOT`, else the platform default) and the same 12-hex
+repository key, with slots named `slot-00..slot-NN`. The `pi-agile-pool-` prefix SHALL NOT match
+the `pi-agile-worktrees-` prefix that `scripts/prune-worktrees.mjs` discovers, so pruning never
+treats a pool slot as a leaf-worktree container.
+
+#### Scenario: The prune scan ignores the pool root
+
+- **WHEN** prune-worktrees discovers convention roots by the `pi-agile-worktrees-` prefix
+- **THEN** the repository's pool root is not among them and its slots survive pruning
+
+#### Scenario: The pool root follows the worktree-root ladder
+
+- **WHEN** the campaign worktree root resolves through `TF_MVP_WORKTREE_ROOT` or the platform default parent
+- **THEN** the pool root resolves under the same parent, carrying the `pi-agile-pool-` prefix and the same repository key
+
+### Requirement: Tasks-mode and direct-launch keep today's worktree behavior
+
+The pool SHALL NOT change the worktree derivation of tasks-mode launches or direct launches. A
+tasks-mode leaf def SHALL keep the campaign worktree-root convention path (`<root>/<leafId>`), and
+a direct launch SHALL keep resolving its workspace exactly as today, with no pool lease.
+
+#### Scenario: A tasks-mode leaf keeps the convention path
+
+- **WHEN** a tasks-mode launch builds its leaf defs
+- **THEN** every leaf's worktreeCwd is the `<worktreeRoot>/<leafId>` convention path, not a pool slot
+
+#### Scenario: A direct launch is never leased
+
+- **WHEN** a direct launch (focus-only run or direct worktree start) resolves its workspace
+- **THEN** no pool lease is taken and the resolved path is unchanged
+
+### Requirement: The campaign documentation describes the pool
+
+docs/CAMPAIGN.md SHALL document the pool root location and naming, that a leaf leases a slot at
+launch and the slot path is baked into its def, and the release semantics (tracked modifications
+reset, leaf branch deleted, slot directory kept).
+
+#### Scenario: The docs cover root, lease and release
+
+- **WHEN** an operator reads docs/CAMPAIGN.md
+- **THEN** it states where the pool root lives and how it is named, that acquisition is a launch-time lease, and what release resets and deletes

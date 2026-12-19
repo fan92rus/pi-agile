@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as inlineLeaf from "../../docs/plans/taskflow-pilot/mvp/scripts/inline-leaf.mjs";
+import { POOL_SLOT_PATH_RE } from "../../docs/plans/taskflow-pilot/mvp/scripts/workspace-pool.mjs";
 import { buildAgileFocusWorktreeDef } from "../../docs/plans/taskflow-pilot/agile-focus-worktree.ts";
 import { listChildIds, readEpic, runBr, showIssues, type BrIssue, type BrRunner } from "./br.ts";
 import { packageRoot, readVersion } from "./taskflow-install.ts";
@@ -26,6 +27,11 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
   thinking?: string;
   concurrency?: number;
   worktreeRoot?: string;
+  /** Pool slot paths per leaf id (openspec shared-workspace-pool): the launch path leases the
+   *  slots BEFORE the build and the builder bakes them as each leaf's worktreeCwd. The builder
+   *  validates the shape (absolute <poolRoot>/slot-NN) and never resolves or materializes a slot
+   *  itself; ids without an entry keep the convention path (tasks-mode, kill switch). */
+  leafWorktrees?: Record<string, string>;
   /** M3 (audit r4): spec/docs-only leaves opt out of the br-owner substance guard; default strict. */
   allowNoWork?: boolean;
   /** Campaign-end blocking gate (owner decision 2026-12-18, option d; owner follow-up 2026-12-18:
@@ -152,10 +158,38 @@ function defaultWorktreeRootParent(): string {
 }
 
 export function campaignWorktreeRoot(repo: string, worktreeRoot?: string): string {
-  const repoKey = hash(slash(path.resolve(repo)));
+  const key = repoKey(repo);
   const envParent = process.env[WORKTREE_ROOT_PARENT_ENV]?.trim();
-  const base = worktreeRoot ?? path.join(envParent || defaultWorktreeRootParent(), `pi-agile-worktrees-${repoKey}`);
+  const base = worktreeRoot ?? path.join(envParent || defaultWorktreeRootParent(), `pi-agile-worktrees-${key}`);
   return path.resolve(base);
+}
+
+/** The 12-hex repository key shared by the worktree-root convention and the workspace pool
+ *  (openspec shared-workspace-pool): slash-normalized resolved repo path, sha256, first 12 hex.
+ *  Exported so the pool root carries the same key as the convention root (one derivation). */
+export function repoKey(repo: string): string {
+  return hash(slash(path.resolve(repo)));
+}
+
+/** The eligible leaf ids of an epic, resolved with the builder's eligibility rules (skip closed,
+ *  missing-acceptance, field-problem and guardrail-conflict children). The launch path leases pool
+ *  slots for exactly these ids BEFORE buildCampaignDef; the post-build reconciliation (launch.ts)
+ *  makes any drift between the two resolutions fail the launch instead of silently falling back to
+ *  a convention worktree path. Exported for unit tests. */
+export async function resolveEpicLeafIds(run: BrRunner, epic: string, repo: string): Promise<string[]> {
+  const { leaves: candidates } = await readEpic(run, epic, slash(path.resolve(repo)));
+  const ids: string[] = [];
+  for (const issue of candidates) {
+    if (!safeId.test(issue.id)) continue;
+    if (issue.status === 'closed') continue;
+    const parsed = codeFields(issue.description);
+    if (parsed.fieldProblems?.length) continue;
+    if (!parsed.acceptance) continue;
+    const conflict = (inlineLeaf as unknown as { guardrailConflict: (value: string) => { rule: number; text: string } | null }).guardrailConflict(parsed.acceptance);
+    if (conflict) continue;
+    ids.push(issue.id);
+  }
+  return ids;
 }
 
 const REQUIRED_LEAF_EXPORTS: Array<[string, string]> = [
@@ -226,6 +260,17 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   const concurrency = input.concurrency ?? 3;
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4) {
     throw new Error("maxParallel must be an integer from 1 to 4");
+  }
+  // Pool slots (openspec shared-workspace-pool): every baked value must be an absolute pool slot
+  // path — a leaf is never given a worktree path outside the pool, and a convention-path value
+  // passed through leafWorktrees is refused here instead of silently launching in the wrong tree.
+  for (const [leafId, value] of Object.entries(input.leafWorktrees ?? {})) {
+    if (!POOL_SLOT_PATH_RE.test(slash(String(value)))) {
+      throw new Error(
+        `leafWorktrees[${leafId}]: "${value}" is not an absolute pool slot path (<poolRoot>/slot-NN); ` +
+        'a leaf is never given a worktree path outside the pool',
+      );
+    }
   }
   const workModels = input.workModels?.length ? input.workModels : ["openai-codex/gpt-6-luna"];
   const reviewerModel = input.reviewerModel ?? "openai-codex/gpt-6-luna";
@@ -320,7 +365,10 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
   // run-id derivation; this explicit binding wins and preserves the campaign-report contract.
   const bindRunId = (run: string[] | undefined) => (run ? [...run, `TF_MVP_RUN_ID=${tailRunId}`] : run);
   const phases: Array<Record<string, unknown>> = ordered.map((leaf) => {
-    const worktreeCwd = slash(path.join(root, leaf.id));
+    // Pool slot when the launch path leased one for this leaf (epic-campaign launches); the
+    // convention path otherwise (tasks-mode, kill switch, non-pooled leaves).
+    const poolSlot = input.leafWorktrees?.[leaf.id];
+    const worktreeCwd = poolSlot !== undefined ? slash(poolSlot) : slash(path.join(root, leaf.id));
     // The blocker mirror lives beside the worktree, never inside it: focus must not mutate its own
     // worktree through the blocker mirror.
     const blockerDir = slash(path.join(root, `${leaf.id}-blockers`));
