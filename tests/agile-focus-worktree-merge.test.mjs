@@ -55,9 +55,10 @@ test('merge-agent phase carries the locked tool set, mergeModel, the verdict sch
   const mergeAgent = def.phases.find((entry) => entry.id === 'merge-agent');
   assert.equal(mergeAgent.type, 'agent');
   // Audit r10 F1 (fix-flow-contract-cleanup): trimmed to the resolvable child registry — the
-  // ctx/ff names never resolve there (only the fork's ctx_read/ctx_write/ctx_report/ctx_spawn
-  // plus the injected intercom); the verdict/expect contract below is untouched.
-  assert.deepEqual(mergeAgent.tools, ['bash', 'read', 'write', 'edit', 'intercom', 'ctx_read']);
+  // ctx names never resolve there (only the fork's ctx_read/ctx_write/ctx_report/ctx_spawn
+  // plus the injected intercom); ffgrep/fffind ARE registered via the pi-fff extension
+  // (owner 2026-12-19); the verdict/expect contract below is untouched.
+  assert.deepEqual(mergeAgent.tools, ['bash', 'read', 'write', 'edit', 'intercom', 'ctx_read', 'ffgrep', 'fffind']);
   assert.equal(mergeAgent.model, sampleInput.mergeModel, 'merge agent uses mergeModel');
   assert.ok(mergeAgent.task.includes('top-level keys verdict (non-empty string), decisions (array), commit, conflicts, gates, pushed'),
     'the task text names the JSON verdict schema');
@@ -69,7 +70,8 @@ test('merge-agent phase carries the locked tool set, mergeModel, the verdict sch
   assert.ok(/no npm global node_modules/.test(mergeAgent.task), 'the scope rule bans the node_modules hunt that cost ~6.5 min in run mxsrvfoi');
   assert.ok(/do NOT verify it by reading the focus-merge or taskflow implementation/.test(mergeAgent.task),
     'the prompt contract is declared authoritative, not to be re-derived from pipeline code');
-  assert.ok(/search and grep commands get at most 60 seconds/.test(mergeAgent.task), 'grep calls carry a hard time bound');
+  assert.ok(/search commands get at most 60 seconds/.test(mergeAgent.task), 'search calls carry a hard time bound');
+  assert.ok(/search file contents and paths with ffgrep\/fffind - never with bash grep\/find/.test(mergeAgent.task), 'search goes through ffgrep/fffind');
   assert.ok(/The merge target is: \{args\.epicBranch\} — when that value is empty the target is master, otherwise use the value verbatim/.test(mergeAgent.task),
     'the merge target reaches the agent through the {args.epicBranch} placeholder (interpolated at runtime, portable, no baked literal)');
   assert.ok(/rev-parse --verify <target>/.test(mergeAgent.task), 'the target resolves with a single bounded rev-parse');
