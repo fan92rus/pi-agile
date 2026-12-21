@@ -131,7 +131,7 @@ test("plan-author authors the OpenSpec change from taskText", () => {
   assert.match(task, /openspec instructions <artifact> --change <slug> --json/);
   assert.match(task, /openspec validate <slug> --type change --strict --no-interactive --json/);
   assert.ok(task.includes("{args.blockerDir}/plan.json"));
-  assert.ok(task.includes("ctx_read('plan-blockers')"));
+  assert.ok(task.includes("board_read('plan-blockers')"));
   assert.match(task, /fix ONLY those blockers/i);
   // W3 (owner decision 2026-12-13): a stale/incompatible change must be replaceable.
   assert.match(task, /stale or incompatible with the accepted minimal spec, replace it/);
@@ -141,7 +141,7 @@ test("plan-author authors the OpenSpec change from taskText", () => {
   assert.ok(task.includes("{args.gateCommand}"));
   assert.match(task, /does not write product code/);
   // Reverted ctx-only surface (evidence: run mxozywoi leaf .5 sessions show child registries
-  // contain only the fork's ctx_read/ctx_write/ctx_report/ctx_spawn; whitelisted ctx_shell/
+  // contain only the fork's board_read/board_write/board_report/board_spawn; whitelisted ctx_shell/
   // ctx_grep/ffgrep names never resolve in child sessions and --tools then strips every
   // builtin, leaving agents unable to run commands or write files).
   assert.ok(phase("plan-author").tools.includes("bash"));
@@ -162,10 +162,10 @@ test("plan-review blocks with structured blockers and agrees with specFiles on P
   const review = phase("plan-review");
   const task = review.task;
   assert.ok(task.includes("{args.taskText}"), "coverage target is the caller text");
-  assert.ok(task.includes("ctx_read('plan-blockers')"));
-  assert.ok(task.includes("ctx_write('plan-blockers'"));
+  assert.ok(task.includes("board_read('plan-blockers')"));
+  assert.ok(task.includes("board_write('plan-blockers'"));
   assert.ok(task.includes("{args.blockerDir}/plan.json"));
-  assert.ok(task.includes("ctx_write('plan-agreement'"));
+  assert.ok(task.includes("board_write('plan-agreement'"));
   assert.match(task, /specFiles/);
   assert.match(task, /sorted relative paths/);
   assert.match(task, /Never emit an agreement on BLOCK/);
@@ -185,7 +185,7 @@ test("work-author requires agreement and applies tasks without spec edits", () =
   const worker = phase("work-author");
   const task = worker.task;
   assert.ok(task.includes("{args.taskText}"));
-  assert.ok(task.includes("ctx_read('plan-agreement')"));
+  assert.ok(task.includes("board_read('plan-agreement')"));
   assert.match(task, /verdict `pass` and empty `blockers`/);
   assert.match(task, /the informational `specFiles` list/);
   assert.ok(task.includes("{args.blockerDir}/work.json"));
@@ -212,7 +212,7 @@ test("work-author requires agreement and applies tasks without spec edits", () =
 test("work-review checks evidence and gates; the change-dir path list never blocks", () => {
   const task = phase("work-review").task;
   assert.ok(task.includes("{args.taskText}"));
-  assert.ok(task.includes("ctx_read('plan-agreement')"));
+  assert.ok(task.includes("board_read('plan-agreement')"));
   assert.ok(task.includes("{args.blockerDir}/work.json"));
   // Owner decision 2026-12-13: the change-dir path blocker was removed — machine-generated
   // metadata (.openspec.yaml) trapped workers in a loop; specFiles stays informational.

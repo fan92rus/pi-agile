@@ -44,7 +44,7 @@ test("work-author task carries the gate-verdict read instruction", () => {
   assert.match(task, /MUST NOT re-run the whole accepted plan/, "blockers replace the plan, not extend it");
   assert.match(task, /fix ONLY those blockers/, "the fix-only rule survives");
   // The mirror fallback stays: artifact absent/unparsable -> blackboard, then work.json.
-  assert.ok(task.includes("ctx_read('work-blockers')"));
+  assert.ok(task.includes("board_read('work-blockers')"));
   assert.ok(task.includes("{args.blockerDir}/work.json"));
   assert.match(task, /absent or unparsable/);
   assert.match(task, /verdict `pass`/, "a pass verdict falls through to implementing the plan");
@@ -111,7 +111,7 @@ test("fixture: pass verdict yields an empty fix list; absent artifact falls back
       "no artifact on a first dispatch");
     // The mirrors remain the documented fallback channel when the artifact is missing.
     const task = phase("work-author").task;
-    assert.ok(task.includes("ctx_read('work-blockers')"));
+    assert.ok(task.includes("board_read('work-blockers')"));
     assert.ok(task.includes("{args.blockerDir}/work.json"));
     assert.match(task, /absent or unparsable/);
     assert.match(task, /implement the accepted plan from scratch/);
