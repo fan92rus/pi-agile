@@ -826,6 +826,31 @@ function assertPrepareKey(label, value) {
 }
 
 /**
+ * Fresh leaf start = fresh blocker state. The blocker mirror lives OUTSIDE the worktree
+ * (campaign: <worktreeRoot>/<leaf.id>-blockers), so a rerun of the same leaf reuses the
+ * directory and stale plan.json/work.json from the previous run survive into plan-author's
+ * fix-round feedback. Remove exactly the two mirror files (never the directory itself,
+ * never other entries); a missing directory or file is a no-op. Retry re-dispatches inside
+ * one run never reach prepare, so the current run's mirrors stay intact.
+ */
+export function resetBlockerMirrors({ blockerDir, log = () => {} }) {
+  if (!blockerDir) return [];
+  const removed = [];
+  for (const name of ['plan.json', 'work.json']) {
+    const file = path.join(blockerDir, name);
+    try {
+      if (!fs.existsSync(file)) continue;
+      fs.rmSync(file, { force: true });
+      removed.push(name);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw new Error(`could not reset blocker mirror ${file}: ${error.message}`);
+    }
+  }
+  if (removed.length) log(`WORKSPACE: reset stale blocker mirrors in ${blockerDir}: ${removed.join(', ')}`);
+  return removed;
+}
+
+/**
  * Worktree-relative git exclusion pattern for the blocker mirror. A mirror inside the worktree is
  * excluded directly; a per-repo blocker directory is mirrored at the same path inside the worktree.
  * A blocker directory outside both trees has no worktree path to exclude.

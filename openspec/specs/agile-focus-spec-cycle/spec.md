@@ -38,12 +38,12 @@ The flow SHALL retain exactly `plan-author`, `plan-review`, `work-author`, `work
 
 ### Requirement: Plan authoring from taskText
 
-`plan-author` SHALL create or update one OpenSpec change from `{args.taskText}`, derive its slug from `{args.openspecSlug}` or from `taskText`, fetch the `proposal`, `specs`, `design` and `tasks` templates with `openspec instructions <artifact> --change <slug> --json`, run `openspec validate --all --strict`, report concrete files and checks, and write no product code.
+`plan-author` SHALL create or update one OpenSpec change from `{args.taskText}`, derive its slug from `{args.openspecSlug}` or `taskText`, author only the MINIMAL upfront spec (`proposal.md` plus the delta spec), defer `design.md` and `tasks.md`, validate with `openspec validate <slug> --type change --strict`, and write no product code.
 
 #### Scenario: Authoring a change
 
 - **WHEN** `plan-author` receives a task body and no change exists for it
-- **THEN** it creates `openspec/changes/<slug>/` with all four artifact kinds and reports the validation result
+- **THEN** it creates `openspec/changes/<slug>/` with `proposal.md` and the delta spec only, fetching templates via `openspec instructions proposal|specs --change <slug> --json`, and reports the validation result
 - **AND** it continues an existing change for the same task instead of creating a second one
 
 #### Scenario: Fix review
@@ -69,7 +69,7 @@ The flow SHALL retain exactly `plan-author`, `plan-review`, `work-author`, `work
 
 ### Requirement: Worker apply contract
 
-`work-author` SHALL verify the PASS agreement before editing, consume `openspec instructions apply --change <slug> --json`, implement each task, and report evidence. It MUST NOT write under `openspec/changes/<slug>/`, MUST NOT tick `tasks.md` checkboxes, and MUST report any spec defect as a blocker instead of editing the spec.
+`work-author` SHALL verify the PASS agreement before editing, consume `openspec instructions apply --change <slug> --json`, implement the accepted minimal spec in self-contained increments, and report evidence. It MUST NOT write under `openspec/changes/<slug>/`, MUST NOT tick `tasks.md` checkboxes, and MUST report any spec defect as a blocker instead of editing the spec.
 
 #### Scenario: Apply instructions
 

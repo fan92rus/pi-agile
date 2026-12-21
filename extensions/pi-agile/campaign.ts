@@ -40,6 +40,8 @@ export type CampaignInput = ({ epic: string; tasks?: never } | { tasks: string[]
    *  carries --end-gate and runs the full gate file set on the merged tree, failing the campaign
    *  on red. The env TF_MVP_END_GATE=1 remains only for manual wrapper runs outside a campaign. */
   endGate?: boolean;
+  /** Authoritative owner/prior-review corrections fed to plan-author for every leaf (default: empty). */
+  planSeed?: string;
 };
 
 const pilotDir = fileURLToPath(new URL("../../docs/plans/taskflow-pilot/", import.meta.url));
@@ -383,7 +385,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
       worktreeCwd,
       blockerDir,
       gateCommand: input.testCommand.trim(),
-      planSeed: "",
+      planSeed: input.planSeed ?? "",
       openspecSlug: "",
       taskText,
       flowSource,
@@ -402,6 +404,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
     const baked: Record<string, unknown> = {
       issue: leaf.id, repoCwd: repo, worktreeCwd, blockerDir,
       gateCommand: input.testCommand.trim(), taskText, flowSource, scriptCwd: scriptCwdRoot, mergeModel,
+      planSeed: input.planSeed ?? "",
     };
     for (const [key, value] of Object.entries(baked)) {
       const spec = (def.args as Record<string, { default?: unknown }> | undefined)?.[key];

@@ -49,9 +49,12 @@ const buildInput = {
   epicLock: "D:/repo/.tf-worktrees/epic/.git/tf-agile-focus-worktree.lock",
 };
 
+// ffgrep/fffind are NOT blacklisted: registered via the pi-fff extension
+// (taskflow.piChild.extensions, decision 2026-12-19) and whitelisted in every phase.
+// ctx_* and codemode stay blacklisted: pi-lean-ctx is not loaded into children.
 const BLACKLISTED = [
   "ctx_grep", "ctx_find", "ctx_ls", "ctx_shell", "ctx_edit",
-  "ffgrep", "fffind", "codemode", "ctx_search",
+  "codemode", "ctx_search",
 ];
 // The enforcement header sentence is the only permitted mention of the blacklisted names.
 const PROHIBITION = /NOT registered in child sessions|never call them/;

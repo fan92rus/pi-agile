@@ -165,6 +165,7 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
       launchTimeoutMs: Type.Optional(Type.Integer({ description: "Maximum campaign runtime in milliseconds (default 4 hours; PI_AGILE_LAUNCH_TIMEOUT_MS may override)" })),
       endGate: Type.Optional(Type.Boolean({ description: "Run the blocking campaign-end full gate once on the merged tree (default false; enable when the leaf gate is change-based or leaves are not sequentially full-gated — docs/CAMPAIGN.md)" })),
       orchestratorTarget: Type.Optional(Type.String({ description: "Session id campaign children should bridge to" })),
+      planSeed: Type.Optional(Type.String({ description: "Authoritative owner/prior-review corrections fed to plan-author for every leaf (default: empty)" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const result = await runLaunch(params, { cwd: ctx.cwd, ui: ctx.ui, getHost: (cwd) => getTaskflowHost(pi, cwd, wakeSurfaces()) });

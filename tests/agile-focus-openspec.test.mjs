@@ -129,7 +129,7 @@ test("plan-author authors the OpenSpec change from taskText", () => {
     assert.ok(task.includes(artifact), `artifact ${artifact}`);
   }
   assert.match(task, /openspec instructions <artifact> --change <slug> --json/);
-  assert.match(task, /openspec validate --all --strict --no-interactive --json/);
+  assert.match(task, /openspec validate <slug> --type change --strict --no-interactive --json/);
   assert.ok(task.includes("{args.blockerDir}/plan.json"));
   assert.ok(task.includes("ctx_read('plan-blockers')"));
   assert.match(task, /fix ONLY those blockers/i);
@@ -152,7 +152,8 @@ test("plan-author authors the OpenSpec change from taskText", () => {
 
 test("both review cycles run strict OpenSpec validation", () => {
   for (const id of REVIEW_IDS) {
-    assert.match(phase(id).task, /openspec validate --all --strict --no-interactive --json/);
+    assert.match(phase(id).task, /openspec validate <slug> --type change --strict --no-interactive --json/);
+    assert.equal(phase(id).task.includes("openspec validate --all"), false, `${id}: validation is scoped to this change, never --all`);
   }
   assert.match(phase("plan-review").task, /openspec status --change <slug> --json/);
 });
@@ -226,7 +227,8 @@ test("work-review checks evidence and gates; the change-dir path list never bloc
   assert.match(task, /infrastructure failure \(port conflict, file lock, timeout\) is a minor/);
   assert.match(task, /uncovered task/);
   assert.match(task, /openspec instructions apply --change <slug> --json/);
-  assert.match(task, /openspec validate --all --strict/);
+  assert.match(task, /openspec validate <slug> --type change --strict/);
+  assert.equal(task.includes("openspec validate --all"), false, "work-review validation is scoped to this change, never --all");
   assert.ok(task.includes("{args.gateCommand}"));
   assert.match(task, /verifyTaskflow/);
   assert.equal(task.includes(banned.hashToken), false);

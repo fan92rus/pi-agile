@@ -487,6 +487,17 @@ test('each campaign leaf is an agile-focus-worktree outer def with the eight wor
   assert.match(taskText, /Files: a\.ts/);
 });
 
+test('campaign leaves bake planSeed into the leaf def arg default (empty by default)', async () => {
+  const seeded = fixture([row('T-a'), row('T-b')]);
+  const { def: seededDef } = await seeded.build({ tasks: ['T-a', 'T-b'] }, { planSeed: 'owner decision: keep vendor/ untouched' });
+  for (const leaf of leaves(seededDef)) {
+    assert.equal(leaf.def.args.planSeed.default, 'owner decision: keep vendor/ untouched', `${leaf.id}: planSeed is baked, not left at the schema default`);
+  }
+  const plain = fixture([row('T-a')]);
+  const { def: plainDef } = await plain.build({ tasks: ['T-a'] });
+  assert.equal(leaves(plainDef)[0].def.args.planSeed.default, '', 'planSeed defaults to empty when not supplied');
+});
+
 test('campaign leaves bake the owner-decided merge model when none is supplied', async () => {
   const fx = fixture([row('T-a')]);
   const { def } = await fx.build({ tasks: ['T-a'] });

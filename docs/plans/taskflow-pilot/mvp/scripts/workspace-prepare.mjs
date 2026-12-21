@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { withLock } from './merge-lock.mjs';
-import { prepareWorkspace, acquireWorkspacePhase, finishWorkspace, releaseWorkspace, worktreeAddTimeoutMs, spawnGit } from './preflight.mjs';
+import { prepareWorkspace, acquireWorkspacePhase, finishWorkspace, releaseWorkspace, worktreeAddTimeoutMs, spawnGit, resetBlockerMirrors } from './preflight.mjs';
 
 const env = process.env;
 const required = ['TF_MVP_REPO', 'TF_MVP_WORKTREE_CWD', 'TF_MVP_BRANCH', 'TF_MVP_TASK_ID'];
@@ -51,6 +51,9 @@ try {
   // starves on one base repo (2026-12-09). Dependency setup, tree check and metadata writes run
   // OUTSIDE the lock, so one slow install cannot queue every other prepare (awxt.2 lock-timeout
   // cascade while awxt.3 held the lock inside its own npm install).
+  // A rerun of the same leaf reuses its blockerDir (outside the worktree): drop stale
+  // plan.json/work.json mirrors so the first plan-author pass starts from no feedback.
+  resetBlockerMirrors({ blockerDir: env.TF_MVP_BLOCKER_DIR, log: (message) => console.log(message) });
   const acquired = await withLock(prepareLock, () => acquireWorkspacePhase({
     repo: env.TF_MVP_REPO,
     worktree: env.TF_MVP_WORKTREE_CWD,

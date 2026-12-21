@@ -164,6 +164,8 @@ export interface LaunchInput {
    *  full gate file set runs once on the merged tree and fails the campaign on red (owner
    *  decision 2026-12-18 option d; enabling conditions in docs/CAMPAIGN.md). */
   endGate?: boolean;
+  /** Authoritative owner/prior-review corrections fed to plan-author for every leaf (default: empty). */
+  planSeed?: string;
 }
 
 /** Leaf in the engine's brTasks shape (normalizeLeaf fields). */
@@ -486,6 +488,7 @@ export async function runLaunch(
         concurrency: input.maxParallel ?? (epic ? DEFAULT_MAX_PARALLEL : 1),
         ...(mergeModel ? { mergeModel } : {}),
         ...(input.endGate === true ? { endGate: true } : {}),
+        ...(input.planSeed?.trim() ? { planSeed: input.planSeed } : {}),
         ...(poolLeases ? { leafWorktrees: poolLeases.leafWorktrees } : {}),
       }, { run: opts.run });
     } catch (error) {

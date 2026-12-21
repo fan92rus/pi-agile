@@ -19,7 +19,7 @@ test("agile-focus review gates keep only verdict and blockers in the output cont
     assert.deepEqual(Object.keys(expect.properties).sort(), ["blockers", "verdict"], `${id}: informational fields are not validated`);
     assert.deepEqual(expect.required, ["verdict", "blockers"], `${id}: required fields unchanged`);
     assert.equal(expect.properties.blockers.items.type, "object", `${id}: blockers remain structured`);
-    assert.deepEqual(expect.properties.blockers.items.required, ["item"], `${id}: blocker item remains required`);
+    assert.deepEqual(expect.properties.blockers.items.required, ["item", "evidence"], `${id}: blocker item and evidence are required (schema matches the prompt's single-string evidence rule)`);
     // Smoke campaign mxhvg46p died at $.blockers[0].evidence (object instead of string): the
     // prompt must pin evidence as a single string, matching the expect schema's type.
     assert.ok(phase(id).task.includes("a SINGLE string"), `${id}: prompt must pin evidence as a single string`);
@@ -41,6 +41,8 @@ test("agile-focus review gates accept object and string minors/checks without we
 
     const stringBlocker = { verdict: "block", blockers: ["not structured"] };
     assert.ok(contractViolations(stringBlocker, expect).length > 0, `${id}: string blockers must still fail`);
+    const evidenceLessBlocker = { verdict: "block", blockers: [{ item: "no evidence" }] };
+    assert.ok(contractViolations(evidenceLessBlocker, expect).length > 0, `${id}: blocker without evidence must fail`);
   }
 });
 
