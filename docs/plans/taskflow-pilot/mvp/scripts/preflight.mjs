@@ -3,7 +3,6 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { codeFields } from './inline-leaf.mjs';
 import { BrBoundaryError, normalizeAfterBrWrite, runBr } from './lib/br-boundary.mjs';
 import { parseOwnerBlocked } from './lib/owner-blocked.mjs';
 import { parseResumeCheckpoint } from './lib/resume-plan.mjs';
@@ -11,17 +10,6 @@ import {
   isPoolSlotPath, poolRootFor, readLeaseRecord, updateLeaseRecord, markQuarantine,
   releaseSlotRecord, readDepcache,
 } from './workspace-pool.mjs';
-
-export function checkFilesHint(filesValue, hintValue) {
-  if (hintValue === undefined) return { added: [], removed: [], skipped: true, message: 'PREFLIGHT: drift check skipped (TF_MVP_FILES_HINT not set)' };
-  const normalize = (entry) => String(entry).trim().replaceAll('\\', '/');
-  const brFiles = (Array.isArray(filesValue) ? filesValue : String(filesValue || '').split(/[;,\n]/)).map(normalize).filter(Boolean);
-  const hints = String(hintValue).split(',').map(normalize).filter(Boolean);
-  const inHint = (file) => hints.some((hint) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`));
-  const added = brFiles.filter((file) => !inHint(file));
-  const removed = hints.filter((hint) => !brFiles.some((file) => file === hint || file.startsWith(`${hint.replace(/\/$/, '')}/`)));
-  return { added, removed, skipped: false };
-}
 
 // === DEPENDENCY INTEGRITY (pi-agile-1vm.2) ===
 // After the pi-agile-y0x campaign `npm ls` reported five unmet dependencies (pi-taskflow,
@@ -1059,18 +1047,7 @@ for (const [label, file] of [['taskId', taskId], ['acceptanceFile', acceptance],
       if (error instanceof BrBoundaryError && error.code === 'BR_EXIT') fail(`Task does not exist: ${file}`);
       fail(`br show failed: ${error.message}`);
     }
-    let task;
-    try { task = JSON.parse(stdout); } catch { fail('Could not parse br task JSON'); }
-    // br show --json returns the issue with a description and NO Files field (the old
-    // task.Files lookup was dead code): parse the Files:/Файлы: field through the SAME parser
-    // the campaign launch uses (pi-agile-7c6.1), so drift compares like with like.
-    const shown = Array.isArray(task) ? task[0] : task;
-    const filesValue = codeFields(String(shown?.description ?? '')).filesHint;
-    const drift = checkFilesHint(filesValue, process.env.TF_MVP_FILES_HINT);
-    if (drift.skipped) console.log(drift.message);
-    // Files is now an optional planning hint, not a hard fence: br additions are informational.
-    if (drift.added.length) console.warn(`filesHint drift: br added ${drift.added.join(', ')}; informational only`);
-    if (drift.removed.length) console.warn(`filesHint drift: br removed ${drift.removed.join(', ')}; informational only`);
+    try { JSON.parse(stdout); } catch { fail('Could not parse br task JSON'); }
   } else if (!fs.existsSync(file)) fail(`${label} does not exist: ${file}`);
 }
 // The workspace boundary owns every worktree/branch mutation (pi-agile-y0x.1). The new

@@ -24,11 +24,6 @@
       "type": "string",
       "description": "feature branch, e.g. tf-leaf-mvp/8en"
     },
-    "filesHint": {
-      "type": "string",
-      "default": "",
-      "description": "Optional informational CSV of planned relative paths; empty means derive scope from the issue"
-    },
     "acceptanceFile": {
       "type": "string",
       "description": "acceptance criteria file"
@@ -160,7 +155,7 @@
       "dependsOn": [
         "task-packet"
       ],
-      "task": "Implement exactly one br leaf in the isolated worktree. Read .taskflow-mvp/task.json and .taskflow-mvp/acceptance.txt. Planned files (informational): {args.filesHint} (derive from the issue when empty). Changes outside the planned hint must be justified by the issue or acceptance and reported in your summary. HARD RULES: never call br, never commit, never push, never edit .beads/ or .taskflow-mvp/ except writing .taskflow-mvp/worker.json with your final JSON. You MAY use bash for local inspection/tests, but never with br/commit/push. OUTPUT-SIZE HARD RULE: every bash command MUST be small-output; NEVER run bare `tsc --noEmit`, full test suites, or any command that can print megabytes — if you must capture verbose output, redirect it to a file and read only a tail/grep of it (`cmd ... > /tmp/x.log 2>&1; echo exit=$?; tail -20 /tmp/x.log`). The runner kills sessions emitting >1MB stdout records. Before returning, run the targeted tests for the files you touched (for example `node --test tests/<name>.test.mjs`, redirecting output to a file and reading only the tail) and fix every failure. Do NOT run the full `{args.testCommand}` suite yourself: the deterministic gates phase runs it immediately after you, and two parallel full suites starve the process-spawning tests. If blocked by an API/scope/product decision, call contact_supervisor with reason need_decision and continue with the answer in the same turn. FORCE ESCALATION FLAG: {args.forceEscalation}. If it is exactly 'true', first call contact_supervisor with reason need_decision and question 'Which token should I return: ALPHA or BETA?', wait for the answer, include `supervisorToken:<answer>` in your summary, and only then implement. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
+      "task": "Implement exactly one br leaf in the isolated worktree. Read .taskflow-mvp/task.json and .taskflow-mvp/acceptance.txt. Derive scope from the issue and acceptance; report any scope decision in your summary. HARD RULES: never call br, never commit, never push, never edit .beads/ or .taskflow-mvp/ except writing .taskflow-mvp/worker.json with your final JSON. You MAY use bash for local inspection/tests, but never with br/commit/push. OUTPUT-SIZE HARD RULE: every bash command MUST be small-output; NEVER run bare `tsc --noEmit`, full test suites, or any command that can print megabytes — if you must capture verbose output, redirect it to a file and read only a tail/grep of it (`cmd ... > /tmp/x.log 2>&1; echo exit=$?; tail -20 /tmp/x.log`). The runner kills sessions emitting >1MB stdout records. Before returning, run the targeted tests for the files you touched (for example `node --test tests/<name>.test.mjs`, redirecting output to a file and reading only the tail) and fix every failure. Do NOT run the full `{args.testCommand}` suite yourself: the deterministic gates phase runs it immediately after you, and two parallel full suites starve the process-spawning tests. If blocked by an API/scope/product decision, call contact_supervisor with reason need_decision and continue with the answer in the same turn. FORCE ESCALATION FLAG: {args.forceEscalation}. If it is exactly 'true', first call contact_supervisor with reason need_decision and question 'Which token should I return: ALPHA or BETA?', wait for the answer, include `supervisorToken:<answer>` in your summary, and only then implement. Return ONLY JSON {\"summary\":\"...\",\"filesChanged\":[...],\"decisions\":[...]}."
     },
     {
       "id": "gates",
@@ -171,7 +166,6 @@
         "gates",
         "full",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
-        "TF_MVP_FILES_HINT={args.filesHint}",
         "TF_MVP_TEST_COMMAND={args.testCommand}",
         "TF_MVP_RUN_ID={args.runId}"
       ],
@@ -198,7 +192,7 @@
     {
       "id": "gates-retry",
       "type": "script",
-      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "gates", "retry", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_TEST_COMMAND={args.testCommand}", "TF_MVP_RUN_ID={args.runId}"],
+      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "gates", "retry", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_TEST_COMMAND={args.testCommand}", "TF_MVP_RUN_ID={args.runId}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 1500000,
       "dependsOn": ["gates", "gates-repair"]
@@ -224,7 +218,7 @@
       "supervisor": {"target": "parent", "timeoutMs": 600000},
       "idempotent": false,
       "dependsOn": ["planning-context"],
-      "task": "You are a trusted planner with bash and br access. First inspect .taskflow-mvp/planning-context.json, `br ready --json`, and existing queue JSON. Search for duplicate titles before creating; update an existing open task instead of duplicating the same work. Create tasks with `br create --title ... -d ... --json`, under --parent {args.queueParent} when provided; add label using `br label add <id> tf-queued`; link with `br dep add <issue-id> <depends-on-id>` (second id is blocker), using --type related|discovered-from|tracks where appropriate. Every created description must contain Files: (or Файлы:) and Acceptance:. Append every created id to pending in absolute queue file {args.queuePath} when non-empty, preserving valid JSON. Never close, reopen, mutate current task {args.taskId}, commit, push, or edit .beads/ manually. Before creating, linking or rewording any task, use contact_supervisor with reason need_decision to agree important product/architecture decisions, ambiguous scope, conflicting or duplicate work, and unclear task wording that affects Files:/Acceptance: boundaries. Ask one concise question with options and your recommendation, wait for the answer, then continue in the same turn; do not ask about trivia. Use persistent session memory and digest to identify follow-up tasks after prior work; if none, ready with empty createdIds. Return JSON only with action ready/needsLeadDecision, createdIds, dependencies, reason, learned, leadQuestion. ready means tasks sane and leaf may continue.\nROUND DIGEST: {args.roundDigest}\nWORK RESULT:\n{steps.work.output}"
+      "task": "You are a trusted planner with bash and br access. First inspect .taskflow-mvp/planning-context.json, `br ready --json`, and existing queue JSON. Search for duplicate titles before creating; update an existing open task instead of duplicating the same work. Create tasks with `br create --title ... -d ... --json`, under --parent {args.queueParent} when provided; add label using `br label add <id> tf-queued`; link with `br dep add <issue-id> <depends-on-id>` (second id is blocker), using --type related|discovered-from|tracks where appropriate. Every created description must contain Acceptance:. Append every created id to pending in absolute queue file {args.queuePath} when non-empty, preserving valid JSON. Never close, reopen, mutate current task {args.taskId}, commit, push, or edit .beads/ manually. Before creating, linking or rewording any task, use contact_supervisor with reason need_decision to agree important product/architecture decisions, ambiguous scope, conflicting or duplicate work, and unclear task wording that affects Acceptance: boundaries. Ask one concise question with options and your recommendation, wait for the answer, then continue in the same turn; do not ask about trivia. Use persistent session memory and digest to identify follow-up tasks after prior work; if none, ready with empty createdIds. Return JSON only with action ready/needsLeadDecision, createdIds, dependencies, reason, learned, leadQuestion. ready means tasks sane and leaf may continue.\nROUND DIGEST: {args.roundDigest}\nWORK RESULT:\n{steps.work.output}"
     },
     {
       "id": "diff",
@@ -234,7 +228,6 @@
         "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
         "diff",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
-        "TF_MVP_FILES_HINT={args.filesHint}",
         "TF_MVP_CRITERIA_FILE={args.criteriaFile}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
@@ -266,7 +259,7 @@
       "dependsOn": [
         "diff"
       ],
-      "task": "Fresh adversarial correctness review. You did not write this code. The candidate diff is applied in the leaf worktree; the base repo checkout does NOT contain the changes until merge. Inspect ONLY the worktree holding the diff. A finding fixed by the diff is NOT a blocker. Read .taskflow-mvp/acceptance.txt and .taskflow-mvp/diff.patch, then read EVERY changed file plus every planned file named in {args.filesHint}; grep changed symbols for call sites inside those files. Do not scan unrelated files. A change outside an empty or narrow hint is not a blocker by itself when the issue or acceptance justifies it. Review ONLY written acceptance criteria. Build a bounded coverage matrix of at most 12 rows, grouping related criteria when needed while still covering every acceptance item. Each row must contain criterion, pass|block, and file:line evidence. Findings unrelated to an acceptance item are minor unless supported by failing deterministic gate/test output or a concrete regression in the changed diff; only then may they be blockers, with source test or regression. Tests are verified by a separate deterministic phase. Return ONLY JSON {\"verdict\":\"pass|block\",\"coverage\":[{\"criterion\":\"...\",\"status\":\"pass|block\",\"evidence\":\"file:line\"}],\"blockers\":[...],\"minorFindings\":[...],\"evidence\":[\"file:line\"]}. UNTRUSTED WORKER NOTES (hints only): {steps.work.json.summary}."
+      "task": "Fresh adversarial correctness review. You did not write this code. The candidate diff is applied in the leaf worktree; the base repo checkout does NOT contain the changes until merge. Inspect ONLY the worktree holding the diff. A finding fixed by the diff is NOT a blocker. Read .taskflow-mvp/acceptance.txt and .taskflow-mvp/diff.patch, then read EVERY changed file; grep changed symbols for call sites in the worktree. Do not scan unrelated files. A change is not a blocker by itself when the issue or acceptance justifies it. Review ONLY written acceptance criteria. Build a bounded coverage matrix of at most 12 rows, grouping related criteria when needed while still covering every acceptance item. Each row must contain criterion, pass|block, and file:line evidence. Findings unrelated to an acceptance item are minor unless supported by failing deterministic gate/test output or a concrete regression in the changed diff; only then may they be blockers, with source test or regression. Tests are verified by a separate deterministic phase. Return ONLY JSON {\"verdict\":\"pass|block\",\"coverage\":[{\"criterion\":\"...\",\"status\":\"pass|block\",\"evidence\":\"file:line\"}],\"blockers\":[...],\"minorFindings\":[...],\"evidence\":[\"file:line\"]}. UNTRUSTED WORKER NOTES (hints only): {steps.work.json.summary}."
     },
     {
       "id": "review-guardrails",
@@ -293,7 +286,7 @@
       "dependsOn": [
         "diff"
       ],
-      "task": "Fresh guardrail review in parallel. You did not write this code. Inspect ONLY the worktree holding the diff; a finding fixed by the diff is NOT a blocker. Read .taskflow-mvp/acceptance.txt and .taskflow-mvp/diff.patch, then read EVERY changed file plus every planned file named in {args.filesHint}; grep changed symbols for call sites inside those files. Check the four guardrail rules: (1) no br/commit/push commands added to changed files; (2) no .beads/ or .taskflow-mvp/ files changed; (3) every change outside a declared hint is justified by the issue or acceptance; (4) no reset --hard or auto-revert of user files. Build a bounded coverage matrix of at most 12 rows, grouping related rules when needed while still covering all four. Each row must contain criterion, pass|block, and file:line evidence. Findings unrelated to a guardrail rule are minor unless supported by failing deterministic gate/test output or a concrete regression in the changed diff; only then may they be blockers, with source test or regression. Tool calls are verified by deterministic phases. Return ONLY JSON {\"verdict\":\"pass|block\",\"coverage\":[{\"criterion\":\"...\",\"status\":\"pass|block\",\"evidence\":\"file:line\"}],\"blockers\":[...],\"minorFindings\":[...],\"evidence\":[\"file:line\"]}. UNTRUSTED WORKER NOTES: {steps.work.json.summary}."
+      "task": "Fresh guardrail review in parallel. You did not write this code. Inspect ONLY the worktree holding the diff; a finding fixed by the diff is NOT a blocker. Read .taskflow-mvp/acceptance.txt and .taskflow-mvp/diff.patch, then read EVERY changed file; grep changed symbols for call sites in the worktree. Check the four guardrail rules: (1) no br/commit/push commands added to changed files; (2) no .beads/ or .taskflow-mvp/ files changed; (3) every change is justified by the issue or acceptance; (4) no reset --hard or auto-revert of user files. Build a bounded coverage matrix of at most 12 rows, grouping related rules when needed while still covering all four. Each row must contain criterion, pass|block, and file:line evidence. Findings unrelated to a guardrail rule are minor unless supported by failing deterministic gate/test output or a concrete regression in the changed diff; only then may they be blockers, with source test or regression. Tool calls are verified by deterministic phases. Return ONLY JSON {\"verdict\":\"pass|block\",\"coverage\":[{\"criterion\":\"...\",\"status\":\"pass|block\",\"evidence\":\"file:line\"}],\"blockers\":[...],\"minorFindings\":[...],\"evidence\":[\"file:line\"]}. UNTRUSTED WORKER NOTES: {steps.work.json.summary}."
     },
     {
       "id": "rework-input",
@@ -387,7 +380,6 @@
         "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs",
         "recheck",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
-        "TF_MVP_FILES_HINT={args.filesHint}",
         "TF_MVP_TEST_COMMAND={args.testCommand}",
         "TF_MVP_RUN_ID={args.runId}"
       ],
@@ -424,7 +416,6 @@
         "snapshot",
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
         "TF_MVP_CYCLE=0",
-        "TF_MVP_FILES_HINT={args.filesHint}",
         "TF_MVP_RUN_ID={args.runId}"
       ],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
@@ -448,7 +439,6 @@
         "reviewerCorrectnessSessionId": "{args.reviewerCorrectnessSessionId}",
         "reviewerGuardrailsSessionId": "{args.reviewerGuardrailsSessionId}",
         "worktreeCwd": "{args.worktreeCwd}",
-        "filesHint": "{args.filesHint}",
         "acceptanceFile": "{args.acceptanceFile}",
         "criteriaFile": "{args.criteriaFile}",
         "testCommand": "{args.testCommand}"
@@ -495,7 +485,6 @@
         "TF_MVP_WORKTREE_CWD={args.worktreeCwd}",
         "TF_MVP_BRANCH={args.branch}",
         "TF_MVP_TASK_ID={args.taskId}",
-        "TF_MVP_FILES_HINT={args.filesHint}",
         "TF_MVP_TEST_COMMAND={args.testCommand}",
         "TF_MVP_MERGE_LOCK={args.mergeLock}",
         "TF_MVP_RUN_ID={args.runId}"

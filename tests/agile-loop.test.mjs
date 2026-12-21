@@ -23,30 +23,27 @@ import { mergeBranch } from "../workflows/merge-branch.mjs";
 
 const T = (name, fn) => test(name, { timeout: 15000 }, fn);
 
-T("br files_hint comes from the shared field parser: the Files:/Файлы: field wins, prose paths never do", async () => {
-  async function hintFor(id, rationale, over = {}) {
+T("br leaf: no files_hint in the work brief - scope comes from the task and acceptance (pi-agile-gnvm)", async () => {
+  async function briefFor(id, rationale, over = {}) {
     const routes = makeRuns([
       { match: K.work, handle: ok(workOut()) },
       { match: K.review, handle: ok(reviewOk()) },
       { match: K.merge, handle: ok(mergeOut()) },
     ]);
-    const leaf = { id, title: id, rationale, acceptance: "gate", files_hint: "", deps: [], open: true, ...over };
+    const leaf = { id, title: id, rationale, acceptance: "gate", deps: [], open: true, ...over };
     const out = await runCampaign(baseArgs({ taskSource: "br-epic", brEpic: "hint-epic", doneWhen: "br-epic-closed", brTasks: [leaf], maxSprints: 1 }), routes, makeState());
     assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
     return routes.spec(K.work).spec.task;
   }
-  const preferred = await hintFor("preferred", "Prose: src/prose.ts\nФайлы: lib/actual.js\nMore: src/after.ts");
-  assert.match(preferred, /Expected files \(hint(?:, not a straitjacket)?\): lib\/actual\.js/);
-  // The prose fallback is gone (pi-agile-7c6.1): normalizeLeaf reads the field line through the
-  // shared parser only - a description without a field line gets no hint, never a prose path.
-  const fallback = await hintFor("fallback", "Prose: src/legacy.ts\nNo field line here.");
-  assert.match(fallback, /as the code dictates/);
-  // The same shared code (verbatim copy, pinned byte-identical by leaf-fields-parser.test.mjs)
-  // reads the English spelling, a markdown-wrapped Acceptance and the measure line: the engine
-  // and the campaign launch agree on the same description.
-  const english = await hintFor("english", "Goal.\nFiles: lib/eng.js\n**Acceptance:** gate green\nМетод измерения: npm test", { acceptance: "", measure: "" });
-  assert.match(english, /Expected files \(hint(?:, not a straitjacket)?\): lib\/eng\.js/);
+  // A Files:/Файлы: line is plain prose now: no Expected-files hint, no path lifted into the brief.
+  const fielded = await briefFor("fielded", "Prose: src/prose.ts\nФайлы: lib/actual.js\nMore: src/after.ts");
+  assert.match(fielded, /Scope: as the task and acceptance dictate; report every file you touch in files_changed\./);
+  assert.ok(!/Expected files/.test(fielded), "no Expected-files hint");
+  // The shared parser (verbatim copy, pinned byte-identical by leaf-fields-parser.test.mjs)
+  // still reads a markdown-wrapped Acceptance and the measure line from the description.
+  const english = await briefFor("english", "Goal.\nFiles: lib/eng.js\n**Acceptance:** gate green\nМетод измерения: npm test", { acceptance: "", measure: "" });
   assert.match(english, /Acceptance criteria: gate green/);
+  assert.ok(!/Expected files/.test(english), "no Expected-files hint either");
 });
 
 // A git MUTATION command silently continued with `|| true` - the ban targets real
@@ -607,11 +604,11 @@ T("rework completed=false -> no second review child, verdict failed, campaign co
   assert.ok(runs.spec(K.retro), "campaign continues: retro still ran");
 });
 
-T("contract pre-check: header/files_hint names a file the branch never touched -> verdict failed, NO review child", async () => {
+T("contract pre-check: title names a file the branch never touched -> verdict failed, NO review child", async () => {
   // ys9/r1: a stale header rejected good work after a full review+rework round. The
   // mechanical pre-check compares the named deliverable with files_changed and fails fast.
   const routes = happyRoutes({
-    curator: ok(curatorOut(true, [task(1, { title: "stale: rename old.js", files_hint: "src/old.js" })])),
+    curator: ok(curatorOut(true, [task(1, { title: "stale: rename old.js" })])),
     review: ok(reviewOk(true)),
   });
   const runs = makeRuns(routes);
@@ -628,8 +625,8 @@ T("contract pre-check: header/files_hint names a file the branch never touched -
 T("contract pre-check: a named file the branch DID touch passes; a contract naming no file is not checked", async () => {
   const routes = happyRoutes({
     curator: ok(curatorOut(true, [
-      task(1, { title: "agile-loop.js: fix", files_hint: "skills/x/src/a.txt" }),
-      task(2, { title: "no file named in this header", files_hint: "" }),
+      task(1, { title: "src/a.txt: fix" }),
+      task(2, { title: "no file named in this header" }),
     ])),
     review: ok(reviewOk(true)),
   });
@@ -1538,7 +1535,7 @@ T("budget classification beats transport look-alikes", async () => {
 
 // --- no-code analysis deliverable: 'deliverable: analysis' in the leaf rationale (first 300 chars) ---
 const analysisLeaf = (id, over = {}) => falconLeaf(id, Object.assign({
-  rationale: "deliverable: analysis\nWrite the analysis report.", files_hint: ".ignored/report.md",
+  rationale: "deliverable: analysis\nWrite the analysis report.",
 }, over));
 
 T("no-code analysis leaf (marker in rationale, artifact in ignored path): work+review pass, empty diff not rejected, merged no-code with br close and no git commit", async () => {
@@ -1548,11 +1545,12 @@ T("no-code analysis leaf (marker in rationale, artifact in ignored path): work+r
   assert.equal(out.res.tasks[0].verdict, "merged");
   const work = runs.spec(K.work).spec.task;
   assert.match(work, /NO-CODE ANALYSIS DELIVERABLE/);
+  assert.match(work, /analysis-[^\"]+\.md/, "work brief names the derived analysis artifact");
   assert.match(work, /NO-CODE EXCEPTION: do NOT commit/);
   assert.ok(!/Before finishing: commit all your changes/.test(work), "no commit instruction on the no-code path");
   const review = runs.spec(K.review).spec.task;
   assert.match(review, /an empty diff is expected, not a rejection/);
-  assert.ok(review.includes(".ignored/report.md"), "review inspects the declared artifact");
+  assert.match(review, /Declared analysis artifact: analysis-[^\s]+\.md in the task worktree/, "review inspects the derived artifact");
   assert.ok(!/empty diff - the work never landed/.test(review), "empty-diff rejection disabled for the analysis leaf");
   const merge = runs.spec(K.merge).spec.task;
   assert.match(merge, /NO-CODE ANALYSIS MERGE/);
@@ -1589,7 +1587,7 @@ T("no-code analysis: a missing artifact is rejected by the reviewer and the no-c
 
 T("plain leaf with an empty diff keeps the empty-diff rejection and the merge-branch CLI (no marker)", async () => {
   const runs = tierRuns();
-  const out = await runCampaign(tierArgs([falconLeaf("plain-a", { rationale: "Implement the plain change", files_hint: "" })]), runs, makeState());
+  const out = await runCampaign(tierArgs([falconLeaf("plain-a", { rationale: "Implement the plain change" })]), runs, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.equal(out.res.tasks[0].verdict, "merged");
   assert.ok(!/NO-CODE/.test(runs.spec(K.work).spec.task), "no no-code work brief without the marker");
@@ -1602,7 +1600,7 @@ T("plain leaf with an empty diff keeps the empty-diff rejection and the merge-br
 T("no-code marker past the first 300 chars of the description does not select the analysis path", async () => {
   const runs = tierRuns({ review: ok(reviewOk(false, { rework_reasons: "empty diff - the work never landed on the branch" })) });
   const late = "x".repeat(300) + "\ndeliverable: analysis";
-  const out = await runCampaign(tierArgs([falconLeaf("late-a", { rationale: late, files_hint: "" })]), runs, makeState());
+  const out = await runCampaign(tierArgs([falconLeaf("late-a", { rationale: late })]), runs, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   assert.ok(!/NO-CODE/.test(runs.spec(K.work).spec.task), "marker beyond 300 chars is ignored");
   assert.match(runs.spec(K.review).spec.task, /empty diff - the work never landed on the branch/);
@@ -1612,7 +1610,7 @@ T("no-code marker past the first 300 chars of the description does not select th
 T("BR snapshot mapping preserves long acceptance clauses in work and review briefs", async () => {
   const clause = Array.from({ length: 8 }, (_, i) => `criterion-${i + 1}: ${"x".repeat(45)}`).join("; ");
   assert.ok(clause.length > 300);
-  const leaf = { id: "long-a", title: "long acceptance", rationale: "why", acceptance: clause, files_hint: "src/a.txt", deps: [], open: true };
+  const leaf = { id: "long-a", title: "long acceptance", rationale: "why", acceptance: clause, deps: [], open: true };
   const routes = makeRuns([
     { match: K.work, handle: ok(workOut()) },
     { match: K.review, handle: ok(reviewOk()) },
@@ -1629,7 +1627,7 @@ T("BR snapshot mapping preserves long acceptance clauses in work and review brie
 // --- toy-falcon: FICTIONAL br-epic federation fixtures (no real br touched) ---
 const falconLeaf = (id, over = {}) => Object.assign({
   id, title: "falcon: " + id, rationale: "why " + id, acceptance: "gate " + id,
-  files_hint: "src/a.txt", deps: [], open: true,
+  deps: [], open: true,
 }, over);
 
 T("toy-falcon br-epic: snapshot tasks, deps respected, curator/discovery skipped", async () => {
@@ -3287,7 +3285,7 @@ T("carry-over: merge refused -> carry records the merge stop point and the branc
   const out = await runCampaign(baseArgs({
     taskSource: "br-epic", brEpic: "t-fal.3", doneWhen: "br-epic-closed",
     sprintTasks: 1, maxSprints: 2,
-    brTasks: [falconLeaf("fal-m", { files_hint: "src/m.txt" })],
+    brTasks: [falconLeaf("fal-m")],
   }), routes, makeState());
   assert.ok(!out.err, "workflow threw: " + (out.err && out.err.message));
   const retry = routes.spec(/^s2-t1-work$/);

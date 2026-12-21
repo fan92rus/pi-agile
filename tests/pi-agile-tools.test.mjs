@@ -99,7 +99,6 @@ T("agile_run: br-epic launch plan from a mocked br (open leaves, engine shape, d
       id: "L1", title: "title L1",
       rationale: "Add parser (old notes in tests/old.mjs). review: lite\nФайлы: extensions/pi-agile/br.ts\nAcceptance: (1) node --test passes (2) exit 0",
       acceptance: "(1) node --test passes (2) exit 0",
-      files_hint: "extensions/pi-agile/br.ts",
       measure: "",
       deps: [], open: true, review: "lite",
     },
@@ -107,14 +106,13 @@ T("agile_run: br-epic launch plan from a mocked br (open leaves, engine shape, d
       id: "L2", title: "title L2",
       rationale: "Wire launch in docs/old.md\nФайлы: extensions/pi-agile/launch.ts",
       acceptance: "",
-      files_hint: "extensions/pi-agile/launch.ts",
       measure: "",
       deps: ["L1"], open: true, review: "full",
     },
     {
       id: "L4", title: "title L4",
       rationale: "Docs only\nФайлы: README.md",
-      acceptance: "", files_hint: "README.md",
+      acceptance: "",
       measure: "",
       deps: [], open: true, review: "full",
     },
@@ -170,21 +168,17 @@ T("agile_run: bundleScript absent -> warning in the output, args carry no bundle
   assert.match(plan.warnings[1], /bundleScript/);
 });
 
-T("agile_run: files_hint is the literal CSV from the shared parser - no 200-char cut, no mid-path truncation (pi-agile-7c6.1 item 5)", async () => {
+T("agile_run: a Files:/Файлы: line is plain prose now - no files_hint on engine leaves (pi-agile-gnvm)", async () => {
   const data = fixtureData();
-  data.issues.L4.description = "Docs only\nФайлы: a/b.js, c/d.mjs";
-  data.issues.L2.description = "Wire launch\nФайлы: " + "x/".repeat(120) + "y.js";
+  data.issues.L4.description = "Docs only\nФайлы: a/b.js, c/d.mjs\nAcceptance: gate green";
   const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(data) });
-  const byId = Object.fromEntries(plan.args.brTasks.map((t) => [t.id, t]));
-  assert.equal(byId.L4.files_hint, "a/b.js,c/d.mjs");
-  const long = "x/".repeat(120) + "y.js";
-  assert.equal(byId.L2.files_hint, long, "the hint survives whole: the 200-char cut is gone");
-  assert.ok(byId.L2.files_hint.length > 200);
-  assert.ok(byId.L2.files_hint.endsWith("y.js"), "no mid-path truncation");
+  const l4 = plan.args.brTasks.find((t) => t.id === "L4");
+  assert.equal("files_hint" in l4, false);
+  assert.equal(l4.acceptance, "gate green");
 });
 
 // pi-agile-ex4o: unparseable Files tokens no longer fail the launch; wildcard/prose pass through.
-T("agile_run: a wildcard or a prose Files token no longer fails the launch (pi-agile-ex4o)", async () => {
+T("agile_run: a wildcard or a prose Files token is plain prose and never fails the launch", async () => {
   const wild = fixtureData();
   wild.issues.L4.description = "Docs only\nФайлы: tests/*.test.mjs\nAcceptance: gate green";
   await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(wild) });
@@ -202,24 +196,20 @@ T("agile_run: a near-miss acceptance alias fails the launch naming the leaf (pi-
   );
 });
 
-T("agile_run: two different Files field lines fail the launch - no silent last-wins (pi-agile-7c6.1 item 4)", async () => {
+T("agile_run: two different Files field lines are prose now - the launch succeeds", async () => {
   const data = fixtureData();
   data.issues.L4.description = "Docs only\nФайлы: README.md\nFiles: other.md\nAcceptance: gate green";
-  await assert.rejects(
-    planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(data) }),
-    /leaf L4: duplicate Files:\/Файлы: fields with different values/,
-  );
+  const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(data) });
+  assert.equal(plan.args.brTasks.find((t) => t.id === "L4").acceptance, "gate green");
 });
 
-T("agile_run: leaf without a Файлы: line -> empty files_hint and a warning; prose paths never used", async () => {
+T("agile_run: a leaf without a Files: line carries no files_hint and no files warning", async () => {
   const data = fixtureData();
   data.issues.L2.description = "Wire launch in extensions/pi-agile/launch.ts";
   const plan = await planLaunch({ ...BASE, bundleScript: "C:/bundle.sh" }, { cwd: "/repo", run: mockBr(data) });
   const l2 = plan.args.brTasks.find((t) => t.id === "L2");
-  assert.equal(l2.files_hint, "");
-  assert.equal(plan.warnings.length, 2);
-  const hintWarning = plan.warnings.find((w) => /L2/.test(w) && /Файлы:/.test(w));
-  assert.ok(hintWarning, "the L2 files-hint warning is present");
+  assert.equal("files_hint" in l2, false);
+  assert.equal(plan.warnings.length, 1);
   assert.ok(plan.warnings.some((w) => /NOT campaign leaves/.test(w)), "the nonLeaves warning is present");
 });
 

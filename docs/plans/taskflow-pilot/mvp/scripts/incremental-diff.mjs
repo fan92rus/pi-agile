@@ -5,27 +5,44 @@ import { spawnSync } from 'node:child_process';
 import process from 'node:process';
 
 const fail = (m) => { console.error(`INCREMENTAL DIFF FAIL: ${m}`); process.exit(1); };
+// Same file-set source as snapshot.mjs: the worktree's actual changes, not a
+// declared filesHint list (removed, pi-agile-gnvm).
+function changedFiles(cwd) {
+  const result = spawnSync('git', ['status', '--porcelain', '--untracked-files=all', '-z'], {
+    cwd, encoding: 'utf8', shell: false, windowsHide: true,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`git status failed: ${(result.stderr || '').trim()}`);
+  const tokens = result.stdout.split('\0').filter(Boolean);
+  const files = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const entry = tokens[i];
+    if (entry.length < 4) continue;
+    let rel = entry.slice(3);
+    if (entry.startsWith('R') || entry.startsWith('C')) rel = tokens[++i] || ''; // rename/copy: next token is the destination
+    rel = rel.replaceAll('\\', '/');
+    if (!rel || rel.startsWith('.taskflow-mvp/')) continue; // snapshot bookkeeping, not work
+    files.push(rel);
+  }
+  return files;
+}
 try {
   const cwd = process.env.TF_MVP_WORKTREE_CWD || process.cwd();
   const cycle = String(process.env.TF_MVP_CYCLE || '');
   const reviewedDirArg = process.env.TF_MVP_REVIEWED_DIR || '';
   const fixSummary = process.env.TF_MVP_FIX_SUMMARY || '';
   if (!/^\d+$/.test(cycle) || !reviewedDirArg) throw new Error('TF_MVP_CYCLE and TF_MVP_REVIEWED_DIR are required');
-  const hints = (process.env.TF_MVP_FILES_HINT || '').split(',').map((s) => s.trim().replaceAll('\\', '/')).filter(Boolean);
-  if (!hints.length) throw new Error('TF_MVP_FILES_HINT is empty');
   const reviewed = path.isAbsolute(reviewedDirArg) ? reviewedDirArg : path.join(cwd, reviewedDirArg);
   if (!fs.existsSync(reviewed)) throw new Error(`reviewed snapshot missing: ${reviewed}`);
   const current = path.join(cwd, '.taskflow-mvp', 'snapshots', `cycle-${cycle}-current`);
   fs.rmSync(current, { recursive: true, force: true });
   fs.mkdirSync(current, { recursive: true });
-  for (const hint of hints) {
-    const src = path.join(cwd, hint);
-    if (!fs.existsSync(src)) continue;
-    const stat = fs.statSync(src);
-    const dst = path.join(current, hint);
+  for (const rel of changedFiles(cwd)) {
+    const src = path.join(cwd, rel);
+    if (!fs.existsSync(src) || !fs.statSync(src).isFile()) continue;
+    const dst = path.join(current, rel);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
-    if (stat.isDirectory()) fs.cpSync(src, dst, { recursive: true });
-    else fs.copyFileSync(src, dst);
+    fs.copyFileSync(src, dst);
   }
   const result = spawnSync('git', ['diff', '--no-index', '--binary', '--', reviewed, current], {
     cwd, encoding: 'utf8', shell: false, windowsHide: true,

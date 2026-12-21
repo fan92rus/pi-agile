@@ -320,8 +320,7 @@ export async function buildCampaignDef(input: CampaignInput, { run = runBr, head
     // field lines fails the launch HERE, naming the leaf - never a silent skip or last-wins.
     if (parsed.fieldProblems?.length) throw new Error(`leaf ${issue.id}: ${parsed.fieldProblems.join('; ')}`);
     if (parsed.acceptance) {
-      // The Files:/filesHint mechanism is removed entirely (pi-agile-ex4o): the hint no longer
-      // gates launch, gate or merge. Duplicate/empty field forms still fail via fieldProblems.
+      // Duplicate/empty field forms still fail via fieldProblems.
       const conflict = (hotPathModule as Record<string, (value: string) => { rule: number; text: string } | null>).guardrailConflict(parsed.acceptance);
       if (conflict) throw new Error(
         `leaf ${issue.id}: acceptance contradicts guardrail rule (${conflict.rule}): ${conflict.text}. Resolve the spec before launching`);

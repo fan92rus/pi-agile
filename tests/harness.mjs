@@ -83,7 +83,6 @@ export function task(i, over = {}) {
       title: "task " + i,
       rationale: "why " + i,
       acceptance: "acc " + i,
-      files_hint: "src/a.txt", // names the file workOut() changes: a contract the default worker honours
       wave: 1,
       engine: "bare",
       engine_reason: "mechanical",

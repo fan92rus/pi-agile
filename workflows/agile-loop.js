@@ -643,16 +643,16 @@ function fixListOf(vOut) {
   }
   return list;
 }
-// CONTRACT PRE-CHECK (perf, mechanical, NO LLM): the leaf's header (title) and files_hint
-// name the deliverable files; the worker's files_changed is the branch's actual change set.
+// CONTRACT PRE-CHECK (perf, mechanical, NO LLM): the leaf's title names the deliverable
+// files; the worker's files_changed is the branch's actual change set.
 // A stale header (ys9/r1: a good change rejected after a 29-min rework round for metadata
 // that no longer matched the branch) is caught here for the price of a string comparison.
-// Returns a reason string on mismatch, null otherwise. Rule: only when the contract NAMES
-// files; a match on ANY named file passes (files_hint is a hint, not a straitjacket).
+// Returns a reason string on mismatch, null otherwise. Rule: only when the title NAMES
+// files; a match on ANY named file passes (a title mention is a hint, not a straitjacket).
 const CONTRACT_FILE_RE = /[A-Za-z0-9_.\-\/]+\.(?:js|mjs|cjs|ts|tsx|jsx|json|md|sh|py|yml|yaml|ps1|cmd|bat|toml|txt|html|css|sql|go|rs|java|cs|c|h)\b/gi;
 function normPath(p) { return String(p || "").trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase(); }
 function contractMismatch(t, changed) {
-  const named = ((String(t.title || "") + " " + String(t.files_hint || "")).match(CONTRACT_FILE_RE) || []).map(normPath);
+  const named = (String(t.title || "").match(CONTRACT_FILE_RE) || []).map(normPath);
   const uniq = named.filter(function (n, i) { return named.indexOf(n) === i; });
   if (!uniq.length) return null; // the contract names no file: nothing to cross-check
   const ch = (changed || []).map(normPath);
@@ -663,9 +663,9 @@ function contractMismatch(t, changed) {
   return "contract names " + uniq.join(", ") + " but the branch changed " + (ch.length ? ch.slice(0, 5).join(", ") + (ch.length > 5 ? ", ..." : "") : "no files");
 }
 // NO-CODE ANALYSIS LEAF: a line 'deliverable: analysis' within the first 300 chars of the
-// leaf's description (the rationale field). The deliverable is a report artifact at the
-// leaf's files_hint path: no commit, empty diff is expected, and the merge is a no-code
-// disposition (br close + worktree removal) instead of a merge-branch CLI squash.
+// leaf's description (the rationale field). The deliverable is a report artifact at
+// worktree/analysis-<branch-slug>.md: no commit, empty diff is expected, and the merge
+// is a no-code disposition (br close + worktree removal) instead of a merge-branch CLI squash.
 function isAnalysisLeaf(t) {
   return /^\s*deliverable:\s*analysis\s*$/im.test(String((t && t.rationale) || "").slice(0, 300));
 }
@@ -784,21 +784,19 @@ function reviewTierOf(v) {
 // === SHARED LEAF-FIELDS PARSER: BEGIN ===
 // The single owner of the br leaf field forms (pi-agile-7c6.1): campaign.ts, launch.ts and the
 // engine's normalizeLeaf (workflows/agile-loop.js) all read a description through THIS code, so
-// the same description can never yield different filesHint/acceptance on different paths. The
+// the same description can never yield different acceptance/measure on different paths. The
 // workflow compiles through new AsyncFunction and cannot import: agile-loop.js carries a VERBATIM
 // copy of this region; tests/leaf-fields-parser.test.mjs pins the two copies byte-identical.
 //
 // Recognized markers - case-insensitive, optional markdown decoration (**, __, *, _, `), found
 // anywhere in the text (the legacy generator emits same-line fields, so a marker is not required
 // to start a line):
-//   Files: / Файлы:     OPTIONAL planning hint (CSV, semicolons, brace groups, markdown lists)
 //   Acceptance:         the test/contract clause
 //   Метод измерения:    the measurement method (П6 visual-criterion gate)
 // Near-miss acceptance aliases (Критерии: and friends) are NOT parsed: they are reported as
 // fieldProblems so the launch fails naming the leaf instead of silently skipping it. Two field
 // lines with DIFFERENT values are a fieldProblem too (no silent last-wins); identical values are
-// one field. Glob wildcards are rejected at this boundary: a hint must be literal paths when present.
-const LEAF_FILES_MARKERS = ['files', 'файлы'];
+// one field.
 const LEAF_ACCEPTANCE_MARKERS = ['acceptance'];
 const LEAF_MEASURE_MARKERS = ['метод измерения'];
 const LEAF_NEAR_MISS_MARKERS = ['критерии', 'критерий приёмки', 'критерий приемки'];
@@ -812,87 +810,23 @@ const markerOccurrenceRe = (words) => new RegExp(
   '(?<![\\p{L}\\p{N}_])(' + DECOR + ')?[ \\t]*(' + words.map(escapeRe).join('|') + ')[ \\t]*(?:' + DECOR + ')?[ \\t]*:',
   'giu',
 );
-const FILES_MARKER_RE = markerOccurrenceRe(LEAF_FILES_MARKERS);
 const ACCEPTANCE_MARKER_RE = markerOccurrenceRe(LEAF_ACCEPTANCE_MARKERS);
 const MEASURE_MARKER_RE = markerOccurrenceRe(LEAF_MEASURE_MARKERS);
 const NEAR_MISS_MARKER_RE = markerOccurrenceRe(LEAF_NEAR_MISS_MARKERS);
 // A bullet/quote belongs to the PREVIOUS field's value tail once the next marker line is bulleted
-// ("Файлы: a.ts\n- **Acceptance:** x" would otherwise leave a trailing "- " on the files value).
+// ("Метод измерения: x\n- **Acceptance:** y" would otherwise leave a trailing "- " on the value).
 const stripBulletTail = (value) => value.replace(/\n[ \t]*(?:[-*+][ \t]+|>[ \t]?)+[ \t]*$/, '');
-// A hint must be literal paths: a glob wildcard ('*' or '?') is not a file set, so the parser
-// rejects it HERE instead of letting a planning hint silently mislead a worker (pi-agile-7c6.1 item 2).
-const PATH_TOKEN_RE = /^[A-Za-z0-9._\/-]+$/;
-
-/**
- * Normalize an optional Files:/Файлы: field into a literal CSV of relative paths.
- * Supported forms (all seen or plausible in real br descriptions):
- *   Files: a.ts, b.ts; tests/             — CSV / semicolon separated
- *   Files: docs/{preflight,merge-gate}.mjs — brace group with a shared prefix/suffix
- *   Files:
- *     - src/a.ts
- *     - tests/                          — markdown list on following lines
- *   Файлы: `src/a.ts`, "tests/"           — quoted / backticked tokens
- * Anything that still looks like prose after normalization is returned in `problems`;
- * campaign.ts refuses to launch instead of letting the leaf die 26 phases later at gates.
- * Glob wildcards ('*' and '?') are problems too: gates compare hints literally, so a
- * 'tests/*.test.mjs' hint would pass launch validation and then match nothing at the gate.
- * @param {string} raw
- */
-function parseFilesHint(raw) {
-  const tokens = [];
-  const problems = [];
-  const add = (value) => {
-    let token = value.trim().replace(/^[`"']|[`"']$/g, '').trim();
-    // Strip sentence-ending dots, but keep a terminal parent component (.., tests/../..):
-    // the campaign's shared-state guard must see the escape instead of a harmless-looking '.'.
-    if (!/(?:^|\/)\.\.$/.test(token)) token = token.replace(/\.$/, '').trim();
-    if (!token) return;
-    // Brace expansion: prefix/{a,b}/suffix or prefix/{a,b}.ext; no nesting.
-    const brace = /^([^{}]*)\{([^{}]+)\}([^{}]*)$/.exec(token);
-    if (brace) {
-      const [, prefix, group, suffix] = brace;
-      for (const part of group.split(/[,;]/)) {
-        const expanded = `${prefix}${part.trim()}${suffix}`;
-        if (PATH_TOKEN_RE.test(expanded)) tokens.push(expanded);
-        else problems.push(expanded);
-      }
-      return;
-    }
-    if (PATH_TOKEN_RE.test(token)) tokens.push(token);
-    else problems.push(token);
-  };
-  // Split on commas/semicolons OUTSIDE braces first, otherwise 'dir/{a,b}.ts' is destroyed
-  // before brace expansion can run (the exact defect that killed the eax leaves).
-  const lines = raw.replace(/\\n/g, '\n').split(/[\r\n]+/);
-  const pieces = [];
-  for (const line of lines) {
-    const stripped = line.replace(/^\s*[-*+]\s+/, '').trim();
-    if (!stripped) continue;
-    let depth = 0;
-    let current = '';
-    for (const ch of stripped) {
-      if (ch === '{') depth += 1;
-      if (ch === '}') depth = Math.max(0, depth - 1);
-      if ((ch === ',' || ch === ';') && depth === 0) { pieces.push(current); current = ''; }
-      else current += ch;
-    }
-    pieces.push(current);
-  }
-  for (const piece of pieces) add(piece);
-  return { filesHint: [...new Set(tokens)].join(','), problems };
-}
-
 /**
  * Read every leaf field of a br description through the shared marker machinery.
- * @typedef {{filesHint: string, acceptance: string, measure: string, fieldProblems: string[]}} CodeFields
+ * @typedef {{acceptance: string, measure: string, fieldProblems: string[]}} CodeFields
  * @param {string} description
  * @returns {CodeFields}
  */
 function codeFields(description) {
   // br descriptions written through JSON tooling may carry literal "\n" two-char sequences instead of
-  // real newlines (issue text was escaped at creation time). Unescape so field boundaries and the
-  // filesHint CSV never carry the literal backslash-n: trim() does not remove it and a suffixed
-  // hint would mislead the worker (seen live: three runs of pi-agile-vc3 failed under the old fence).
+  // real newlines (issue text was escaped at creation time). Unescape so field boundaries never
+  // carry the literal backslash-n: trim() does not remove it (seen live: three runs of
+  // pi-agile-vc3 failed under the old fence).
   const text = String(description || '').replace(/\\n/g, '\n');
   /** @type {{kind: string, start: number, end: number, decor: string, alias: string}[]} */
   const marks = [];
@@ -901,7 +835,6 @@ function codeFields(description) {
       marks.push({ kind, start: m.index, end: m.index + m[0].length, decor: m[1] || '', alias: isAlias ? m[2] : '' });
     }
   };
-  collect('files', FILES_MARKER_RE, false);
   collect('acceptance', ACCEPTANCE_MARKER_RE, false);
   collect('measure', MEASURE_MARKER_RE, false);
   collect('near-miss', NEAR_MISS_MARKER_RE, true);
@@ -926,12 +859,6 @@ function codeFields(description) {
       fieldProblems.push(`near-miss acceptance marker "${section.alias}:" - aliases are not parsed; write the literal "Acceptance:" marker for the acceptance clause`);
     }
   }
-  const filesSections = sections.filter((section) => section.kind === 'files');
-  const parsedFiles = filesSections.map((section) => parseFilesHint(section.value));
-  const filesHints = [...new Set(parsedFiles.map((parsed) => parsed.filesHint))];
-  if (filesSections.length > 1 && filesHints.length > 1) {
-    fieldProblems.push(`duplicate Files:/Файлы: fields with different values (${filesHints.map((hint) => JSON.stringify(hint)).join(' vs ')}) - keep exactly one`);
-  }
   const pick = (kind, label) => {
     const list = sections.filter((section) => section.kind === kind);
     const values = [...new Set(list.map((section) => section.value))];
@@ -941,7 +868,6 @@ function codeFields(description) {
     return values[0] ?? '';
   };
   return {
-    filesHint: filesHints[0] ?? '',
     acceptance: pick('acceptance', 'Acceptance:'),
     measure: pick('measure', 'Метод измерения:'),
     fieldProblems,
@@ -958,7 +884,6 @@ function normalizeLeaf(l) {
   return {
     id: String(l.id || ""), title: String(l.title || ""), rationale: String(l.rationale || ""),
     acceptance: parsed.acceptance || String(l.acceptance || ""),
-    files_hint: parsed.filesHint || String(l.files_hint || ""),
     measure: parsed.measure || String(l.measure || ""),
     deps: Array.isArray(l.deps) ? l.deps.map(String) : [],
     open: l.open !== false,
@@ -1153,7 +1078,7 @@ const CURSOR_SCHEMA = {
   properties: {
     leaves: { type: "array", items: { type: "object", properties: {
       id: { type: "string" }, title: { type: "string" }, rationale: { type: "string" },
-      acceptance: { type: "string" }, files_hint: { type: "string" },
+      acceptance: { type: "string" },
       measure: { type: "string" },
       deps: { type: "array", items: { type: "string" } }, open: { type: "boolean" },
       review: { type: "string", enum: REVIEW_TIERS }
@@ -1171,12 +1096,11 @@ const CUR_SCHEMA = {
       title: { type: "string" },
       rationale: { type: "string" },
       acceptance: { type: "string" },
-      files_hint: { type: "string" },
       wave: { type: "integer" },
       engine: { type: "string", enum: ["bare", "ledger", "sdd"] },
       engine_reason: { type: "string" },
       sdd_item: { type: "string" }
-    }, required: ["title", "rationale", "acceptance", "files_hint", "wave", "engine", "engine_reason"], additionalProperties: false } }
+    }, required: ["title", "rationale", "acceptance", "wave", "engine", "engine_reason"], additionalProperties: false } }
   },
   required: ["sprint_brief", "approved_by_caller", "tasks"],
   additionalProperties: false
@@ -1455,7 +1379,6 @@ function boundaryBrief(refresh, closables) {
     "  id = id; title = title; open = (status != \"closed\");",
     "  rationale = the complete description (do NOT truncate);",
     "  acceptance = the complete test/contract clause of the description (the sentence that states the tests or contract), '' if none;",
-    "  files_hint = the literal value of the Files:/Файлы: field of the description (CSV/semicolon list exactly as written; NEVER a path from prose, no wildcards), '' if the description has no such field;",
     "  measure = the value of the \"Метод измерения:\" field of the description (the whole value after the colon), '' if the field is absent - the engine needs it to issue a visual-criterion leaf into work (П6);",
     "  deps = ids of dependencies[] entries whose dependency_type is \"blocks\" (parent-child entries are NOT deps), [] if none;",
     "  review = the tier word full|lite|none that the description states for the task; missing or unknown -> \"full\".",
@@ -1466,7 +1389,7 @@ function boundaryBrief(refresh, closables) {
     ...brClose,
     ...snapshot,
     FINAL_MSG,
-    "Schema keys: closed[{id, closed (boolean), note}] (omit when there is no BR CLOSE section), leaves[{id, title, rationale, acceptance, files_hint, measure, deps, open, review}]."
+    "Schema keys: closed[{id, closed (boolean), note}] (omit when there is no BR CLOSE section), leaves[{id, title, rationale, acceptance, measure, deps, open, review}]."
   ].join("\n");
 }
 function salvageReport(ctx, fromLabel) {
@@ -1529,8 +1452,8 @@ function workPhase(t, rec, parallel) {
     sddActive && t.sdd_item ? "SDD item (verbatim): " + String(t.sdd_item) : "",
     sddActive ? "Authoritative spec: " + sddTasksFile + " (SDD artifacts under " + sddDir + "/specs) - read YOUR item there for full context (requirements/design)." : "",
     sddEngine ? "SDD ENGINE: this task adds NEW behavior - walk a COMPACT sdd chain FIRST using the sdd-* skills (read each SKILL.md: sdd-idea -> sdd-prd -> sdd-spec -> sdd-tasks; self-answer clarifying questions, record decisions in the artifacts' Gate Log, advance .status gates). Artifacts under " + sddDir + "/specs/<task-slug>/ committed ON YOUR BRANCH; tasks.md = checkbox items. Then implement per your own tasks.md. Code never precedes artifacts; keep the chain lean (this is a per-task spec, not a project bible)." : "",
-    isAnalysisLeaf(t) ? "NO-CODE ANALYSIS DELIVERABLE (deliverable: analysis): produce the requested report as the artifact at the Expected files path below; your report must name that path and the verification you ran. Do not change tracked files. An empty git diff is expected - the artifact itself is the deliverable." : "",
-    "Expected files (hint, not a straitjacket): " + (t.files_hint || "as the code dictates"),
+    isAnalysisLeaf(t) ? "NO-CODE ANALYSIS DELIVERABLE (deliverable: analysis): produce the requested report as the artifact at \"" + wt + "/analysis-" + slug + ".md\"; your report must name that path and the verification you ran. Do not change tracked files. An empty git diff is expected - the artifact itself is the deliverable." : "",
+    "Scope: as the task and acceptance dictate; report every file you touch in files_changed.",
     "Global constraints: " + constraints,
     "TASK-END",
     bundleScript ? "STEP 0 (context bundle, ONE call, before anything else): sh " + bundleScript + " '' " + JSON.stringify(String(t.title || "").slice(0, 160)) + " - returns br task + git state + task-relevant map; replaces DISCOVERY only, never your own gate runs or reading the field files." : "",
@@ -1612,7 +1535,7 @@ function ledgerRepair(t, rec, parallel, arbiterNote) {
     "Task: " + t.title,
     "Rationale: " + (t.rationale || ""),
     "Acceptance criteria: " + (t.acceptance || ""),
-    "Expected files (hint): " + (t.files_hint || "as the code dictates"),
+    "Scope: as the task and acceptance dictate; report every file you touch in files_changed.",
     "Global constraints: " + constraints,
     "TASK-END",
     "",
@@ -1717,13 +1640,13 @@ function postPhase(t, rec, wOut, parallel) {
     // squashes commits) is not run. The merger closes the leaf, journals it and removes the worktree.
     const noCode = isAnalysisLeaf(t);
     const brLeafClose = brEpic && t.id && !closedAtStart;
-    const artifactPath = wt + "/" + String(t.files_hint || "");
+    const artifactPath = wt + "/analysis-" + slug + ".md";
     const noCodeSteps = [
       "NO-CODE ANALYSIS MERGE: the deliverable is the report artifact at " + JSON.stringify(artifactPath) + "; no merge CLI runs and NO git commit is created. Run these steps from the repository root:",
       "1) artifact check: `test -f " + JSON.stringify(artifactPath) + "` must succeed; otherwise merged=false, note='analysis artifact missing', and stop.",
       "2) no-code check: `git rev-parse " + slug + "` must equal the approved SHA and `git rev-list --count " + (mainBranch || "main") + ".." + slug + "` must print 0; otherwise merged=false with the reason and stop.",
       brLeafClose ? "3) br close: `br close " + t.id + " -r " + JSON.stringify(t.id + ": no-code analysis deliverable - merged") + " </dev/null`; then if .beads/issues.jsonl is tracked and not ignored run `br sync --flush-only`, `git add .beads/issues.jsonl`, `git commit -m \"chore(br): close no-code analysis leaf\"`, and if `git remote` prints any remote run `git push` (otherwise note='export=local-only'); br_closed = close exit 0 AND export clean (or note='export=stealth' when ignored/untracked). A failed close does not fail the merge." : "3) br close: not applicable (no open br leaf to close).",
-      "4) journal: mkdir -p " + journalDir + " and append ONE json line to " + journalDir + "/sprint-" + sprint + ".jsonl: {\"task\": " + JSON.stringify(t.title) + ", \"verdict\": \"merged\", \"branch\": " + JSON.stringify(slug) + ", \"head\": " + JSON.stringify(rec.head) + ", \"note\": \"no-code analysis deliverable at " + String(t.files_hint || "").replace(/["\\]/g, "") + "; no git commit\"}; journal_written = true only when the append succeeded.",
+      "4) journal: mkdir -p " + journalDir + " and append ONE json line to " + journalDir + "/sprint-" + sprint + ".jsonl: {\"task\": " + JSON.stringify(t.title) + ", \"verdict\": \"merged\", \"branch\": " + JSON.stringify(slug) + ", \"head\": " + JSON.stringify(rec.head) + ", \"note\": \"no-code analysis deliverable at " + artifactPath + "; no git commit\"}; journal_written = true only when the append succeeded.",
       "5) worktree: `git worktree remove --force " + wt + "`.",
       "6) branch (K2): delete the campaign's own branch " + slug + " ONLY when its name starts with " + JSON.stringify(branchPrefix) + " AND `git cherry " + (mainBranch || "main") + " " + slug + "` prints NO line starting with '+' (empty output is fine): run `git branch -D " + slug + "`. branch_deleted = true only when that delete exited 0; otherwise branch_deleted=false and the branch is kept (not a failure).",
       "7) report: merged=true, checks_ok=true (steps 1-2 passed), journal_written, merge_commit='' (no git commit exists), br_closed when step 3 applies, branch_deleted from step 6, note='no-code analysis deliverable'."
@@ -1940,9 +1863,9 @@ function postPhase(t, rec, wOut, parallel) {
         curWOut, r, reworkNotes
       );
     }
-    // Contract pre-check BEFORE the LLM reviewer: a header/files_hint that names files the
-    // branch never touched is a fast, mechanical rejection - the review child is not launched.
-    // A no-code analysis leaf changes no tracked file: its files_hint names the artifact, not a change.
+    // Contract pre-check BEFORE the LLM reviewer: a title that names files the branch
+    // never touched is a fast, mechanical rejection - the review child is not launched.
+    // A no-code analysis leaf changes no tracked file: its artifact is not a change.
     const preMismatch = isAnalysisLeaf(t) ? null : contractMismatch(t, (curWOut && Array.isArray(curWOut.files_changed)) ? curWOut.files_changed : []);
     if (preMismatch) {
       rec.verdict = "failed";
@@ -1955,7 +1878,7 @@ function postPhase(t, rec, wOut, parallel) {
       "Campaign goal: " + description,
       "Task under review: " + t.title,
       "Acceptance criteria: " + (t.acceptance || ""),
-      isAnalysisLeaf(t) ? "Declared analysis artifact: " + (t.files_hint || "(none declared)") + " in the task worktree \"" + wt + "\"" : "",
+      isAnalysisLeaf(t) ? "Declared analysis artifact: analysis-" + slug + ".md in the task worktree \"" + wt + "\"" : "",
       "Worker report: " + JSON.stringify(curWOut || wOut).slice(0, 1200),
       "Approved HEAD SHA: " + String((curWOut || wOut || {}).head || "unknown") + " - FIRST verify it: run `git rev-parse " + slug + "`; if the branch head differs from the approved SHA -> approved=false, rework_reasons='branch head moved after the work report'.",
       reworkNotes ? ("Previous rework reasons to re-check: " + reworkNotes) : "",
@@ -2352,7 +2275,7 @@ while (sprint < maxSprints && continueCampaign && !stopReason) {
     dOut.issues && dOut.issues.length ? ("Top issues: " + JSON.stringify(dOut.issues.slice(0, 12))) : "",
     "",
     "Journal: previous sprint results, if any, are in " + journalDir + "/sprint-*.jsonl - read them for lessons and to avoid repeating tasks.",
-    sddActive ? "TASK SOURCE (authoritative): this campaign runs off the SDD spec in " + sddDir + ". The ONLY work list is " + sddTasksFile + " (checkbox items). Derive THIS sprint's tasks EXCLUSIVELY from UNCHECKED items in file order, at most " + sprintTasks + ". For each task set `sdd_item` to its checkbox line VERBATIM; `acceptance` MUST carry the item's acceptance criteria from the spec verbatim; `files_hint` from design.md. Discovery/journal are context, not a source. If EVERY item is checked, return an empty tasks array - the campaign is done." : "",
+    sddActive ? "TASK SOURCE (authoritative): this campaign runs off the SDD spec in " + sddDir + ". The ONLY work list is " + sddTasksFile + " (checkbox items). Derive THIS sprint's tasks EXCLUSIVELY from UNCHECKED items in file order, at most " + sprintTasks + ". For each task set `sdd_item` to its checkbox line VERBATIM; `acceptance` MUST carry the item's acceptance criteria from the spec verbatim; file scope comes from the item and design.md prose (no files field is recorded). Discovery/journal are context, not a source. If EVERY item is checked, return an empty tasks array - the campaign is done." : "",
     sddActive ? "Engine selection still applies per task (bare/ledger/sdd as usual): SDD defines WHAT, the engine defines HOW." : "",
     sddActive ? "If " + sddTasksFile + " is unreadable or missing, say so explicitly in sprint_brief and return an empty tasks array." : "",
     "",
@@ -2362,7 +2285,7 @@ while (sprint < maxSprints && continueCampaign && !stopReason) {
     "EXECUTOR SELECTION (mandatory per-task CLASSIFICATION, never a default): for EVERY task set `engine` AND `engine_reason` - the reason must name the criterion that decided, not 'default'. Classify by criteria: engine='ledger' requires BOTH (a) the gate objectively verifies the deliverable AND (b) at least one of: multi-site change, algorithmic/invariant-sensitive core, spec adaptation, integration with an existing subsystem, subtle edge cases where plan-before-code discipline pays. engine='sdd' when the task introduces NEW behavior / a feature with unsettled design AND the gate objectively verifies the result (~2x bare: the worker first produces compact spec artifacts on its branch, then implements; needs no relay). engine='bare' when: a simple mechanical change (1-2 files, obvious diff) OR no crisp gate exists (docs, research, UI polish - a trivially-green gate makes ceremony overhead pointless; the reviewer is the verifier there). " + (ledgerAvailable ? "Both 'ledger' and 'sdd' engines are available ('ledger' = plan->do->gate-loop ceremony, ~3-4x bare cost). A sprint mixing engines is NORMAL and expected - an all-bare sprint containing gate-verifiable nontrivial or feature-shaped tasks is a classification defect. " : "'ledger' is NOT available in this run (no relay agent); 'sdd' and 'bare' are. ") + "In the approval request list each task as 'title [engine] criterion'.",
     "Then MANDATORY: send the proposed task list (titles + 1-line rationale + wave + engine + criterion each) to the calling side via contact_supervisor (reason: \"sprint-plan approval\") and WAIT for the reply. Incorporate the reply: adjust, drop or add tasks per the caller's corrections; set approved_by_caller accordingly. If contact_supervisor is unavailable after 2 attempts, proceed with approved_by_caller=false.",
     FINAL_MSG,
-    "Schema keys: sprint_brief, approved_by_caller, tasks[{title, rationale, acceptance, files_hint, wave, engine, engine_reason" + (sddActive ? ", sdd_item" : "") + "}]."
+    "Schema keys: sprint_brief, approved_by_caller, tasks[{title, rationale, acceptance, wave, engine, engine_reason" + (sddActive ? ", sdd_item" : "") + "}]."
   ].filter(Boolean).join("\n");
   let cOut = {};
   let curatorOk = false;

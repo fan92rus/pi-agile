@@ -174,7 +174,7 @@ export interface EngineLeaf {
   title: string;
   rationale: string;
   acceptance: string;
-  files_hint: string;
+
   measure: string;
   deps: string[];
   open: boolean;
@@ -202,7 +202,7 @@ export interface LaunchOptions {
 
 // No caps anywhere: the leaf text is trusted br data and workers read it verbatim
 // (прецедент pi-agile-ocd: a 300-char cap silently dropped multi-part acceptance items and cut
-// rationales mid-sentence). files_hint is the literal CSV from the shared parser and is NEVER cut
+// rationales mid-sentence).
 // either: a mid-path truncation points gates at a file that does not exist (pi-agile-7c6.1 item 5).
 const REVIEW_RE = /\breview\s*:\s*(full|lite|none)\b/i;
 
@@ -229,9 +229,8 @@ function modelList(value: unknown, name: string): string[] {
 /**
  * Maps a br leaf to the engine snapshot. Deps on closed leaves are dropped: already satisfied.
  * The field forms are read by the SAME parser the campaign uses (inline-leaf.mjs codeFields):
- * identical filesHint/acceptance for the same description on every path. Near-miss markers, two
- * different field lines and unparseable Files tokens fail the launch HERE, naming the leaf.
- * Files is optional; when present it is a planning hint rather than a hard gate fence.
+ * identical acceptance/measure for the same description on every path. Near-miss markers and
+ * duplicate field lines fail the launch HERE, naming the leaf.
  */
 function toEngineLeaf(issue: BrIssue, closedIds: Set<string>): EngineLeaf {
   const desc = issue.description;
@@ -244,7 +243,6 @@ function toEngineLeaf(issue: BrIssue, closedIds: Set<string>): EngineLeaf {
     title: issue.title,
     rationale: desc,
     acceptance: parsed.acceptance,
-    files_hint: parsed.filesHint,
     measure: parsed.measure,
     deps: issue.dependencies
       .filter((d) => d.dependency_type === "blocks" && !closedIds.has(d.id))
@@ -335,10 +333,6 @@ export async function planLaunch(input: LaunchInput, opts: LaunchOptions): Promi
   if (!bundleScript) {
     warnings.push("bundleScript not set: the campaign runs without the STEP 0 context bundle (children discover context themselves)");
   }
-  for (const t of brTasks) {
-    if (!t.files_hint) warnings.push(`leaf ${t.id}: no "Files:/Файлы:" line - files_hint left empty (paths in the prose are not used)`);
-  }
-
   const call = `subagent({ workflow: ${JSON.stringify(ENGINE_WORKFLOW)}, args: ${JSON.stringify(args)}, async: true, options: { timeoutMs: ${launchTimeoutMs} } })`;
   return { workflow: ENGINE_WORKFLOW, args, cwd, timeoutMs: launchTimeoutMs, warnings, call };
 }

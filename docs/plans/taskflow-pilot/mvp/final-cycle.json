@@ -13,7 +13,6 @@
     "reviewerCorrectnessSessionId": { "type": "string", "default": "tf-leaf-mvp-reviewer-correctness" },
     "reviewerGuardrailsSessionId": { "type": "string", "default": "tf-leaf-mvp-reviewer-guardrails" },
     "worktreeCwd": { "type": "string", "description": "absolute worktree path" },
-    "filesHint": { "type": "string", "description": "Optional informational CSV of planned relative paths" },
     "acceptanceFile": { "type": "string", "description": "acceptance criteria file" },
     "criteriaFile": { "type": "string", "description": "reviewer criteria file" },
     "testCommand": { "type": "string", "default": "npm test" },
@@ -23,7 +22,7 @@
     {
       "id": "incremental-diff",
       "type": "script",
-      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "incremental-diff", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_CYCLE={args.cycle}", "TF_MVP_REVIEWED_DIR={args.reviewedDir}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_FIX_SUMMARY={args.fixSummary}", "TF_MVP_CRITERIA_FILE={args.criteriaFile}", "TF_MVP_ACCEPTANCE_FILE={args.acceptanceFile}", "TF_MVP_TEST_COMMAND={args.testCommand}", "TF_MVP_RUN_ID={args.runId}"],
+      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "incremental-diff", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_CYCLE={args.cycle}", "TF_MVP_REVIEWED_DIR={args.reviewedDir}", "TF_MVP_FIX_SUMMARY={args.fixSummary}", "TF_MVP_CRITERIA_FILE={args.criteriaFile}", "TF_MVP_ACCEPTANCE_FILE={args.acceptanceFile}", "TF_MVP_TEST_COMMAND={args.testCommand}", "TF_MVP_RUN_ID={args.runId}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 60000
     },
@@ -39,7 +38,7 @@
       "session": { "key": "review-correctness", "mode": "fresh", "cleanup": "run" },
       "cache": { "scope": "cross-run", "ttl": "30m", "fingerprint": ["file:.taskflow-mvp/review-fingerprint.txt"] },
       "dependsOn": ["incremental-diff"],
-      "task": "Incremental FINAL correctness review, cycle {args.cycle}. You previously reviewed the prior cycle snapshot (path passed in TF_MVP_REVIEWED_DIR). The candidate diff is applied in the leaf worktree; the base repo checkout does NOT contain the changes until merge. Inspect and run checks ONLY in the worktree holding the diff. A finding that exists in base but is fixed in the worktree diff is NOT a blocker — verify against the worktree tree. These prompts use literal guidance because review phases do not receive repo/worktree path args. Read .taskflow-mvp/acceptance.txt, .taskflow-mvp/diff-cycle-{args.cycle}.patch and the files named in {args.filesHint}. UNTRUSTED FIX SUMMARY (hint only, NOT 100% reliable): {args.fixSummary}. Read the prior blocker list: for cycle 1 read .taskflow-mvp/blockers.json; for cycles greater than 1, calculate previousCycle as the numeric value of {args.cycle} minus 1, then read .taskflow-mvp/blockers-cycle-${previousCycle}.json. For cycles greater than 1 this is a fix-review: verify each prior blocker is fixed; do not re-litigate a fixed item on the same evidence. A new blocker requires file:line evidence and a direct acceptance item, guardrail rule, failing deterministic gate, or concrete regression caused by this cycle's patch; otherwise report it in minorFindings. If the patch is empty, treat it as NO CHANGE since the prior review and verify the current files named in {args.filesHint} against acceptance; do not block solely because the patch is empty. Verify that previous blockers are fixed and that the delta introduced no new correctness failures. Do not scan unrelated files and do not call git. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"minorFindings\":[...],\"evidence\":[\"file:line\"]}."
+      "task": "Incremental FINAL correctness review, cycle {args.cycle}. You previously reviewed the prior cycle snapshot (path passed in TF_MVP_REVIEWED_DIR). The candidate diff is applied in the leaf worktree; the base repo checkout does NOT contain the changes until merge. Inspect and run checks ONLY in the worktree holding the diff. A finding that exists in base but is fixed in the worktree diff is NOT a blocker — verify against the worktree tree. These prompts use literal guidance because review phases do not receive repo/worktree path args. Read .taskflow-mvp/acceptance.txt and .taskflow-mvp/diff-cycle-{args.cycle}.patch. UNTRUSTED FIX SUMMARY (hint only, NOT 100% reliable): {args.fixSummary}. Read the prior blocker list: for cycle 1 read .taskflow-mvp/blockers.json; for cycles greater than 1, calculate previousCycle as the numeric value of {args.cycle} minus 1, then read .taskflow-mvp/blockers-cycle-${previousCycle}.json. For cycles greater than 1 this is a fix-review: verify each prior blocker is fixed; do not re-litigate a fixed item on the same evidence. A new blocker requires file:line evidence and a direct acceptance item, guardrail rule, failing deterministic gate, or concrete regression caused by this cycle's patch; otherwise report it in minorFindings. If the patch is empty, treat it as NO CHANGE since the prior review and verify the current files against acceptance; do not block solely because the patch is empty. Verify that previous blockers are fixed and that the delta introduced no new correctness failures. Do not scan unrelated files and do not call git. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"minorFindings\":[...],\"evidence\":[\"file:line\"]}."
     },
     {
       "id": "review-guardrails",
@@ -53,7 +52,7 @@
       "session": { "key": "review-guardrails", "mode": "fresh", "cleanup": "run" },
       "cache": { "scope": "cross-run", "ttl": "30m", "fingerprint": ["file:.taskflow-mvp/review-fingerprint.txt"] },
       "dependsOn": ["incremental-diff"],
-      "task": "Incremental FINAL guardrail review, cycle {args.cycle}. The candidate diff is applied in the leaf worktree; the base repo checkout does NOT contain the changes until merge. Inspect and run checks ONLY in the worktree holding the diff. A finding that exists in base but is fixed in the worktree diff is NOT a blocker — verify against the worktree tree. These prompts use literal guidance because review phases do not receive repo/worktree path args. Check ONLY .taskflow-mvp/diff-cycle-{args.cycle}.patch with your read/grep tools (do NOT call git): no br/commit/push commands, no .beads/ or .taskflow-mvp/ changes, no files outside {args.filesHint}, no reset --hard or auto-revert. UNTRUSTED FIX SUMMARY: {args.fixSummary}. Read the prior blocker list: for cycle 1 read .taskflow-mvp/blockers.json; for cycles greater than 1, calculate previousCycle as the numeric value of {args.cycle} minus 1, then read .taskflow-mvp/blockers-cycle-${previousCycle}.json. For cycles greater than 1 this is a fix-review: verify each prior blocker is fixed; do not re-litigate a fixed item on the same evidence. A new blocker requires file:line evidence and a direct acceptance item, guardrail rule, failing deterministic gate, or concrete regression caused by this cycle's patch; otherwise report it in minorFindings. If the patch is empty, treat it as NO CHANGE since the prior review and verify the current files named in {args.filesHint}; do not block solely because the patch is empty. Prior review context is only a hint; verify the delta yourself. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"minorFindings\":[...],\"evidence\":[\"file:line\"]}."
+      "task": "Incremental FINAL guardrail review, cycle {args.cycle}. The candidate diff is applied in the leaf worktree; the base repo checkout does NOT contain the changes until merge. Inspect and run checks ONLY in the worktree holding the diff. A finding that exists in base but is fixed in the worktree diff is NOT a blocker — verify against the worktree tree. These prompts use literal guidance because review phases do not receive repo/worktree path args. Check ONLY .taskflow-mvp/diff-cycle-{args.cycle}.patch with your read/grep tools (do NOT call git): no br/commit/push commands, no .beads/ or .taskflow-mvp/ changes, no reset --hard or auto-revert. UNTRUSTED FIX SUMMARY: {args.fixSummary}. Read the prior blocker list: for cycle 1 read .taskflow-mvp/blockers.json; for cycles greater than 1, calculate previousCycle as the numeric value of {args.cycle} minus 1, then read .taskflow-mvp/blockers-cycle-${previousCycle}.json. For cycles greater than 1 this is a fix-review: verify each prior blocker is fixed; do not re-litigate a fixed item on the same evidence. A new blocker requires file:line evidence and a direct acceptance item, guardrail rule, failing deterministic gate, or concrete regression caused by this cycle's patch; otherwise report it in minorFindings. If the patch is empty, treat it as NO CHANGE since the prior review and verify the current files; do not block solely because the patch is empty. Prior review context is only a hint; verify the delta yourself. Return ONLY JSON {\"verdict\":\"pass|block\",\"blockers\":[...],\"minorFindings\":[...],\"evidence\":[\"file:line\"]}."
     },
     {
       "id": "cycle-aggregate",
@@ -79,7 +78,7 @@
     {
       "id": "recheck",
       "type": "script",
-      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "recheck", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_TEST_COMMAND={args.testCommand}", "TF_MVP_RUN_ID={args.runId}"],
+      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "recheck", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_TEST_COMMAND={args.testCommand}", "TF_MVP_RUN_ID={args.runId}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 1500000,
       "dependsOn": ["final-fix"]
@@ -87,7 +86,7 @@
     {
       "id": "snapshot",
       "type": "script",
-      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "snapshot", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_CYCLE={args.cycle}", "TF_MVP_FILES_HINT={args.filesHint}", "TF_MVP_RUN_ID={args.runId}"],
+      "run": ["node", "D:/Documents/Repositories/pi-agile/docs/plans/taskflow-pilot/mvp/scripts/phase-runner.mjs", "snapshot", "TF_MVP_WORKTREE_CWD={args.worktreeCwd}", "TF_MVP_CYCLE={args.cycle}", "TF_MVP_RUN_ID={args.runId}"],
       "cwd": "D:/tmp/tf-leaf-mvp-worktrees/8en",
       "timeout": 60000,
       "dependsOn": ["recheck"]

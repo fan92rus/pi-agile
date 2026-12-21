@@ -22,11 +22,12 @@ function shim(dir, calls, ready = [{ id: 'leaf-1', status: 'open', title: 'Leaf'
   return `node ${file.replaceAll('\\', '/')}`;
 }
 
-test('generated diff and merge phases pass filesHint', () => {
-  const flow = JSON.parse(fs.readFileSync('docs/plans/taskflow-pilot/mvp/flow.json', 'utf8'));
-  for (const id of ['diff', 'merge']) {
-    const phase = flow.phases.find((candidate) => candidate.id === id);
-    assert.ok(phase.run.includes('TF_MVP_FILES_HINT={args.filesHint}'), `${id} must pass filesHint`);
+test('no filesHint plumbing in the legacy flows (pi-agile-gnvm)', () => {
+  for (const file of ['docs/plans/taskflow-pilot/mvp/flow.json', 'docs/plans/taskflow-pilot/mvp/final-cycle.json']) {
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.ok(!raw.includes('filesHint') && !raw.includes('FILES_HINT'), `${file} must not carry filesHint`);
+    const flow = JSON.parse(raw);
+    assert.equal('filesHint' in flow.args, false, `${file} args`);
   }
 });
 

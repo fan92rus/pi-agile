@@ -5,7 +5,7 @@ file come from this repository's own campaigns (2026-12-01/02), not from estimat
 
 ## Before the launch
 
-1. **A br epic with open leaves**, each leaf carrying `Файлы:`/`Files:` and `Acceptance:`. A leaf
+1. **A br epic with open leaves**, each leaf carrying `Acceptance:`. A leaf
    without a Files line is ineligible — the gate enforces that allowlist, so an under-scoped Files
    line is not a warning, it is a leaf that cannot add the test its acceptance requires.
 2. **A gate command that is fast and deterministic.** For this repo: `npm run test:gate` —

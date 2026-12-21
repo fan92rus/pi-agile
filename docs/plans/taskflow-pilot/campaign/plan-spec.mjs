@@ -16,6 +16,13 @@ function firstField(description, pattern) {
   return line ? line.replace(pattern, '').trim() : '';
 }
 
+// The Files:/Файлы: register is read locally (firstField) since pi-agile-gnvm removed
+// it from the shared codeFields parser; a body carrying both spellings is ambiguous.
+function duplicateFilesProblem(body, prefix) {
+  const count = String(body).split(/\r?\n/).filter((line) => /^[ \t]*(?:Files:|Файлы:)/i.test(line)).length;
+  return count > 1 ? `${prefix}: duplicate Files field` : null;
+}
+
 function canonicalFilesHint(raw, repo, errors) {
   const canonical = [];
   for (const entry of String(raw).split(',').map((item) => item.trim()).filter(Boolean)) {
@@ -107,32 +114,36 @@ export function validatePlanSpec({ plan, original = '', repo = process.cwd() }) 
 
   const originalFields = codeFields(String(original));
   errors.push(...originalFields.fieldProblems.map((problem) => `original: ${problem}`));
+  const dupOriginal = duplicateFilesProblem(original, 'original');
+  if (dupOriginal) errors.push(dupOriginal);
   const originalFilesHint = firstField(original, /^\s*(?:Files:|Файлы:)/i);
   const originalAcceptance = firstField(original, /^\s*acceptance:/i);
   const amendment = plan.amendment && typeof plan.amendment === 'object' ? plan.amendment : {};
-  const rawFilesHint = String(amendment.filesHint ?? originalFilesHint ?? originalFields.filesHint ?? '').trim();
+  const rawFilesHint = String(amendment.filesHint ?? originalFilesHint ?? '').trim();
   const acceptance = String(amendment.acceptance ?? originalAcceptance ?? originalFields.acceptance ?? '').trim();
   // Files is optional: an empty hint means the planner derives the file set from the issue.
   if (!acceptance) errors.push('amendment: acceptance is empty');
   const filesHint = rawFilesHint ? canonicalFilesHint(rawFilesHint, repo, errors) : '';
   const amendedFields = codeFields(`${filesHint ? `Files: ${filesHint}\n` : ''}Acceptance: ${acceptance}`);
   errors.push(...amendedFields.fieldProblems.map((problem) => `amendment: ${problem}`));
+  const dupAmended = duplicateFilesProblem(`${filesHint ? `Files: ${filesHint}\n` : ''}Acceptance: ${acceptance}`, 'amendment');
+  if (dupAmended) errors.push(dupAmended);
 
   const conflict = guardrailConflict(acceptance);
   if (conflict) errors.push(`amendment: acceptance contradicts guardrail rule (${conflict.rule}): ${conflict.text}`);
 
   if (errors.length) throw new Error(`PLAN SPEC INVALID: ${errors.join('; ')}`);
 
-  const changed = filesHint !== originalFields.filesHint || acceptance !== originalAcceptance;
+  const changed = filesHint !== originalFilesHint || acceptance !== originalAcceptance;
   const canonical = {
     version: 1,
     analysis,
     criteria: cleanCriteria,
-    filesHint: amendedFields.filesHint,
+    filesHint,
     acceptance: amendedFields.acceptance,
     tests,
     risks,
-    amendment: { changed, filesHint: amendedFields.filesHint, acceptance: amendedFields.acceptance },
+    amendment: { changed, filesHint, acceptance: amendedFields.acceptance },
   };
   canonical.sha256 = createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
   return canonical;

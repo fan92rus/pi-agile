@@ -51,6 +51,10 @@ export function buildAmendedDescription(original, canonical) {
   if (fields.fieldProblems?.length) {
     fail(`amended body invalid: ${fields.fieldProblems.join('; ')}`);
   }
+  // Files:/Файлы: duplicate detection lives here (pi-agile-gnvm: codeFields no longer
+  // parses the Files: register, plan-amendment is its only remaining reader).
+  const filesLines = body.split(/\r?\n/).filter((line) => /^[ \t]*(?:Files:|Файлы:)/i.test(line)).length;
+  if (filesLines > 1) fail('amended body invalid: duplicate Files field');
   return body;
 }
 
