@@ -140,14 +140,22 @@ test("plan-author authors the OpenSpec change from taskText", () => {
   assert.match(task, /Do NOT author `design\.md` or `tasks\.md` upfront/);
   assert.ok(task.includes("{args.gateCommand}"));
   assert.match(task, /does not write product code/);
-  // Reverted ctx-only surface (evidence: run mxozywoi leaf .5 sessions show child registries
-  // contain only the fork's board_read/board_write/board_report/board_spawn; whitelisted ctx_shell/
-  // ctx_grep/ffgrep names never resolve in child sessions and --tools then strips every
-  // builtin, leaving agents unable to run commands or write files).
+  // S4.1 (lean-ctx child surface): pi-lean-ctx is loaded into children via
+  // taskflow.piChild.extensions, so ctx_read/ctx_grep are registered and whitelisted
+  // across the four agent phases (the S3.1 probe executed both in a real child). The
+  // reverted ctx-only-surface incident still governs the rest of the family:
+  // ctx_shell/ctx_edit/ctx_ls/ctx_find are NOT registered and --tools silently strips
+  // unregistered names, so they must stay out of every agent whitelist.
+  const AGENT_PHASE_IDS = ["plan-author", "plan-review", "work-author", "work-review"];
+  for (const id of AGENT_PHASE_IDS) {
+    assert.ok(phase(id).tools.includes("ctx_read"), `${id}: ctx_read whitelisted`);
+    assert.ok(phase(id).tools.includes("ctx_grep"), `${id}: ctx_grep whitelisted`);
+    for (const unregistered of ["ctx_shell", "ctx_edit", "ctx_ls", "ctx_find"]) {
+      assert.ok(!phase(id).tools.includes(unregistered), `${id}: ${unregistered} stays out`);
+    }
+  }
   assert.ok(phase("plan-author").tools.includes("bash"));
   assert.ok(phase("plan-author").tools.includes("edit"));
-  assert.ok(!phase("plan-author").tools.includes("ctx_shell"));
-  assert.ok(!phase("plan-author").tools.includes("ctx_grep"));
 });
 
 test("both review cycles run strict OpenSpec validation", () => {

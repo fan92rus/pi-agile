@@ -51,9 +51,11 @@ const buildInput = {
 
 // ffgrep/fffind are NOT blacklisted: registered via the pi-fff extension
 // (taskflow.piChild.extensions, decision 2026-12-19) and whitelisted in every phase.
-// ctx_* and codemode stay blacklisted: pi-lean-ctx is not loaded into children.
+// ctx_read/ctx_grep left the blacklist in S4.1: pi-lean-ctx is loaded into children
+// (taskflow.piChild.extensions) and whitelisted in the four agent phases.
+// The rest of the ctx family and codemode stay blacklisted: not registered in children.
 const BLACKLISTED = [
-  "ctx_grep", "ctx_find", "ctx_ls", "ctx_shell", "ctx_edit",
+  "ctx_find", "ctx_ls", "ctx_shell", "ctx_edit",
   "codemode", "ctx_search",
 ];
 // The enforcement header sentence is the only permitted mention of the blacklisted names.
