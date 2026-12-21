@@ -38,13 +38,36 @@ function parseArgs(argv) {
 function output(status, data) { process.stdout.write(JSON.stringify(data) + "\n"); process.exitCode = status; }
 
 // Known flakes (--known-flakes REGEX): a red gate is retried only when EVERY failing test name
-// matches. Names come from TAP (node --test prints TAP when stdout is piped): a failing test is
-// "not ok N - NAME" followed by a YAML block; a suite whose subtests failed carries
-// failureType 'subtestsFailed' and is not a failing test itself.
-function failedTestNames(output) {
-  const lines = output.split(/\r?\n/);
+// matches. node --test prints TAP (pinned or older runtimes) and the spec reporter (node 24
+// piped runs); both are parsed. TAP: a failing test is "not ok N - NAME" followed by a YAML
+// block; a suite whose subtests failed carries failureType 'subtestsFailed' and is not a failing
+// test itself. Spec: "✖/✔ NAME (duration)" result lines; a suite closes with a status line
+// repeating its name at the header's indent (same intent: a suite result is not a test result),
+// and the repeated entries under "✖ failing tests:" dedupe through the Set. FORCE_COLOR wraps
+// the spec markers in SGR codes; escapes are stripped before matching.
+const ANSI_RE = /\u001B\[[\u0030-\u003F]*[\u0020-\u002F]*[\u0040-\u007E]/g;
+const SPEC_SUITE_HEADER_RE = /^(\s*)▶ (.*)$/;
+// The duration is matched greedily at the line end, so a test name that itself ends in a
+// parenthesized duration ("edge-name (5s)") keeps its suffix.
+const SPEC_RESULT_RE = /^(\s*)([✖✔]) (.+) \(\d+(?:\.\d+)?(?:ms|s)\)$/;
+export function failedTestNames(output) {
+  const lines = output.replace(ANSI_RE, "").split(/\r?\n/);
   const names = [];
+  const openSuites = new Map(); // open spec suites: name -> header indent
   lines.forEach((line, i) => {
+    const header = SPEC_SUITE_HEADER_RE.exec(line);
+    if (header) {
+      const indent = header[1].length;
+      for (const [name, level] of openSuites) if (level >= indent) openSuites.delete(name);
+      openSuites.set(header[2], indent);
+      return;
+    }
+    const spec = SPEC_RESULT_RE.exec(line);
+    if (spec) {
+      if (openSuites.get(spec[3]) === spec[1].length) { openSuites.delete(spec[3]); return; }
+      if (spec[2] === "✖") names.push(spec[3]);
+      return;
+    }
     const m = /^(\s*)not ok \d+ - (.*)$/.exec(line);
     if (!m) return;
     const yamlEnd = `${m[1]}  ...`;
@@ -56,8 +79,28 @@ function failedTestNames(output) {
   });
   return [...new Set(names)];
 }
-function passedTestNames(output) {
-  return output.split(/\r?\n/).map((line) => /^\s*ok \d+ - (.*)$/.exec(line)?.[1]).filter(Boolean);
+export function passedTestNames(output) {
+  const lines = output.replace(ANSI_RE, "").split(/\r?\n/);
+  const names = [];
+  const openSuites = new Map();
+  for (const line of lines) {
+    const header = SPEC_SUITE_HEADER_RE.exec(line);
+    if (header) {
+      const indent = header[1].length;
+      for (const [name, level] of openSuites) if (level >= indent) openSuites.delete(name);
+      openSuites.set(header[2], indent);
+      continue;
+    }
+    const spec = SPEC_RESULT_RE.exec(line);
+    if (spec) {
+      if (openSuites.get(spec[3]) === spec[1].length) { openSuites.delete(spec[3]); continue; }
+      if (spec[2] === "✔") names.push(spec[3]);
+      continue;
+    }
+    const tap = /^\s*ok \d+ - (.*)$/.exec(line);
+    if (tap) names.push(tap[1]);
+  }
+  return names;
 }
 // node --test reads --test-name-pattern only BEFORE its file list (after it, every test runs).
 // A non-node gate has no per-test rerun: it is repeated whole (null here).

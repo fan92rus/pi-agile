@@ -19,7 +19,7 @@ import {
 import {
   analyzeCampaign, classifyFailure, classifyKey, roleFromKey, fmtDur,
 } from "../workflows/analyze-campaign.mjs";
-import { mergeBranch } from "../workflows/merge-branch.mjs";
+import { mergeBranch, failedTestNames, passedTestNames } from "../workflows/merge-branch.mjs";
 
 const T = (name, fn) => test(name, { timeout: 15000 }, fn);
 
@@ -4384,6 +4384,29 @@ T("mergeBranch gate failure keeps the resume: retry with the same approvedSha co
     assert.equal(git(fx.main, "rev-list", "--count", "main~1..main"), "1", "exactly the squash merge commit landed");
     assert.equal(fsSync.existsSync(statePath), false, "resume state is deleted after the merge commit");
   } finally { fsSync.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// --- Parser pin: merge-branch result parsing covers TAP and the node-24 spec reporter --------
+T("parser pin: failing/passing names from TAP and spec samples; suite status lines excluded; repetitions deduped", () => {
+  // TAP: existing behavior preserved (name extracted, YAML block and summary ignored).
+  assert.deepEqual(failedTestNames("TAP version 13\nnot ok 1 - leaf\n  ---\n  duration_ms: 1.4\n  failureType: 'testCodeFailure'\n  ...\n# pass 1\n"), ["leaf"]);
+  assert.deepEqual(passedTestNames("TAP version 13\nok 2 - leaf\n  ---\n  duration_ms: 0.2\n  ...\n"), ["leaf"]);
+  // Spec (node --test piped on node 24): failing name without the duration suffix.
+  assert.deepEqual(failedTestNames("✖ leaf (0.9ms)\nℹ tests 1\nℹ pass 0\nℹ fail 1\n"), ["leaf"], "spec failing name");
+  assert.deepEqual(passedTestNames("✔ leaf (1.2ms)\nℹ tests 1\nℹ pass 1\n"), ["leaf"], "spec passing name");
+  // Suite status lines are suite results, not test results (spec parity of the TAP exclusion).
+  assert.deepEqual(failedTestNames("▶ outer\n  ✖ inner-fail (0.2ms)\n  ✔ inner-pass (0.1ms)\n✖ outer (2.2ms)\n"), ["inner-fail"], "spec suite line excluded");
+  assert.deepEqual(passedTestNames("▶ passing-suite\n  ✔ child (0.5ms)\n✔ passing-suite (2.743ms)\n"), ["child"], "passing spec suite line excluded");
+  // A closed suite frees its name: a later same-name top-level test is a test result.
+  assert.deepEqual(failedTestNames("▶ outer\n  ✖ inner-fail (0.2ms)\n✖ outer (2.2ms)\n✖ outer (0.3ms)\n"), ["inner-fail", "outer"], "freed suite name");
+  // TAP suite exclusion stays: failureType 'subtestsFailed' is not a failing test.
+  assert.deepEqual(failedTestNames("not ok 1 - outer\n  ---\n  type: 'suite'\n  failureType: 'subtestsFailed'\n  error: '1 subtest failed'\n  ...\n"), [], "tap subtestsFailed excluded");
+  // The spec reporter repeats failures under "✖ failing tests:" - each name exactly once.
+  assert.deepEqual(failedTestNames("✖ beta (0.8952ms)\n\n✖ failing tests:\n\ntest at f.test.mjs:3:1\n✖ beta (0.8952ms)\n  Error: x\n"), ["beta"], "repetition deduped");
+  // FORCE_COLOR wraps markers in SGR codes: stripped before matching.
+  assert.deepEqual(failedTestNames("  \u001B[31m✖ leaf (0.9ms)\u001B[39m\n\u001B[32m✔ ok-leaf (1.2ms)\u001B[39m\n"), ["leaf"], "ansi stripped");
+  // A test name that itself ends in a parenthesized duration keeps its suffix (greedy match).
+  assert.deepEqual(failedTestNames("✖ edge-name (5s) (0.2828ms)\n"), ["edge-name (5s)"], "name with duration-like suffix");
 });
 
 // --- E0.2: known flakes in the gate (only the named flakes are retried) -----------------------
