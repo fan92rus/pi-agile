@@ -200,7 +200,8 @@ test('the merge decision reads the in-round verdict artifact, no pre-merge gate 
   assert.ok(mergeAgent.dependsOn.includes('focus'), 'the merge decision follows the focus stage');
   assert.doesNotMatch(mergeAgent.task, /\{steps\.worktree-gate\.output\}/, 'no inert pre-merge gate binding');
   assert.match(mergeAgent.task, /gate-verdict\.json/, 'the merge-agent prompt binds the in-round verdict artifact');
-  assert.doesNotMatch(mergeAgent.task, /ctx_read instead of read/, 'no instruction to read files with the blackboard-only ctx_read');
+  assert.doesNotMatch(mergeAgent.task, /read file contents with board_read/, 'no instruction to read file contents with the blackboard-only board_read');
+  assert.match(mergeAgent.task, /read file contents with read/, 'file contents are read with the native read tool');
   assert.match(mergeAgent.task, /read it with the read tool as evidence/, 'the verdict artifact is read with the native read tool');
   assert.match(mergeAgent.task, /post-merge-gate disabled/, 'the disabled post-merge gate is stated as the owner decision');
 });
