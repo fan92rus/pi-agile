@@ -46,6 +46,20 @@ test("agile-focus review gates accept object and string minors/checks without we
   }
 });
 
+test("agile-focus agent phases search with ffgrep/fffind, never bash grep/find", () => {
+  // Eval pi-agile-zzjd (D:/tmp/toolchoice-proto, qwen4-35b-a3b:xhigh x3): the old
+  // "Tool choice" sentence told children to search with grep/find via bash,
+  // overriding the enforcement header; content-hard ran 22 bash content-greps.
+  // The fixed wording cut that to 4 without losing task success.
+  for (const id of ["plan-author", "plan-review", "work-author", "work-review"]) {
+    const task = phase(id).task;
+    assert.doesNotMatch(task, /search content and paths with grep\/find via bash/, `${id}: no bash grep/find search instruction`);
+    assert.match(task, /search file contents and paths with ffgrep\/fffind - never with bash grep\/find/, `${id}: ffgrep/fffind search rule`);
+    assert.match(task, /grep is allowed only to filter the stdout of a command you just ran/, `${id}: stdout-filter exception stated`);
+    assert.ok(phase(id).tools.includes("ffgrep") && phase(id).tools.includes("fffind"), `${id}: ffgrep/fffind whitelisted`);
+  }
+});
+
 test("agile-focus reviewer prompts say informational fields are unvalidated", () => {
   for (const id of ["plan-review", "work-review"]) {
     const task = phase(id).task;
