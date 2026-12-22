@@ -3,11 +3,13 @@
 // 11-30 min doc-writer agent to a deterministic script. The merge stage reads
 // {steps.focus.output} (docs/plans/taskflow-pilot/agile-focus-worktree.ts merge-agent
 // task), which is the final:true phase's output - the script's stdout via
-// resolveFinalOutput (taskflow-core final-output.js). The printed output must therefore
-// carry both review verdicts, the OpenSpec slug, blocker counts, the changed-file list,
-// the gate status and the boundary statement (no commit, push, `br close` or human
-// approval). Fail-open by contract (persist-verdict's philosophy): degraded inputs print
-// "unavailable" markers and the phase still exits 0 - the merge input must not crash.
+// resolveFinalOutput (taskflow-core final-output.js). pi-agile-r1dx: the outer focus phase
+// and the campaign leaf phase declare output: "json", so stdout must be ONE JSON object
+// carrying both review verdicts, the OpenSpec slug, blocker counts, the changed-file list,
+// the gate command and the boundary statement (no commit, push, `br close` or human
+// approval); the assertions below parse it. Fail-open by contract (persist-verdict's
+// philosophy): degraded inputs carry "unavailable" markers / null fields and the phase still
+// exits 0 - the merge input must not crash.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -64,16 +66,14 @@ test("pass run prints the full evidence block the merge stage reads", () => {
       TF_MVP_GATE_COMMAND: "npm run test:unit",
     });
     assert.equal(result.status, 0, `exit 0, stdout: ${result.stdout} stderr: ${result.stderr}`);
-    const out = result.stdout;
-    assert.match(out, /FINAL SUMMARY slug=fixture-slug/);
-    assert.match(out, /plan-review: verdict=pass blockers=0/);
-    assert.match(out, /work-review: verdict=pass blockers=0/);
-    assert.match(out, /npm run test:unit/, "the gate command is named");
-    assert.match(out, /changed files \(2\)/);
-    assert.match(out, /added\.txt/);
-    assert.match(out, /base\.txt/);
-    assert.ok(out.includes(NEGATIVE), "boundary statement preserved verbatim");
-    assert.match(out, /release sync and issue close/, "owner steps are named");
+    const parsed = JSON.parse(result.stdout);
+    assert.equal(parsed.slug, "fixture-slug");
+    assert.deepEqual(parsed.planReview, { verdict: "pass", blockers: 0 });
+    assert.deepEqual(parsed.workReview, { verdict: "pass", blockers: 0 });
+    assert.equal(parsed.gateCommand, "npm run test:unit", "the gate command is named");
+    assert.deepEqual(parsed.changedFiles, ["added.txt", "base.txt"], "sorted, deduped, untruncated");
+    assert.equal(parsed.boundary, NEGATIVE, "boundary statement preserved verbatim");
+    assert.equal(parsed.remainingSteps, "commit, push, release sync and issue close", "owner steps are named");
   } finally {
     fs.rmSync(fix, { recursive: true, force: true });
   }
@@ -88,8 +88,14 @@ test("block verdict with two blockers is reported with the count", () => {
     }),
   });
   assert.equal(result.status, 0);
-  assert.match(result.stdout, /FINAL SUMMARY slug=block-fixture/, "the slug comes from the agreement");
-  assert.match(result.stdout, /work-review: verdict=block blockers=2/);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.slug, "block-fixture", "the slug comes from the agreement");
+  assert.deepEqual(parsed.planReview, { verdict: "pass", blockers: 0 });
+  assert.deepEqual(parsed.workReview, { verdict: "block", blockers: 2 });
+  assert.equal(parsed.gateCommand, "npm run test:unit");
+  assert.equal(parsed.changedFiles, null, "no worktree: the list degrades to null");
+  assert.equal(parsed.boundary, NEGATIVE);
+  assert.equal(parsed.remainingSteps, "commit, push, release sync and issue close");
 });
 
 test("work verdict falls back to the persisted artifact when the binding is empty", () => {
@@ -103,7 +109,14 @@ test("work verdict falls back to the persisted artifact when the binding is empt
       // (the real pass-path binder / block-path in-turn writer) is the fallback channel.
     });
     assert.equal(result.status, 0);
-    assert.match(result.stdout, /work-review: verdict=block blockers=2/, "the artifact supplies the verdict");
+    const parsed = JSON.parse(result.stdout);
+    assert.deepEqual(parsed.workReview, { verdict: "block", blockers: 2 }, "the artifact supplies the verdict");
+    assert.deepEqual(parsed.planReview, { verdict: "pass", blockers: 0 });
+    assert.equal(parsed.slug, "unavailable", "no agreement and no TF_MVP_SLUG: degraded slug");
+    assert.equal(parsed.gateCommand, "npm run test:unit");
+    assert.equal(parsed.changedFiles, null, "non-git fixture directory: the list degrades to null");
+    assert.equal(parsed.boundary, NEGATIVE);
+    assert.equal(parsed.remainingSteps, "commit, push, release sync and issue close");
   } finally {
     fs.rmSync(fix, { recursive: true, force: true });
   }
@@ -112,10 +125,12 @@ test("work verdict falls back to the persisted artifact when the binding is empt
 test("fail-open: missing worktree and empty bindings still exit 0 with the boundary statement", () => {
   const result = runSummary({ TF_MVP_WORKTREE_CWD: "" });
   assert.equal(result.status, 0, "the summary never blocks the flow");
-  const out = result.stdout;
-  assert.match(out, /FINAL SUMMARY slug=unavailable/);
-  assert.match(out, /plan-review: verdict=unavailable blockers=unavailable/);
-  assert.match(out, /work-review: verdict=unavailable blockers=unavailable/);
-  assert.match(out, /changed files: unavailable/);
-  assert.ok(out.includes(NEGATIVE), "the boundary statement is printed even on degradation");
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.slug, "unavailable");
+  assert.deepEqual(parsed.planReview, { verdict: "unavailable", blockers: null });
+  assert.deepEqual(parsed.workReview, { verdict: "unavailable", blockers: null });
+  assert.equal(parsed.gateCommand, "npm run test:unit");
+  assert.equal(parsed.changedFiles, null);
+  assert.equal(parsed.boundary, NEGATIVE, "the boundary statement is printed even on degradation");
+  assert.equal(parsed.remainingSteps, "commit, push, release sync and issue close");
 });

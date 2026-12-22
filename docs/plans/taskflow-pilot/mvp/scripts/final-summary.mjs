@@ -3,12 +3,18 @@
 // an 11-30 min doc-writer agent. The merge stage reads {steps.focus.output}
 // (docs/plans/taskflow-pilot/agile-focus-worktree.ts merge-agent task), which is the
 // final:true phase's output - this script's stdout via resolveFinalOutput (taskflow-core
-// final-output.js). Contract (delta spec "Owner boundaries and portable saved flow"): the
-// printed output carries both review verdicts, the OpenSpec slug, blocker counts, the
-// changed-file list, the gate status, and the boundary statement - no commit, push,
-// `br close` or human approval - so the merge input does not degrade.
-// Fail-open by contract (persist-verdict's philosophy): missing/unparsable bindings print
-// "unavailable" markers, git failures degrade the changed-file list, exit is always 0.
+// final-output.js). pi-agile-r1dx: the outer focus phase (agile-focus-worktree.ts) and the
+// campaign leaf phase (extensions/pi-agile/campaign.ts) both declare output: "json", and the
+// engine rejects non-JSON stdout with 'output is not valid JSON' - a leaf that completed all
+// work then failed the leaf phase. So the script prints ONE JSON object
+// (console.log(JSON.stringify(obj, null, 2))). Contract (delta spec "Owner boundaries and
+// portable saved flow"): the JSON carries both review verdicts, the OpenSpec slug, blocker
+// counts, the changed-file list, the gate command and the boundary statement - no commit,
+// push, `br close` or human approval (the parent/orchestrator handles those) - so the merge
+// input does not degrade.
+// Fail-open by contract (persist-verdict's philosophy): missing/unparsable bindings degrade
+// to "unavailable" markers / null fields, git failures null the changed-file list, exit is
+// always 0.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -40,11 +46,12 @@ const parseVerdict = (raw, artifactPath) => {
   }
 };
 
-const verdictLine = (label, verdict) => {
-  if (!verdict) return `${label}: verdict=unavailable blockers=unavailable`;
-  const count = Array.isArray(verdict.blockers) ? verdict.blockers.length : 0;
-  return `${label}: verdict=${verdict.verdict} blockers=${count}`;
-};
+// JSON view of a verdict: the blocker count is the blockers array length; an absent verdict
+// degrades to the "unavailable" marker with null blockers (fail-open, never throw).
+const verdictView = (verdict) =>
+  verdict
+    ? { verdict: verdict.verdict, blockers: Array.isArray(verdict.blockers) ? verdict.blockers.length : 0 }
+    : { verdict: "unavailable", blockers: null };
 
 const slugFrom = (planVerdict) => {
   const slug = planVerdict && planVerdict.agreement ? planVerdict.agreement.slug : undefined;
@@ -73,22 +80,18 @@ const planVerdict = parseVerdict(process.env.TF_MVP_PLAN_REVIEW_JSON, undefined)
 const workArtifact = worktree ? path.join(worktree, ".taskflow-mvp", "gate-verdict.json") : undefined;
 const workVerdict = parseVerdict(process.env.TF_MVP_WORK_REVIEW_JSON, workArtifact);
 
-const lines = [
-  `FINAL SUMMARY slug=${slugFrom(planVerdict)}`,
-  verdictLine("plan-review", planVerdict),
-  verdictLine("work-review", workVerdict),
-  `gate: ${gateCommand} - work-review owns the single in-round gate run; its verdict above is the gate status (not re-run by this phase)`,
-];
+// gateCommand names the gate work-review owns (the single in-round run; workReview.verdict is
+// the gate status, not re-run here). changedFiles is the full sorted, deduped list - no
+// truncation (that was a text-display concern); null when git diff failed or the worktree is
+// missing. The boundary string stays verbatim: tests/agile-focus-openspec.test.mjs and
+// tests/agile-focus-worktree-launch.test.mjs assert this literal in the source.
 const files = changedFiles(worktree);
-if (files === undefined) {
-  lines.push("changed files: unavailable (git diff failed or worktree missing)");
-} else if (files.length === 0) {
-  lines.push("changed files (0): none");
-} else {
-  const shown = files.length > 40 ? files.slice(0, 40) : files;
-  const suffix = files.length > 40 ? ` (+${files.length - 40} more)` : "";
-  lines.push(`changed files (${files.length}): ${shown.join(", ")}${suffix}`);
-}
-lines.push(`Boundary: ${BOUNDARY}; the parent/orchestrator handles those.`);
-lines.push("Remaining owner steps: commit, push, release sync and issue close.");
-console.log(lines.join("\n"));
+console.log(JSON.stringify({
+  slug: slugFrom(planVerdict),
+  planReview: verdictView(planVerdict),
+  workReview: verdictView(workVerdict),
+  gateCommand,
+  changedFiles: files === undefined ? null : files,
+  boundary: BOUNDARY,
+  remainingSteps: "commit, push, release sync and issue close",
+}, null, 2));

@@ -72,10 +72,13 @@ test("external-repo fixture: persist-verdict and final resolve scripts from scri
   const final = spawnSync(process.execPath, finalRun.slice(1),
     { encoding: "utf8", windowsHide: true });
   assert.equal(final.status, 0, final.stderr || final.stdout);
-  // slugFrom prefers the plan-review agreement slug over TF_MVP_SLUG (final-summary.mjs).
-  assert.match(final.stdout, /FINAL SUMMARY slug=ext-fixture/);
-  assert.match(final.stdout, /work-review: verdict=pass blockers=0/);
-  assert.match(final.stdout, /no commit, push, `br close` or human approval was performed by the flow/);
+  // The summary phase prints one JSON object (output: "json", pi-agile-r1dx); slugFrom
+  // prefers the plan-review agreement slug over TF_MVP_SLUG (final-summary.mjs).
+  const summary = JSON.parse(final.stdout);
+  assert.equal(summary.slug, "ext-fixture");
+  assert.equal(summary.workReview.verdict, "pass");
+  assert.equal(summary.workReview.blockers, 0);
+  assert.equal(summary.boundary, "no commit, push, `br close` or human approval was performed by the flow");
   assert.equal(final.stdout.includes("Cannot find module"), false, "no module-not-found naming a worktree path");
 });
 
