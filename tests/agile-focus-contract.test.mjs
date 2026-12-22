@@ -60,6 +60,24 @@ test("agile-focus agent phases search with ffgrep/fffind, never bash grep/find",
   }
 });
 
+test("agile-focus agent phases carry the jnbs search-scope and time rules (ported from merge-agent)", () => {
+  // Observed 2026-12-22 in browser4agent-host-ep4 plan-author: the agent
+  // scanned /c/Users/user, /d/tmp, /d/Documents with bash find looking for
+  // model artifacts named in a design doc, and three find processes piled
+  // up. fffind/ffgrep index the repository only, so a scope rule (not a
+  // tool rule) is what blocks the filesystem scan.
+  for (const id of ["plan-author", "plan-review", "work-author", "work-review"]) {
+    const task = phase(id).task;
+    assert.match(task, /Search-scope rule \(owner 2026-12-18, br pi-agile-jnbs, ported to focus phases\)/, `${id}: search-scope rule present`);
+    assert.match(task, /your search scope is EXACTLY the issue workspace \{args\.issueCwd\} and the repository it is a worktree of/, `${id}: scope is issueCwd + its repository`);
+    assert.match(task, /never grep, find or list outside them/, `${id}: no grep/find/list outside scope`);
+    assert.match(task, /located only in the directory the task or spec names for it, never by scanning the filesystem/, `${id}: outside-repo artifacts only via the named directory`);
+    assert.match(task, /treat the artifact as absent, record that, and continue/, `${id}: unnamed artifact treated as absent`);
+    assert.match(task, /Time rule: every bash call carries an explicit timeout; search commands get at most 60 seconds/, `${id}: time rule present`);
+    assert.match(task, /abandoned, not retried, and not relaunched in parallel/, `${id}: timed-out command abandoned, not relaunched`);
+  }
+});
+
 test("agile-focus reviewer prompts say informational fields are unvalidated", () => {
   for (const id of ["plan-review", "work-review"]) {
     const task = phase(id).task;
