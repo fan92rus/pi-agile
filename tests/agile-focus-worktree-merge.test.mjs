@@ -65,15 +65,26 @@ test('merge-agent phase carries the locked tool set, mergeModel, the verdict sch
   assert.ok(/must not wait for an answer or delegate the verdict/.test(mergeAgent.task), 'no-wait consultation rule');
   assert.ok(/record your own decision with evidence even if no answer arrives/.test(mergeAgent.task),
     'the recorded verdict survives an unanswered consultation');
-  assert.ok(/Never mutate master/.test(mergeAgent.task), 'the agent task text pins the master-mutation ban');
+  assert.ok(/Never mutate the repository's default branch yourself/.test(mergeAgent.task), 'the agent task text pins the mainline-mutation ban');
   assert.ok(/Search-scope rule \(owner 2026-12-18/.test(mergeAgent.task), 'the search-scope rule names the two allowed paths');
   assert.ok(/no npm global node_modules/.test(mergeAgent.task), 'the scope rule bans the node_modules hunt that cost ~6.5 min in run mxsrvfoi');
   assert.ok(/do NOT verify it by reading the focus-merge or taskflow implementation/.test(mergeAgent.task),
     'the prompt contract is declared authoritative, not to be re-derived from pipeline code');
   assert.ok(/search commands get at most 60 seconds/.test(mergeAgent.task), 'search calls carry a hard time bound');
   assert.ok(/search file contents and paths with ffgrep\/fffind - never with bash grep\/find/.test(mergeAgent.task), 'search goes through ffgrep/fffind');
-  assert.ok(/The merge target is: \{args\.epicBranch\} — when that value is empty the target is master, otherwise use the value verbatim/.test(mergeAgent.task),
+  // br pi-agile-g6wy.1: grep stays allowed on the stdout of a just-run command and on the log
+  // file that command wrote via redirection, while repo-file search stays banned.
+  assert.ok(/or the log file that command just wrote via stdout redirection/.test(mergeAgent.task), 'redirected-log exception stated');
+  assert.ok(/searching repository files or paths with bash grep\/find stays banned/.test(mergeAgent.task), 'repo-file search ban restated');
+  assert.ok(/The merge target is: \{args\.epicBranch\}/.test(mergeAgent.task),
     'the merge target reaches the agent through the {args.epicBranch} placeholder (interpolated at runtime, portable, no baked literal)');
+  // 2026-12-22 (br pi-agile-0fo9): the empty-epicBranch path hardcoded 'master', so a leaf in a
+  // repo whose default branch is main failed with rev-parse --verify master exit 128.
+  assert.ok(/the target is the repository's own default branch, NOT a hardcoded 'master'/.test(mergeAgent.task),
+    'the empty target resolves to the repo default branch, never a hardcoded master');
+  assert.ok(/symbolic-ref --short HEAD/.test(mergeAgent.task) && /refs\/remotes\/origin\/HEAD/.test(mergeAgent.task),
+    'the default branch resolves via symbolic-ref with an origin/HEAD fallback');
+  assert.ok(!/the target is master/.test(mergeAgent.task), 'the old hardcoded-master wording is gone');
   assert.ok(/rev-parse --verify <target>/.test(mergeAgent.task), 'the target resolves with a single bounded rev-parse');
   assert.ok(!/tf-epic\//.test(mergeAgent.task), 'the task bakes no epic branch literal (dual source of truth removed)');
   assert.ok(/no ls-tree, no diff scans, no reflog, no branch listings/.test(mergeAgent.task), 'the fast-path ban list is pinned (mutation M9 gap)');

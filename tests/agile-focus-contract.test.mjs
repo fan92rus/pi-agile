@@ -56,8 +56,23 @@ test("agile-focus agent phases search with ffgrep/fffind, never bash grep/find",
     assert.doesNotMatch(task, /search content and paths with grep\/find via bash/, `${id}: no bash grep/find search instruction`);
     assert.match(task, /search file contents and paths with ffgrep\/fffind - never with bash grep\/find/, `${id}: ffgrep/fffind search rule`);
     assert.match(task, /grep is allowed only to filter the stdout of a command you just ran/, `${id}: stdout-filter exception stated`);
+    // br pi-agile-g6wy.1: the exception must also cover the log file a command just wrote via
+    // stdout redirection (work-review greps its own test log), while repo-file search stays banned.
+    assert.match(task, /or the log file that command just wrote via stdout redirection/, `${id}: redirected-log exception stated`);
+    assert.match(task, /searching repository files or paths with bash grep\/find stays banned/, `${id}: repo-file search ban restated`);
     assert.ok(phase(id).tools.includes("ffgrep") && phase(id).tools.includes("fffind"), `${id}: ffgrep/fffind whitelisted`);
   }
+});
+
+test("agile-focus reviews overwrite the blackboard blockers key on PASS (no stale audit file)", () => {
+  // Observed 2026-12-22 in browser4agent-host focus run mxyhmvze (br pi-agile-qs2t): a failed
+  // attempt's blockers stayed in findings/work-review.json after retries passed, so the audit
+  // file read as a failed round. board_write is last-write-wins, so PASS must write '[]'.
+  const workReview = phase("work-review").task;
+  assert.match(workReview, /On PASS, FIRST call `board_write\('work-blockers', '\[\]'\)` unconditionally/, "work-review: PASS clears the blockers key");
+  assert.match(workReview, /last-write-wins per key/, "work-review: the mechanism is stated");
+  const planReview = phase("plan-review").task;
+  assert.match(planReview, /On PASS, FIRST call `board_write\('plan-blockers', '\[\]'\)` unconditionally/, "plan-review: PASS clears the blockers key");
 });
 
 test("agile-focus agent phases carry the jnbs search-scope and time rules (ported from merge-agent)", () => {
