@@ -56,6 +56,7 @@
   ],
   "scripts": {
     "vendor": "node scripts/vendor-taskflow.mjs",
+    "vendor:sync": "node scripts/vendor-sync.mjs",
     "release": "node scripts/release-check.mjs",
     "validate:campaign-soak": "node tests/campaign-soak-validator.mjs",
     "test": "node --test --test-concurrency=4 \"tests/*.test.mjs\"",

@@ -40,12 +40,13 @@ fork; a stale vendored Taskflow is a red release, not a warning.
 1. **Fork changes are built and vendored.**
 
    ```bash
-   cd D:/Documents/Repositories/taskflow
-   corepack pnpm --filter taskflow-core --filter taskflow-mcp-core --filter pi-taskflow run build
-   cd D:/Documents/Repositories/pi-agile && npm run vendor && npm install
+   cd D:/Documents/Repositories/pi-agile && npm run vendor:sync
    ```
 
-   `pnpm` is not on PATH on this machine — use `corepack pnpm`. `npm run vendor` decides staleness by
+   One command: builds the fork (all three packages), stamps `build-info`, packs `vendor/`, reinstalls,
+   and verifies with `vendor-taskflow.mjs --check`. It refuses to vendor from a dirty fork (except
+   `.beads/` bookkeeping) — commit or stash fork changes first. `pnpm` is not on PATH on this machine —
+   `vendor:sync` uses `corepack pnpm` internally. `npm run vendor` decides staleness by
    content: it compares the fork's `build-info.json` stamp with `HEAD` and refuses only when the range
    between them changes a path that can alter packed output — it names the drifting paths and stops, so
    a forgotten rebuild cannot be vendored, while bookkeeping-only commits (e.g. `.beads/` state) pass.
