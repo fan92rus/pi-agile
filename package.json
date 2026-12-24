@@ -56,6 +56,7 @@
   ],
   "scripts": {
     "vendor": "node scripts/vendor-taskflow.mjs",
+    "session:gc": "node scripts/session-gc.mjs",
     "vendor:sync": "node scripts/vendor-sync.mjs",
     "release": "node scripts/release-check.mjs",
     "validate:campaign-soak": "node tests/campaign-soak-validator.mjs",

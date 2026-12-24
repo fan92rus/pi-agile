@@ -159,7 +159,7 @@ can prove reliably rather than by what sounds thorough:
 |---|---|---|
 | leaf `gates` | `npm run test:gate` | the change itself, on the leaf's own tree |
 | `merge` | `npm run test:gate` again | the same on the merged tree, before the commit lands |
-| `campaign-integration` | `npm run test:integration` | the merged result against real `pi` processes; never fails the campaign |
+| `campaign-integration` | `npm run test:integration` | the merged result against real `pi` processes. A red (or unbound) integration marks the campaign non-merged and `campaign-report` exits 1 with a `warning` — the merges stay landed, but the run is reported failed rather than green over a red suite (`campaign/report.mjs:108`). The suite is load-sensitive: `tests/pi-rpc-*` spawns real `pi` processes, so re-run a red RPC test standalone before treating it as a defect |
 | `campaign-end-gate` (opt-in) | phase script `campaign/end-gate.mjs` spawns the repo wrapper with `--end-gate` (full gate set) | once per campaign on the merged tree; **off by default**, on with the `agile_run` option `endGate: true`; enable when the leaf gate is change-based or leaves are not sequentially full-gated (docs/CAMPAIGN.md item 3); epic mode runs it concurrently with `campaign-integration` |
 | `release.ps1` layer 3 | `npm run test:serial` | everything, on the operator's machine |
 

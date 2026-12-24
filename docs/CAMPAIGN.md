@@ -263,3 +263,28 @@ The registered surface (measured when the pin was introduced):
 
 The fifteen-argument worktree-def table above stays the pinned surface for the
 `agile-focus-worktree` path; this section pins the tool schemas, a different argument source.
+
+## Child session transcripts
+
+Every agent phase runs a real `pi` child with a synthesized `--session-id` prefixed `tf-`
+(fork `taskflow-core/src/exec/session.ts`), so each phase writes a transcript under
+`~/.pi/agent/sessions/<cwd-slug>/<timestamp>_tf-<runId>-<phase>-<...>.jsonl`. Those files are the
+only record of what a child actually did — which tools it called, which prompt text it was given —
+which is why they exist and why debugging a misbehaving agent starts there.
+
+Cleanup has two layers:
+
+1. **The run reaps its own children.** The fork calls `cleanupRunSessions` on every terminal state,
+   in-process (`packages/pi-taskflow/src/index.ts`) and in the detached runner
+   (`packages/taskflow-core/src/detached-runner.ts`, fork `652af44`). `TASKFLOW_DEBUG=1` or
+   `TASKFLOW_KEEP_SESSIONS=1` retains them; a cleanup error is logged, never fails the run.
+2. **`npm run session:gc` is the backstop.** A runner that dies before reaching a terminal state
+   leaves its transcripts behind, and the pile is real: 592 files / 269 MB accumulated on the owner
+   machine before the fix. The GC is dry-run by default (`--apply` deletes, `--days N` sets the age
+   threshold, default 7) and refuses anything whose filename does not carry a `tf-` child session id
+   or whose first JSONL line is not `type: "session"` with a matching id — interactive sessions carry
+   uuid ids and are never touched. It never deletes through a symlink.
+
+Interactive sessions in the same directory are the operator's own history. Never point the GC at
+`~/.pi/agent/sessions` with `--apply` as a first action: run it dry, read the candidate count, then
+apply.
