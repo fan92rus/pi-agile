@@ -134,3 +134,26 @@ test("fail-open: missing worktree and empty bindings still exit 0 with the bound
   assert.equal(parsed.boundary, NEGATIVE, "the boundary statement is printed even on degradation");
   assert.equal(parsed.remainingSteps, "commit, push, release sync and issue close");
 });
+
+test("fast mode: the skip binding keeps planReview with the skip-marker verdict", () => {
+  // The generated agile-fast def binds TF_MVP_PLAN_REVIEW_JSON to the literal sentinel
+  // "skipped" instead of a plan-review JSON (no plan-review phase exists). The planReview key
+  // stays present with an explicit skip-marker verdict so downstream consumers see a stable
+  // shape (delta spec: "final JSON contract keeps the planReview key").
+  const result = runSummary({
+    TF_MVP_WORKTREE_CWD: "",
+    TF_MVP_PLAN_REVIEW_JSON: "skipped",
+    TF_MVP_WORK_REVIEW_JSON: JSON.stringify({ verdict: "pass", blockers: [] }),
+    TF_MVP_SLUG: "fast-slug",
+    TF_MVP_GATE_COMMAND: "npm run test:unit",
+  });
+  assert.equal(result.status, 0, `exit 0, stdout: ${result.stdout} stderr: ${result.stderr}`);
+  const parsed = JSON.parse(result.stdout);
+  assert.deepEqual(parsed.planReview, { verdict: "skipped", blockers: null },
+    "the fast-mode binding emits the skip marker, key kept");
+  assert.equal(parsed.slug, "fast-slug", "the slug comes from TF_MVP_SLUG when no plan agreement exists");
+  assert.deepEqual(parsed.workReview, { verdict: "pass", blockers: 0 });
+  assert.equal(parsed.gateCommand, "npm run test:unit");
+  assert.equal(parsed.boundary, NEGATIVE);
+  assert.equal(parsed.remainingSteps, "commit, push, release sync and issue close");
+});

@@ -76,7 +76,14 @@ const changedFiles = (cwd) => {
   return [...names].sort();
 };
 
-const planVerdict = parseVerdict(process.env.TF_MVP_PLAN_REVIEW_JSON, undefined);
+// Fast mode (the generated agile-fast def): its final run binds TF_MVP_PLAN_REVIEW_JSON to the
+// literal sentinel "skipped" instead of a plan-review JSON — no plan-review phase exists. The
+// planReview key keeps its shape with an explicit skip-marker verdict (delta spec: "final JSON
+// contract keeps the planReview key"); focus-mode bindings parse exactly as before.
+const PLAN_SKIP = "skipped";
+const planRaw = (process.env.TF_MVP_PLAN_REVIEW_JSON || "").trim();
+const planSkipped = planRaw === PLAN_SKIP;
+const planVerdict = planSkipped ? undefined : parseVerdict(planRaw, undefined);
 const workArtifact = worktree ? path.join(worktree, ".taskflow-mvp", "gate-verdict.json") : undefined;
 const workVerdict = parseVerdict(process.env.TF_MVP_WORK_REVIEW_JSON, workArtifact);
 
@@ -88,7 +95,7 @@ const workVerdict = parseVerdict(process.env.TF_MVP_WORK_REVIEW_JSON, workArtifa
 const files = changedFiles(worktree);
 console.log(JSON.stringify({
   slug: slugFrom(planVerdict),
-  planReview: verdictView(planVerdict),
+  planReview: planSkipped ? { verdict: PLAN_SKIP, blockers: null } : verdictView(planVerdict),
   workReview: verdictView(workVerdict),
   gateCommand,
   changedFiles: files === undefined ? null : files,

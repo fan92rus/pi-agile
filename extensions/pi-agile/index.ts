@@ -10,7 +10,7 @@ import { statusReport } from "./status.ts";
 import { installTaskflowAssets, packageRoot, readVersion } from "./taskflow-install.ts";
 import { formatRunStateDiagnostic } from "./run-state-diagnostic.ts";
 import { campaignsTool, detachedViewKey, formatTerminalFailureNotice, getTaskflowHost, isFocusWorktreeFlow, restoreDetachedRuns, taskflowLaunchTool } from "./taskflow-launch.ts";
-import { focusLaunch } from "./focus-launch.ts";
+import { focusLaunch, FAST_FLOW_NAME } from "./focus-launch.ts";
 
 function textResult(text: string) {
   return { content: [{ type: "text" as const, text }] };
@@ -187,6 +187,23 @@ export default function piAgileExtension(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const result = await focusLaunch(pi, { cwd: ctx.cwd, ui: ctx.ui, installRoot: root, getHost: (cwd) => getTaskflowHost(pi, cwd, wakeSurfaces()) }, params);
+      if (!result.ok) throw new Error(result.error.message);
+      return textResult(JSON.stringify(result.result, null, 2));
+    },
+  });
+
+  pi.registerTool({
+    name: "agile_fast",
+    label: "agile_fast",
+    description: "Launch the saved agile-fast flow for ONE task with the plan stage SKIPPED (no plan-author/plan-review phases): the work proceeds straight from taskText. For tasks whose acceptance criteria are already written into taskText (mechanical fixes, renames, doc edits); use agile_focus when the design still needs a plan. Single-writer per repo: refuses while a live focus/campaign run exists for the same repo.",
+    parameters: Type.Object({
+      taskText: Type.String({ description: "The single task: what to build or fix, with the acceptance criteria already written into the text" }),
+      cwd: Type.Optional(Type.String({ description: "Target repository root (defaults to session cwd)" })),
+      gateCommand: Type.Optional(Type.String({ description: "In-round gate command (default npm run test:unit)" })),
+      openspecSlug: Type.Optional(Type.String({ description: "OpenSpec change slug the work should extend or create" })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const result = await focusLaunch(pi, { cwd: ctx.cwd, ui: ctx.ui, installRoot: root, getHost: (cwd) => getTaskflowHost(pi, cwd, wakeSurfaces()) }, params, FAST_FLOW_NAME);
       if (!result.ok) throw new Error(result.error.message);
       return textResult(JSON.stringify(result.result, null, 2));
     },
