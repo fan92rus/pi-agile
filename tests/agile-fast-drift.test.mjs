@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { verifyTaskflow } from "taskflow-core/verify";
 import {
   buildAgileFastDef,
+  PLAN_OWNED_CLAUSES,
   PLAN_TOKEN,
   PROSE_MARKER,
   RUN_SENTINEL,
@@ -52,13 +53,22 @@ test("shape pins: no plan-* phase, zero plan tokens, empty work-author deps, sur
   assert.deepEqual(ids, sourceOrder, "surviving phases keep the source order");
 });
 
-test("work-phase prompt text is byte-identical to the source modulo the plan-token replacement", () => {
+test("work-phase prompt text is byte-identical to the source modulo the documented replacements", () => {
   for (const phase of committed.phases) {
     if (typeof phase.task !== "string") continue;
     const original = source.phases.find((entry) => entry.id === phase.id);
     assert.ok(original, `${phase.id}: present in the source`);
-    assert.equal(phase.task, original.task.replace(PLAN_TOKEN, PROSE_MARKER),
-      `${phase.id}: prompt text drift beyond the documented plan-token replacement`);
+    // Clause rewrites first (anchors carry source tokens), token replacement last; nothing else may
+    // differ — that ordering is what the generator does, so the pin has to mirror it.
+    let expected = original.task;
+    for (const clause of PLAN_OWNED_CLAUSES.filter((entry) => entry.phase === phase.id)) {
+      assert.ok(expected.includes(clause.find),
+        `${phase.id}: the generator clause anchor is stale, update PLAN_OWNED_CLAUSES`);
+      expected = expected.replace(clause.find, clause.replace);
+    }
+    expected = expected.replace(PLAN_TOKEN, PROSE_MARKER);
+    assert.equal(phase.task, expected,
+      `${phase.id}: prompt text drift beyond the documented replacements`);
   }
   // The script run arrays carry the sentinel, not the prose marker.
   const finalRun = committed.phases.find((entry) => entry.id === "final").run;
@@ -66,6 +76,41 @@ test("work-phase prompt text is byte-identical to the source modulo the plan-tok
     "the final phase binds the skip sentinel, not the prose marker");
   assert.equal(finalRun.some((entry) => typeof entry === "string" && entry.includes(PROSE_MARKER)), false,
     "no prose marker leaks into a run array");
+});
+
+// The defect this pins: replacing the {steps.plan-*} token left the SENTENCE that consumed it in
+// place, so work-author still ordered "FIRST require plan authorization ... stop without editing
+// implementation files" while the marker right above it said no agreement exists. Unsatisfiable:
+// a literal child had to block every agile_fast run.
+test("no unsatisfiable plan-authorization demand survives in the fast def", () => {
+  for (const phase of committed.phases) {
+    if (typeof phase.task !== "string") continue;
+    assert.ok(!/FIRST require plan authorization/.test(phase.task),
+      `${phase.id}: must not demand a plan-review verdict that never exists`);
+    assert.ok(!/stop without editing implementation files/.test(phase.task),
+      `${phase.id}: must not order a stop over a missing plan agreement`);
+  }
+  const workAuthor = committed.phases.find((entry) => entry.id === "work-author").task;
+  assert.match(workAuthor, /No plan authorization is required in this mode/,
+    "work-author states the no-agreement rule explicitly");
+  assert.doesNotMatch(workAuthor, /board_read\('plan-agreement'\) and read/,
+    "work-author must not tell the child to read a plan artifact that is never written");
+  // The reviewer used to be sent to the same absent key and survived only on the "equivalent
+  // authorization" clause; board_read answers null for an absent key without complaint, so the
+  // wasted call and the reliance on inference both disappear with this pin.
+  const workReview = committed.phases.find((entry) => entry.id === "work-review").task;
+  assert.doesNotMatch(workReview, /board_read\('plan-agreement'\)/,
+    "work-review must not query a key this mode never writes");
+  assert.match(workReview, /No plan-agreement artifact exists here/,
+    "work-review states the no-agreement rule explicitly");
+});
+
+test("the generator fails loudly when its clause anchor drifts from the source", () => {
+  const drifted = structuredClone(source);
+  const phase = drifted.phases.find((entry) => entry.id === "work-author");
+  phase.task = phase.task.replace("FIRST require plan authorization", "first require authorization");
+  assert.throws(() => buildAgileFastDef(drifted), /PLAN_OWNED_CLAUSES|no longer in/,
+    "a stale anchor must fail the build, not ship the stale clause");
 });
 
 test("the fast def verifies cleanly: zero blocking issues, only the structural gate-exhaustion advisory", () => {

@@ -39,6 +39,55 @@ export const PROSE_MARKER =
  * binding (TF_MVP_PLAN_REVIEW_JSON=skipped -> planReview {verdict:"skipped", blockers:null}). */
 export const RUN_SENTINEL = "skipped";
 
+/** Clauses the plan stage owns that survive token replacement: the marker says no agreement
+ * exists, but the sentence that CONSUMES the agreement still orders the worker to require it and
+ * to stop when it is missing — unsatisfiable here, so every run would block. Rewriting the token is
+ * not enough; the consuming instruction has to be rewritten too. A missing `find` is a hard error,
+ * not a silent pass: source-text drift must fail the generator instead of shipping the stale clause. */
+export const PLAN_OWNED_CLAUSES = [
+  // Applied BEFORE token replacement, so an anchor may carry {steps.plan-*} verbatim: the plan
+  // sentence in work-review contains one, and replacing the token first would move the anchor out
+  // from under the rewrite. Observed in agile-fast-my1g6h3l: the reviewer dutifully called
+  // board_read('plan-agreement'), got a silent null (board_read does not error on an absent key)
+  // and was saved only by the "equivalent authorization" clause.
+  {
+    phase: "work-review",
+    find:
+      "FIRST call `board_read('work-blockers')` and read `{args.blockerDir}/work.json` if present, " +
+      "then call `board_read('plan-agreement')` and read `{args.blockerDir}/plan.json`; the PASS " +
+      "agreement must have verdict `pass`, empty `blockers`, a `slug` and the planner's `specFiles` " +
+      "list. A missing or failing agreement is a blocker; it is the one allowed exception to the " +
+      "new-blocker rule below; when both agreement mirrors are absent, " +
+      "`{steps.plan-review.output}` carrying verdict `pass` with empty blockers is equivalent " +
+      "authorization and never blocks. ",
+    replace:
+      "FIRST call `board_read('work-blockers')` and read `{args.blockerDir}/work.json` if present; " +
+      "that is the only board key this mode ever writes. No plan-agreement artifact exists here: no " +
+      "plan-review verdict, no `{args.blockerDir}/plan.json`, and querying that key returns null " +
+      "because nothing sets it — so do NOT query it, and its absence is never a blocker. The marker " +
+      "earlier in this prompt is the authorization, and the caller-supplied task text in Requirements " +
+      "source is the acceptance criteria. ",
+  },
+  {
+    phase: "work-author",
+    find:
+      "FIRST require plan authorization: the review result must have verdict `pass` and empty " +
+      "`blockers`; as a fallback call `board_read('plan-agreement')` and read " +
+      "`{args.blockerDir}/plan.json`. The agreement must contain `verdict`, an empty `blockers` " +
+      "list, `slug` and the informational `specFiles` list. If no PASS agreement exists, write a " +
+      "structured blocker to `board_write('work-blockers', JSON.stringify(blockers))` and " +
+      "`{args.blockerDir}/work.json`, then stop without editing implementation files. ",
+    replace:
+      "No plan authorization is required in this mode: no plan-review verdict exists, " +
+      "`{args.blockerDir}/plan.json` is never written and no `plan-agreement` key is ever set, so " +
+      "do NOT call `board_read('plan-agreement')` and never stop for a missing agreement. The task " +
+      "text in Requirements source IS the complete requirements and authorization source: implement " +
+      "it as written. Record only genuine implementation blockers through " +
+      "`board_write('work-blockers', JSON.stringify(blockers))` and `{args.blockerDir}/work.json`; " +
+      "a missing plan artifact is not a blocker. ",
+  },
+];
+
 export const FAST_FLOW_DESCRIPTION =
   "One task, no plan stage: implement with a retained worker session and fresh adversarial reviewers; for tasks whose acceptance criteria are already written into the task text (the plan stage measured a median 32% of leaf wall time, median 542 s across 16 focus runs).";
 
@@ -56,6 +105,17 @@ export function buildAgileFastDef(source) {
         copy.dependsOn = copy.dependsOn.filter((dep) => !DROPPED_PHASES.includes(dep));
       }
       if (typeof copy.task === "string") {
+        // Clause rewrites first (anchors are written against the source text), token replacement last.
+        for (const clause of PLAN_OWNED_CLAUSES) {
+          if (copy.id !== clause.phase) continue;
+          if (!copy.task.includes(clause.find)) {
+            throw new Error(
+              `buildAgileFastDef: the ${clause.phase} clause this generator rewrites is no longer in ` +
+                `the source def — update PLAN_OWNED_CLAUSES instead of shipping the stale text`,
+            );
+          }
+          copy.task = copy.task.replace(clause.find, clause.replace);
+        }
         copy.task = copy.task.replace(PLAN_TOKEN, PROSE_MARKER);
       }
       if (Array.isArray(copy.run)) {
