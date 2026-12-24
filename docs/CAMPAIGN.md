@@ -241,27 +241,31 @@ This leaf documents the operator recipe only. The fork implementation, build, ve
 
 ## agile_fast: the plan-less one-task focus path
 
-`agile_focus` runs seven phases; the two plan phases (plan-author → plan-review) measured a
-**median 32% of leaf wall time, median 542 s absolute** (range 13%–62% across 16 real focus
-runs, one aborted 100% run excluded). `agile_fast` is the short path for tasks whose
-acceptance criteria are already written into the task text — mechanical fixes, renames, doc
-edits, anything where the design is not in question: work-author → work-gates → work-review →
-persist-verdict → final, with the plan stage skipped.
+`agile_focus` runs seven phases; the two plan phases (plan-author → plan-review) that
+`agile_focus` runs first are absent from `agile_fast`. They measured a **median 32% of leaf
+wall time, median 542 s absolute** (range 13%-62% over 16 focus runs whose state files were
+read from `.pi/taskflows/runs/agile-focus/`; one aborted 100% run excluded from the median).
+`agile_fast` is the short path for tasks whose acceptance criteria are already written into the
+task text — mechanical fixes, renames, doc edits, anything where the design is not in question:
+work-author → work-gates → work-review → persist-verdict → final, with the plan stage skipped.
 
 **Use `agile_focus`** when the task needs a plan (design decisions, ambiguous requirements,
 architecture). **Use `agile_fast`** when `taskText` already carries the acceptance criteria
 and the work is mechanical — it saves roughly nine minutes per leaf.
 
 **Risk of the short path:** dropping plan-review moves design errors into work-review, where
-they surface as blockers after the work is done — a wrong design can cost a whole extra
-review round. The plan stage is cheap insurance when the design is genuinely in question.
+they surface as blockers after the work is done — one extra correction round can cost more
+than the whole saving. The mode is opt-in and never the default: the plan stage stays cheap
+insurance when the design is genuinely in question.
 
 The fast def (`docs/plans/taskflow-pilot/agile-fast.json`) is **generated** from the
-hand-written `agile-focus.json` by `scripts/build-agile-fast-def.mjs` — the single source of
-truth for prompt text; `tests/agile-fast-drift.test.mjs` regenerates-and-compares, so every
-prompt fix lands in both modes. Every `{steps.plan-*}` reference becomes an explicit skip
-marker naming the task text as the requirements/authorization source, and the `final` JSON
-keeps its `planReview` key with a `"skipped"` verdict marker.
+hand-written `agile-focus.json` by `scripts/build-agile-fast-def.mjs`, and
+`tests/agile-fast-drift.test.mjs` regenerates-and-compares the two — the hand-written file is
+the single source of truth for prompt text. `agile-fast.json` must never be hand-edited: a
+prompt-text fix belongs in `agile-focus.json` and lands in both modes on regeneration. Every
+`{steps.plan-*}` reference becomes an explicit skip marker naming the task text as the
+requirements/authorization source, and the `final` JSON keeps its `planReview` key with a
+`"skipped"` verdict marker.
 
 Operator-side prerequisites for a live launch (outside this repo):
 
