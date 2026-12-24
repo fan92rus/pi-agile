@@ -166,6 +166,26 @@ test("both review cycles run strict OpenSpec validation", () => {
   assert.match(phase("plan-review").task, /openspec status --change <slug> --json/);
 });
 
+test("the artifact gate is conditional for work phases and unconditional for plan phases",
+  () => {
+    // A leaf whose change set never touches openspec/ cannot fail the artifact gate
+    // meaningfully: on a docs-only leaf both work phases ran it anyway and the result
+    // said nothing about the change under review. The plan phases author and review
+    // the spec itself, so there the gate stays unconditional.
+    for (const id of ["work-author", "work-review"]) {
+      assert.match(phase(id).task, /touches `openspec\//, `${id}: the gate is conditioned on the change set`);
+      assert.match(phase(id).task, /skipped/, `${id}: an untouched spec is reported, never silently run`);
+    }
+    for (const id of ["plan-author", "plan-review"]) {
+      assert.match(phase(id).task, /openspec validate <slug> --type change --strict/);
+      assert.equal(
+        phase(id).task.includes("touches `openspec/`"),
+        false,
+        `${id} writes or reviews the spec itself; the gate there is unconditional`,
+      );
+    }
+  });
+
 test("plan-review blocks with structured blockers and agrees with specFiles on PASS", () => {
   const review = phase("plan-review");
   const task = review.task;
