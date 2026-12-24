@@ -107,6 +107,16 @@ test("the guard falls back to the baked repoCwd when the run state carries no cw
   assert.equal(hit && hit.runId, "run-baked");
 });
 
+test("the guard also refuses while a live agile-fast run holds the repo (shared by both entries)", () => {
+  const runsRoot = path.join(tempRepo(), ".pi", "taskflows", "runs");
+  const target = "D:/repos/relampa";
+  writeRun(runsRoot, "agile-fast", "run-fast-live", { status: "running", detached: true, pid: process.pid, phases: { a: {} }, updatedAt: Date.now(), cwd: target });
+  const hit = focusGuardHit(runsRoot, target, PROBE_ALIVE);
+  assert.equal(hit && hit.runId, "run-fast-live");
+  assert.equal(hit && hit.flowName, "agile-fast");
+  assert.equal(focusGuardHit(runsRoot, "D:/repos/other", PROBE_ALIVE), null, "another repo does not collide");
+});
+
 test("hygiene warnings name the consequence and the cure and never refuse", () => {
   const dirty = tempRepo({ dirty: true });
   const dirtyWarnings = focusHygieneWarnings(dirty);
@@ -150,6 +160,34 @@ test("focusLaunch hosts the saved flow at the target cwd, returns the runId and 
   assert.equal(args.gateCommand, "npm run test:unit");
   assert.ok(Array.isArray(result.result.warnings));
   assert.ok(result.result.warnings.some((w) => w.startsWith("dirty tree:")), "the dirty note reaches the result");
+});
+
+test("focusLaunch with the fast flow launches agile-fast and points flowSource at the generated def", async () => {
+  const target = tempRepo({ ignore: true });
+  const launches = [];
+  const fakeHost = {
+    async launch(request) {
+      launches.push(request);
+      return { runId: "run-fast-1", state: { runId: "run-fast-1", status: "running" } };
+    },
+  };
+  const result = await focusLaunch(
+    "pi-facade",
+    { cwd: "D:/session", installRoot: INSTALL_ROOT, getHost: () => Promise.resolve(fakeHost) },
+    { taskText: "one task", cwd: target },
+    "agile-fast",
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.result.runId, "run-fast-1");
+  assert.equal(launches.length, 1);
+  assert.equal(launches[0].flow, "agile-fast", "the launch request carries the fast flow name");
+  assert.equal(launches[0].ownership, "detached");
+  const args = launches[0].args;
+  assert.equal(args.flowSource, path.join(INSTALL_ROOT, "docs", "plans", "taskflow-pilot", "agile-fast.json").split(path.sep).join("/"),
+    "flowSource points at the generated def under the install root");
+  assert.equal(args.issueCwd, path.resolve(target).split(path.sep).join("/"));
+  assert.equal(args.gateCommand, "npm run test:unit");
+  assert.equal("planSeed" in args, false, "the fast surface carries no plan-stage argument");
 });
 
 test("focusLaunch refuses while a live run holds the repo, naming it, and validates taskText", async () => {

@@ -239,6 +239,37 @@ Run the complete sequence outside any live campaign:
 
 This leaf documents the operator recipe only. The fork implementation, build, vendor refresh, install/sync, and atomic version bump remain deferred to the owner-run follow-up; no package or vendor files were changed here.
 
+## agile_fast: the plan-less one-task focus path
+
+`agile_focus` runs seven phases; the two plan phases (plan-author → plan-review) measured a
+**median 32% of leaf wall time, median 542 s absolute** (range 13%–62% across 16 real focus
+runs, one aborted 100% run excluded). `agile_fast` is the short path for tasks whose
+acceptance criteria are already written into the task text — mechanical fixes, renames, doc
+edits, anything where the design is not in question: work-author → work-gates → work-review →
+persist-verdict → final, with the plan stage skipped.
+
+**Use `agile_focus`** when the task needs a plan (design decisions, ambiguous requirements,
+architecture). **Use `agile_fast`** when `taskText` already carries the acceptance criteria
+and the work is mechanical — it saves roughly nine minutes per leaf.
+
+**Risk of the short path:** dropping plan-review moves design errors into work-review, where
+they surface as blockers after the work is done — a wrong design can cost a whole extra
+review round. The plan stage is cheap insurance when the design is genuinely in question.
+
+The fast def (`docs/plans/taskflow-pilot/agile-fast.json`) is **generated** from the
+hand-written `agile-focus.json` by `scripts/build-agile-fast-def.mjs` — the single source of
+truth for prompt text; `tests/agile-fast-drift.test.mjs` regenerates-and-compares, so every
+prompt fix lands in both modes. Every `{steps.plan-*}` reference becomes an explicit skip
+marker naming the task text as the requirements/authorization source, and the `final` JSON
+keeps its `planReview` key with a `"skipped"` verdict marker.
+
+Operator-side prerequisites for a live launch (outside this repo):
+
+1. `taskflow save` the generated def as the user-scope flow `agile-fast` (the documented
+   recipe in `skills/agile-solve/SKILL.md`) — the host resolves the launch by saved-flow name.
+2. Enable the tool once: `pi_extension_manager({ action: "enable", target: "tool", name: "agile_fast" })`
+   — new tools are not auto-enabled (see "Before the launch" item 8).
+
 ## Tool argument reference (pinned by tests/docs-drift-pin.test.mjs)
 
 `tests/docs-drift-pin.test.mjs` extracts every argument name from the `pi.registerTool` schemas in
@@ -260,6 +291,7 @@ The registered surface (measured when the pin was introduced):
 - `agile_campaigns`: `action`, `cwd`, `status`, `limit`, `taskId`, `lines`, `runId`
 - `agile_status`: `runId`, `cwd`
 - `agile_focus`: `taskText`, `cwd`, `gateCommand`, `planSeed`, `openspecSlug`
+- `agile_fast`: `taskText`, `cwd`, `gateCommand`, `openspecSlug`
 
 The fifteen-argument worktree-def table above stays the pinned surface for the
 `agile-focus-worktree` path; this section pins the tool schemas, a different argument source.

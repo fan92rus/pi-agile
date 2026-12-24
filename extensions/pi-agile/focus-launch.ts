@@ -17,8 +17,9 @@ import {
 } from "./taskflow-launch.ts";
 
 export const FOCUS_FLOW_NAME = "agile-focus";
-/** Guard prefixes: one predicate covers the base flow, the worktree wrapper and campaign runs. */
-const GUARD_PREFIXES = ["agile-focus", "agile-campaign-"] as const;
+export const FAST_FLOW_NAME = "agile-fast";
+/** Guard prefixes: one predicate covers the base flow, the fast flow, the worktree wrapper and campaign runs. */
+const GUARD_PREFIXES = ["agile-focus", "agile-fast", "agile-campaign-"] as const;
 
 export interface FocusLaunchInput {
   taskText: string;
@@ -47,18 +48,21 @@ export function blockerDirFor(target: string, stamp: number): string {
     .split(path.sep).join("/");
 }
 
-/** The saved flow's args, assembled here so the caller supplies only taskText (+ optional cwd). */
+/** The saved flow's args, assembled here so the caller supplies only taskText (+ optional cwd).
+ * `flowName` parameterizes the flow-source file (agile-focus.json vs the generated agile-fast.json);
+ * the default keeps the focus entry's historical behavior. */
 export function focusFlowArgs(
   input: FocusLaunchInput,
   installRoot: string,
   target: string,
   stamp: number,
+  flowName: string = FOCUS_FLOW_NAME,
 ): Record<string, unknown> {
   const args: Record<string, unknown> = {
     taskText: input.taskText,
     issueCwd: resolve(target).split(path.sep).join("/"),
     flowSource: path
-      .join(resolve(installRoot), "docs", "plans", "taskflow-pilot", "agile-focus.json")
+      .join(resolve(installRoot), "docs", "plans", "taskflow-pilot", `${flowName}.json`)
       .split(path.sep).join("/"),
     scriptCwd: resolve(installRoot).split(path.sep).join("/"),
     blockerDir: blockerDirFor(target, stamp),
@@ -166,12 +170,13 @@ export async function focusLaunch(
   pi: Parameters<typeof getTaskflowHost>[0],
   deps: FocusLaunchDeps,
   input: FocusLaunchInput,
+  flow: string = FOCUS_FLOW_NAME,
 ): Promise<{ ok: true; result: Record<string, unknown> } | { ok: false; error: { message: string } }> {
   try {
     const taskText = input.taskText?.trim();
-    if (!taskText) throw new Error("agile_focus requires a non-empty taskText");
+    if (!taskText) throw new Error(`${flow} requires a non-empty taskText`);
     const target = resolve(input.cwd?.trim() || deps.cwd);
-    if (!fs.existsSync(target)) throw new Error(`agile_focus target does not exist: ${target}`);
+    if (!fs.existsSync(target)) throw new Error(`${flow} target does not exist: ${target}`);
     const hit = focusGuardHit(resolve(target, ".pi", "taskflows", "runs"), target);
     if (hit) {
       throw new Error(
@@ -180,10 +185,10 @@ export async function focusLaunch(
     }
     const warnings = focusHygieneWarnings(target);
     const installRoot = resolve(deps.installRoot ?? defaultInstallRoot());
-    const args = focusFlowArgs(input, installRoot, target, (deps.now ?? Date.now)());
+    const args = focusFlowArgs(input, installRoot, target, (deps.now ?? Date.now)(), flow);
     const host = await (deps.getHost ?? ((cwd: string) => getTaskflowHost(pi, cwd)))(target);
     const { runId, state } = await launchTaskflow(host, {
-      flow: FOCUS_FLOW_NAME,
+      flow,
       args,
       ownership: "detached",
       attachUi: deps.ui,
